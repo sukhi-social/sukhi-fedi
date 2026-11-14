@@ -958,3 +958,33 @@ a, button, summary, label, select, [role="button"], [role="menuitem"] {
 .clips-attach { cursor: pointer; }
 .clips-attach:focus-within { outline: 3px solid var(--color-focus); outline-offset: 1px; }
 .clips-names { flex: 1; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 押した瞬間 ── タッチには hover が無いので、「触れた」を面と大きさで、
+   すぐ返す。遅れず(transition なし)、ほんの少し沈む。 */
+.btn:active:not(:disabled),
+.chip:active,
+.icon-btn:active:not(:disabled),
+.reaction-chip:active:not(:disabled),
+.follow-btn:active:not(:disabled),
+.load-more:active,
+.nav-link:active,
+.menu-item:active:not(:disabled),
+.nav-menu-item:active,
+.emoji-btn:active {
+  background: var(--fill-active);
+  transition: none;
+}
+.btn:active:not(:disabled),
+.chip:active,
+.icon-btn:active:not(:disabled),
+.reaction-chip:active:not(:disabled),
+.follow-btn:active:not(:disabled),
+.nav-link:active {
+  transform: scale(0.96);
+}
+/* 色のついた面(主ボタン・選ばれているチップ)は、面を塗り替えず、少し暗く。 */
+.btn.primary:active:not(:disabled),
+.chip[aria-pressed='true']:active,
+.chip[aria-current='page']:active {
+  background: var(--color-accent-strong);
+  filter: brightness(0.88);
+}
