@@ -22,7 +22,7 @@ import { SafeHtml } from './html.ts';
 export type Reply = {
   status: number;
   headers: Record<string, string>;
-  body: string;
+  body: string | Buffer;
   // 流しつづける返事(SSE)。あれば、`body` は空で、長さは決まらない。
   // `write` で書き、相手が切ったら `gone` が鳴る ── そこで手を止めて、握っているものを放す。
   // この手が返ったら、返事はそこで閉じる。

@@ -762,6 +762,17 @@ button:disabled {
   }
 }
 
+/* 画面が低いとき(スマホでキーボードが出ている・横向き)は、下の帯をしまう。
+   入力欄が見える面を、帯に取られないため。キーボードを閉じれば、帯は戻る。 */
+@media (width <= 40rem) and (height <= 32rem) {
+  .nav-bottom {
+    display: none;
+  }
+  body:has(.nav-bottom) main {
+    padding-block-end: 0;
+  }
+}
+
 /* 会話の面では、返信箱が画面の底に貼りつく。その下に「底に付かないための余白」が
    残ると、返事の下に理由のない空きになる(戻る印が出ているのが、会話の面)。 */
 body:has(.app-nav-back) main.wrap {
