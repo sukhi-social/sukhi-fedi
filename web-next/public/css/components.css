@@ -149,13 +149,20 @@
       flex-direction: column;
       gap: 2px;
       padding: var(--space-2) 0;
-      border-radius: 0;
+      /* 面が出るのは押した間だけ。どの状態で出ても、同じ丸い形になるよう、
+         項目の形そのものを丸にしておく(面は色だけが出入りする)。 */
+      border-radius: var(--radius);
       font-size: 0.7rem;
       text-align: center;
       /* flex:1 でも、ラベルが nowrap だと中身の最小幅が効いて 5 つ並びが
          画面を超えることがある。0 まで縮めて宛がうことを許して、横の
          はみ出しを止める。 */
       min-width: 0;
+    }
+    /* 現在地は色と太さで示す。面は押している間だけ(extra.css の :active)。
+       ここで言い切っておくと、後から読む上書きを待つ間に、角のない面が見えない。 */
+    .nav-bottom .nav-link[aria-current='page'] {
+      background: none;
     }
 
   }
