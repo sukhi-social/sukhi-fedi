@@ -988,3 +988,8 @@ a, button, summary, label, select, [role="button"], [role="menuitem"] {
   background: var(--color-accent-strong);
   filter: brightness(0.88);
 }
+/* 下の帯は角のない帯なので、押した面だけ、やわらかく丸めて橙の淡い色に。 */
+.nav-bottom .nav-link:active {
+  background: var(--color-accent-soft);
+  border-radius: var(--radius);
+}
