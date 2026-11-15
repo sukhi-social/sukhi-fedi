@@ -995,11 +995,37 @@ a, button, summary, label, select, [role="button"], [role="menuitem"] {
   background: var(--color-accent-strong);
   filter: brightness(0.88);
 }
-/* 下の帯は角のない帯なので、押した面だけ、やわらかく丸めて橙の淡い色に。 */
-.nav-bottom .nav-link:active {
-  /* 面は大きいので、色は淡く(濃い橙だと、帯の中で目立ちすぎて気が散る)。 */
-  background: color-mix(in srgb, var(--color-accent-soft) 45%, transparent);
+/* 下の帯: 押した面は、中心から、すうっと広がる(::before を拡大)。
+   面は大きいので色は淡く(濃い橙だと、帯の中で目立ちすぎて気が散る)。 */
+.nav-bottom .nav-link {
+  position: relative;
+  z-index: 0;
+}
+.nav-bottom .nav-link::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
   border-radius: var(--radius);
+  background: color-mix(in srgb, var(--color-accent-soft) 45%, transparent);
+  opacity: 0;
+  transform: scale(0.4);
+  /* 離すとき: 広がったまま、ゆっくり薄れる。 */
+  transition:
+    opacity 0.2s cubic-bezier(0.2, 0, 0, 1),
+    transform 0.2s cubic-bezier(0.2, 0, 0, 1);
+  pointer-events: none;
+}
+.nav-bottom .nav-link:active::before {
+  opacity: 1;
+  transform: scale(1);
+  transition:
+    opacity 0.1s cubic-bezier(0, 0, 0, 1),
+    transform 0.16s cubic-bezier(0, 0, 0, 1);
+}
+/* 面は ::before が受け持つので、項目自身は塗らない。 */
+.nav-bottom .nav-link:active {
+  background: none;
 }
 
 /* 離すとき: 触れていない間は、押すときより、ゆっくり(約 0.2 秒)。
