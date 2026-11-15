@@ -995,21 +995,27 @@ a, button, summary, label, select, [role="button"], [role="menuitem"] {
   background: var(--color-accent-strong);
   filter: brightness(0.88);
 }
-/* 下の帯: 押した面は、中心から、すうっと広がる(::before を拡大)。
-   面は大きいので色は淡く(濃い橙だと、帯の中で目立ちすぎて気が散る)。 */
+/* 下の帯: 押した面は、まん丸の円が中心から広がり、項目の角丸でクリップされる
+   (Android のリップルの形)。面は大きいので色は淡く(濃い橙だと、帯の中で
+   目立ちすぎて気が散る)。 */
 .nav-bottom .nav-link {
   position: relative;
   z-index: 0;
+  overflow: hidden;
 }
 .nav-bottom .nav-link::before {
   content: '';
   position: absolute;
-  inset: 0;
   z-index: -1;
-  border-radius: var(--radius);
+  /* 円の直径は、項目の対角より大きく(幅の 1.3 倍)。中心に置いて、0 から広げる。 */
+  top: 50%;
+  left: 50%;
+  width: 130%;
+  aspect-ratio: 1;
+  border-radius: 50%;
   background: color-mix(in srgb, var(--color-accent-soft) 45%, transparent);
   opacity: 0;
-  transform: scale(0.4);
+  transform: translate(-50%, -50%) scale(0);
   /* 離すとき: 広がったまま、ゆっくり薄れる。 */
   transition:
     opacity 0.2s cubic-bezier(0.2, 0, 0, 1),
@@ -1018,10 +1024,10 @@ a, button, summary, label, select, [role="button"], [role="menuitem"] {
 }
 .nav-bottom .nav-link:active::before {
   opacity: 1;
-  transform: scale(1);
+  transform: translate(-50%, -50%) scale(1);
   transition:
     opacity 0.1s cubic-bezier(0, 0, 0, 1),
-    transform 0.16s cubic-bezier(0, 0, 0, 1);
+    transform 0.22s cubic-bezier(0, 0, 0, 1);
 }
 /* 面は ::before が受け持つので、項目自身は塗らない。 */
 .nav-bottom .nav-link:active {
