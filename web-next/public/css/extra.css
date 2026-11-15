@@ -960,6 +960,9 @@ a, button, summary, label, select, [role="button"], [role="menuitem"] {
 .clips-names { flex: 1; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* 押した瞬間 ── タッチには hover が無いので、「触れた」を面と大きさで、
    すぐ返す。遅れず(transition なし)、ほんの少し沈む。 */
+/* 押した瞬間 ── タッチには hover が無いので、「触れた」を面と大きさで返す。
+   指が押し込む動きに合わせ、ほんの少し沈みながら、面がすうっと色づく
+   (ease-out: 出だしが速く、終わりがやわらかい)。 */
 .btn:active:not(:disabled),
 .chip:active,
 .icon-btn:active:not(:disabled),
@@ -971,7 +974,10 @@ a, button, summary, label, select, [role="button"], [role="menuitem"] {
 .nav-menu-item:active,
 .emoji-btn:active {
   background: var(--fill-active);
-  transition: none;
+  transition:
+    background-color 0.14s ease-out,
+    transform 0.14s ease-out,
+    filter 0.14s ease-out;
 }
 .btn:active:not(:disabled),
 .chip:active,
@@ -992,4 +998,12 @@ a, button, summary, label, select, [role="button"], [role="menuitem"] {
 .nav-bottom .nav-link:active {
   background: var(--color-accent-soft);
   border-radius: var(--radius);
+}
+
+/* 離すとき: 沈んだ分が、面の消えるのと同じ間合いで戻る。 */
+.nav-link {
+  transition:
+    color 0.12s ease,
+    background-color 0.14s ease-out,
+    transform 0.14s ease-out;
 }
