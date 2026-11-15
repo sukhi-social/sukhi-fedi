@@ -1000,10 +1000,11 @@ a, button, summary, label, select, [role="button"], [role="menuitem"] {
   border-radius: var(--radius);
 }
 
-/* 離すとき: 沈んだ分が、面の消えるのと同じ間合いで戻る。 */
+/* 離すとき: 触れていない間は、押すときより、ゆっくり(約 0.2 秒)。
+   沈んだ分と面の色が、同じやわらかい曲線(Material の standard)で戻る。 */
 .nav-link {
   transition:
     color 0.12s ease,
-    background-color 0.14s ease-out,
-    transform 0.14s ease-out;
+    background-color 0.2s cubic-bezier(0.2, 0, 0, 1),
+    transform 0.2s cubic-bezier(0.2, 0, 0, 1);
 }
