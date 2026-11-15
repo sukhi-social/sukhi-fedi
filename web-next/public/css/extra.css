@@ -1029,9 +1029,11 @@ a, button, summary, label, select, [role="button"], [role="menuitem"] {
     opacity 0.1s cubic-bezier(0, 0, 0, 1),
     transform 0.22s cubic-bezier(0, 0, 0, 1);
 }
-/* 面は ::before が受け持つので、項目自身は塗らない。 */
+/* 面は ::before が受け持つので、項目自身は塗らない。
+   動きの主役は広がる円なので、沈みは最小限(0.98 倍)にとどめる。 */
 .nav-bottom .nav-link:active {
   background: none;
+  transform: scale(0.98);
 }
 
 /* 離すとき: 触れていない間は、押すときより、ゆっくり(約 0.2 秒)。
