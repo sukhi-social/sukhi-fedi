@@ -974,9 +974,10 @@ a, button, summary, label, select, [role="button"], [role="menuitem"] {
 .nav-menu-item:active,
 .emoji-btn:active {
   background: var(--fill-active);
+  /* 沈みは速く(指に付いてくる)、色はそのあとを追う。 */
   transition:
+    transform 0.08s cubic-bezier(0, 0, 0, 1),
     background-color 0.14s ease-out,
-    transform 0.14s ease-out,
     filter 0.14s ease-out;
 }
 .btn:active:not(:disabled),
@@ -996,7 +997,8 @@ a, button, summary, label, select, [role="button"], [role="menuitem"] {
 }
 /* 下の帯は角のない帯なので、押した面だけ、やわらかく丸めて橙の淡い色に。 */
 .nav-bottom .nav-link:active {
-  background: var(--color-accent-soft);
+  /* 面は大きいので、色は淡く(濃い橙だと、帯の中で目立ちすぎて気が散る)。 */
+  background: color-mix(in srgb, var(--color-accent-soft) 45%, transparent);
   border-radius: var(--radius);
 }
 
