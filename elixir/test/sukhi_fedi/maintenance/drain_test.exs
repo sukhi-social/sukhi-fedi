@@ -92,11 +92,12 @@ defmodule SukhiFedi.Maintenance.DrainTest do
     Keyword.merge(
       [
         root: Path.join(dir, "backups"),
-        config: %Config{dir: Path.join(dir, "datalevin"), bin: "sh"},
-        cmd: fn _exe, args ->
-          if "copy" in args, do: File.mkdir_p!(List.last(args))
-          {"ok", 0}
+        config: %Config{dir: Path.join(dir, "datalevin")},
+        copy: fn dest ->
+          File.mkdir_p!(dest)
+          {:ok, %{generation: 1, chunks: 0, bytes: 0, "last-seq": 1}}
         end,
+        source: fn -> dir end,
         free_bytes: fn _ -> :unknown end,
         manifest: fn path -> File.write(path, "{}") end
       ],
@@ -209,9 +210,9 @@ defmodule SukhiFedi.Maintenance.DrainTest do
       {world, _events} = fake()
       assert {:ok, _} = Drain.close(opts(world))
 
-      failing = backup_opts(dir, cmd: fn _exe, _args -> {"disk on fire", 1} end)
+      failing = backup_opts(dir, copy: fn _ -> {:error, :disk_on_fire} end)
 
-      assert {:error, {:dtlv_copy, 1, "disk on fire"}} =
+      assert {:error, {:store_backup, :disk_on_fire}} =
                Drain.backup(opts(world, backup: failing))
 
       assert Intake.closed?()

@@ -1,25 +1,27 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 defmodule SukhiFedi.Maintenance.Backup do
   @moduledoc """
-  A copy of everything a Datalevin instance needs to come back
+  A copy of everything the store needs to come back
   (docs/OPS_DRAIN_BACKUP.ja.md), into one directory:
 
       <root>/<UTC stamp>/
-        datalevin/            dtlv copy of DATALEVIN_DIR   (the business data)
-        datalevin/.sukhi-store.json
+        datalevin/ecto_hosi/events/   the store (restore: `datalevin/` is DATALEVIN_DIR)
+        datalevin/.sukhi-store.json   when there is one
         backup-manifest.json  the restore inventory `Release.check_backup_manifest!/1` reads
-        backup-info.json      what this run copied: sizes, versions, the door's state
+        backup-info.json      what this run copied: size, the last write in it, the door's state
+
+  The store makes the copy itself (`Hosi.backup/3`), so `run/1` works on a
+  live server and only on a running one: reads and writes go on, writes wait
+  for the last step, and the copy is the store as it was at one moment. Only
+  the event log is copied; the current-state database is made again from it
+  when the restored store first opens. Every chunk is checked against the
+  store's own hashes while it is copied. The drain
+  (`SukhiFedi.Maintenance.Drain.backup/1`) is what makes the moment quiet for
+  PostgreSQL too. A plain `cp` of a running store is not a backup.
 
   The directory is built as `<stamp>.partial` and renamed only after every
-  piece was copied **and read back** (`dtlv stat` on each copy), so a
-  directory with a bare stamp is a copy that opened. A failed run removes its partial and leaves nothing that
-  looks like a backup.
-
-  The copy tool is the one built for a database in use: `dtlv copy`
-  ("regardless of whether it is now in use", dtlv's own help). So `run/1`
-  works on a live server; the drain (`SukhiFedi.Maintenance.Drain.backup/1`)
-  is what makes the moment quiet. A plain `cp` of these files is not a backup
-  and is never used here.
+  piece was copied, so a directory with a bare stamp is a whole copy. A failed
+  run removes its partial and leaves nothing that looks like a backup.
 
   **Not covered**: everything in PostgreSQL — the accounts and how they sign
   in, the audit trail, the outbox, the job queues, and the raw bodies when
@@ -40,7 +42,8 @@ defmodule SukhiFedi.Maintenance.Backup do
   @default_keep 3
   @stamp ~r/\A\d{8}T\d{6}Z\z/
   @partial ~r/\A\d{8}T\d{6}Z\.partial\z/
-  @cmd_timeout_ms 30 * 60 * 1000
+  # Under DATALEVIN_DIR, as `SukhiFedi.Repo.init/2` places it.
+  @store "ecto_hosi"
 
   @type info :: %{dir: String.t(), bytes: non_neg_integer(), items: [map()], pruned: [String.t()]}
 
@@ -58,7 +61,7 @@ defmodule SukhiFedi.Maintenance.Backup do
 
   Options (all for tests, apart from `:keep`): `:root`, `:keep` (how many
   complete backups to retain, default #{@default_keep}; `nil` keeps all),
-  `:config` (a `Store.Config`), `:cmd`, `:free_bytes`,
+  `:config` (a `Store.Config`), `:copy`, `:source`, `:free_bytes`,
   `:now`, `:manifest`.
   """
   @spec run(keyword()) :: {:ok, info()} | {:error, term()}
@@ -82,10 +85,11 @@ defmodule SukhiFedi.Maintenance.Backup do
       with :ok <- absent(final),
            :ok <- File.mkdir_p(partial),
            :ok <- enough_space(ctx, partial),
-           {:ok, items} <- copy_datalevin(ctx, partial),
-           :ok <- write_manifests(ctx, partial, items),
+           {:ok, report} <- copy_store(ctx, partial),
+           items = [%{kind: :datalevin, path: "datalevin", bytes: report.bytes}],
+           :ok <- write_manifests(ctx, partial, items, report),
            :ok <- File.rename(partial, final) do
-        {:ok, %{dir: final, items: items, bytes: Enum.sum(Enum.map(items, & &1.bytes))}}
+        {:ok, %{dir: final, items: items, bytes: report.bytes}}
       end
 
     case result do
@@ -128,72 +132,39 @@ defmodule SukhiFedi.Maintenance.Backup do
     end
   end
 
-  # ── Datalevin ─────────────────────────────────────────────────────────────
+  # ── The store ─────────────────────────────────────────────────────────────
 
-  defp copy_datalevin(ctx, partial) do
+  defp copy_store(ctx, partial) do
     dest = Path.join(partial, "datalevin")
+    legacy = Manifest.path(ctx.config)
 
-    envs = [{ctx.config.dir, dest, :datalevin}]
+    case ctx.copy.(Path.expand(Path.join(dest, @store))) do
+      {:ok, report} ->
+        with :ok <- carry(legacy, Path.join(dest, Path.basename(legacy))), do: {:ok, report}
 
-    with {:ok, exe} <- dtlv(ctx),
-         {:ok, items} <- copy_envs(ctx, exe, envs, partial) do
-      store = Manifest.path(ctx.config)
-
-      if File.regular?(store) do
-        :ok = File.cp(store, Path.join(dest, Path.basename(store)))
-      end
-
-      {:ok, items}
+      {:error, reason} ->
+        {:error, {:store_backup, reason}}
     end
   end
 
-  defp copy_envs(ctx, exe, envs, partial) do
-    Enum.reduce_while(envs, {:ok, []}, fn {src, dst, kind}, {:ok, acc} ->
-      case copy_env(ctx, exe, src, dst) do
-        :ok ->
-          item = %{kind: kind, path: Path.relative_to(dst, partial), bytes: size(dst)}
-          {:cont, {:ok, acc ++ [item]}}
+  defp carry(from, to), do: if(File.regular?(from), do: File.cp(from, to), else: :ok)
 
-        {:error, _} = error ->
-          {:halt, error}
-      end
-    end)
-  end
-
-  # `dtlv -d SRC copy DEST`, then `dtlv -d DEST stat` on the copy: the copy has
-  # to open. (-Xmx etc. come first, as for the long-running child.)
-  defp copy_env(ctx, exe, src, dst) do
-    args = Config.runtime_args(ctx.config)
-
-    with :ok <- File.mkdir_p(dst),
-         :ok <- run_cmd(ctx, :dtlv_copy, exe, args ++ ["-d", src, "copy", dst]) do
-      run_cmd(ctx, :dtlv_stat, exe, args ++ ["-d", dst, "stat"])
-    end
-  end
-
-  defp dtlv(ctx) do
-    case System.find_executable(ctx.config.bin) do
-      nil -> {:error, {:dtlv_not_found, ctx.config.bin}}
-      exe -> {:ok, exe}
-    end
-  end
-
-  defp run_cmd(ctx, what, exe, args) do
-    case ctx.cmd.(exe, args) do
-      {_out, 0} -> :ok
-      {out, status} -> {:error, {what, status, tail(out)}}
-    end
+  # The open store copies its own event log; it is the only one that may.
+  defp hosi_backup(dir) do
+    %{conn: conn} = Ecto.Adapter.lookup_meta(SukhiFedi.Repo)
+    Hosi.backup(conn, dir)
   end
 
   # ── Manifests ─────────────────────────────────────────────────────────────
 
-  defp write_manifests(ctx, partial, items) do
+  defp write_manifests(ctx, partial, items, report) do
     with :ok <- ctx.manifest.(Path.join(partial, "backup-manifest.json")) do
       info = %{
-        format: 1,
+        format: 2,
         created_at: DateTime.to_iso8601(ctx.now.()),
         app_version: to_string(Application.spec(:sukhi_fedi, :vsn)),
-        store: "datalevin",
+        store: "hosi",
+        last_seq: report[:"last-seq"],
         raw_backend: System.get_env("SUKHI_RAW_BACKEND", "postgres"),
         items: items,
         intake: SukhiShared.Intake.marker(SukhiShared.Intake.status())
@@ -209,7 +180,7 @@ defmodule SukhiFedi.Maintenance.Backup do
   # the sources weigh (a little over, for the copy's own overhead) with what
   # the volume has; when the volume cannot be read, say nothing and go on.
   defp enough_space(ctx, partial) do
-    need = ceil(source_bytes(ctx) * 1.1)
+    need = ceil(size(ctx.source.()) * 1.1)
 
     case ctx.free_bytes.(partial) do
       free when is_integer(free) and free < need ->
@@ -218,10 +189,6 @@ defmodule SukhiFedi.Maintenance.Backup do
       _ ->
         :ok
     end
-  end
-
-  defp source_bytes(ctx) do
-    size(ctx.config.dir)
   end
 
   @doc false
@@ -262,15 +229,18 @@ defmodule SukhiFedi.Maintenance.Backup do
   defp absent(path),
     do: if(File.exists?(path), do: {:error, {:exists, path}}, else: :ok)
 
-  defp tail(out), do: out |> String.trim() |> String.slice(-400..-1//1)
-
   defp ctx(opts) do
     config = Keyword.get_lazy(opts, :config, &Config.current/0)
 
     %{
       root: Keyword.get_lazy(opts, :root, &root/0),
       config: config,
-      cmd: Keyword.get(opts, :cmd, &cmd/2),
+      copy: Keyword.get(opts, :copy, &hosi_backup/1),
+      # what the copy weighs: the event log (the current-state database is not copied)
+      source:
+        Keyword.get(opts, :source, fn ->
+          Path.join(Keyword.fetch!(SukhiFedi.Repo.config(), :dir), "events")
+        end),
       free_bytes: Keyword.get(opts, :free_bytes, &free_bytes/1),
       manifest:
         Keyword.get(opts, :manifest, fn path ->
@@ -278,16 +248,5 @@ defmodule SukhiFedi.Maintenance.Backup do
         end),
       now: Keyword.get(opts, :now, fn -> DateTime.utc_now() |> DateTime.truncate(:second) end)
     }
-  end
-
-  # One command, with an end: a copy that hangs would hang the rpc and the
-  # maintenance window with it.
-  defp cmd(exe, args) do
-    task = Task.async(fn -> System.cmd(exe, args, stderr_to_stdout: true) end)
-
-    case Task.yield(task, @cmd_timeout_ms) || Task.shutdown(task, :brutal_kill) do
-      {:ok, result} -> result
-      _ -> {"timed out after #{div(@cmd_timeout_ms, 1000)}s", 124}
-    end
   end
 end

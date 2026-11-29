@@ -162,14 +162,15 @@ defmodule SukhiFedi.MixProject do
   # builds libhosi from that same commit. It is not hosigraph v0.2.0 on purpose:
   # that release removed the `dtlv` khana (`[:dtlv, exe]`, "bad :khana"), which
   # SukhiFedi.Repo still opens with; moving to it means moving to the
-  # `dtlv-repl` khana first.
+  # `dtlv-repl` khana first. The commit is the head of hosigraph's `backup-0.2`
+  # branch: the earlier pin plus the `backup` call `Maintenance.Backup` uses.
   defp hosi_dep do
     case System.get_env("HOSI_PATH") do
       nil ->
         {:hosi,
          github: "sukhi-social/hosigraph",
          sparse: "hosigraph-ex",
-         ref: "506c83ca89d992c4f47634c000da70ceaf10b06d",
+         ref: "c40b8857073b86ecf3e6f50fe848134a10dd6194",
          override: true}
 
       path ->
