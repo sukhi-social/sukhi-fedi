@@ -71,6 +71,12 @@ mix test --only integration "$@"
 # caller picked what to run, so leave them be.
 if [ "$#" -eq 0 ]; then
   echo "→ delivery: queue tests"
+  # On a database of their own: after the suite above has filled and emptied
+  # the job table, pgrust can refuse Oban's queries on it ("gravity: refused").
+  export DB_NAME="${DB_NAME:-sukhi_fedi_test}_queue"
+  pgrust_createdb "$PORT" "$DB_NAME"
+  # Starting the gateway makes the tables (`outbox` is its own).
+  mix app.start
   cd "$ROOT/delivery"
   # --no-start: the delivery app alone cannot start its store (the Datalevin
   # adapter is the gateway's); these tests start what they need themselves.

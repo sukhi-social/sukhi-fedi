@@ -7,6 +7,7 @@ defmodule SukhiFedi.Notes.Create do
   is about (`SukhiFedi.Outbox` says what that holds).
   """
 
+  alias SukhiFedi.Schema.{NoteMedia, PollOption}
   import Ecto.Query
 
   alias SukhiFedi.Accounts
@@ -655,7 +656,7 @@ defmodule SukhiFedi.Notes.Create do
               %{title: title, position: idx, poll_id: pid}
             end)
 
-          {n, _} = repo.insert_all("poll_options", rows)
+          {n, _} = repo.insert_all(PollOption, rows)
           {:ok, n}
         end)
 
@@ -840,7 +841,7 @@ defmodule SukhiFedi.Notes.Create do
     |> Multi.run(:media_attached, fn repo, %{note: note, media_check: media_ids} ->
       # note_media is a pure join table — no timestamps in the schema.
       rows = Enum.map(media_ids, fn mid -> %{note_id: note.id, media_id: mid} end)
-      {n, _} = repo.insert_all("note_media", rows)
+      {n, _} = repo.insert_all(NoteMedia, rows)
 
       # Stamp attached_at so subsequent attach attempts (or the
       # idempotency check in MediaCtx.attach/3) treat these rows as

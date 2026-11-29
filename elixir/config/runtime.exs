@@ -390,7 +390,8 @@ if config_env() == :prod do
         String.to_integer(System.get_env("OBAN_SUSPENSION_HINT_CONCURRENCY", "2")),
       publish: String.to_integer(System.get_env("OBAN_PUBLISH_CONCURRENCY", "5")),
       preview: String.to_integer(System.get_env("OBAN_PREVIEW_CONCURRENCY", "3")),
-      backfill: String.to_integer(System.get_env("OBAN_BACKFILL_CONCURRENCY", "2"))
+      backfill: String.to_integer(System.get_env("OBAN_BACKFILL_CONCURRENCY", "2")),
+      import: String.to_integer(System.get_env("OBAN_IMPORT_CONCURRENCY", "10"))
     ]
 end
 

@@ -9,6 +9,7 @@ defmodule SukhiDelivery.PullFederation.Peers do
   ever moves forward.
   """
 
+  alias SukhiDelivery.Schema.PullPeer
   import Ecto.Query
 
   alias SukhiDelivery.Repo
@@ -27,7 +28,7 @@ defmodule SukhiDelivery.PullFederation.Peers do
     ensure(host)
     forward(host, through)
 
-    from(p in "pull_peers", where: p.host == ^host)
+    from(p in PullPeer, where: p.host == ^host)
     |> Repo.update_all(set: [notified_at: now(), failures: 0, last_error: nil])
 
     :ok
@@ -38,7 +39,7 @@ defmodule SukhiDelivery.PullFederation.Peers do
   def failed(host, reason) do
     ensure(host)
 
-    from(p in "pull_peers", where: p.host == ^host)
+    from(p in PullPeer, where: p.host == ^host)
     |> Repo.update_all(
       set: [notified_at: now(), last_error: String.slice(reason, 0, 300)],
       inc: [failures: 1]
@@ -48,14 +49,14 @@ defmodule SukhiDelivery.PullFederation.Peers do
   end
 
   defp ensure(host) do
-    Repo.insert_all("pull_peers", [%{host: host}],
+    Repo.insert_all(PullPeer, [%{host: host}],
       on_conflict: :nothing,
       conflict_target: [:host]
     )
   end
 
   defp forward(host, through) do
-    from(p in "pull_peers", where: p.host == ^host and p.notified_through < ^through)
+    from(p in PullPeer, where: p.host == ^host and p.notified_through < ^through)
     |> Repo.update_all(set: [notified_through: through])
   end
 

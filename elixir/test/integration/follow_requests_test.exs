@@ -83,7 +83,117 @@ defmodule SukhiFedi.Integration.FollowRequestsTest do
     end
   end
 
+  describe "the follower is resolved before the follow is saved" do
+    test "an accepted follow keeps the follower's account id" do
+      carol = unlocked_account!("carol_id")
+      dave = remote_follower!("dave_id", "https://remote.test/users/dave_id")
+
+      handle_follow(carol, dave.actor_uri)
+
+      dave_id = dave.id
+      assert [%Follow{follower_id: ^dave_id}] = follows(carol.id)
+    end
+
+    test "an authorized request keeps the follower's account id" do
+      alice = locked_account!("alice_id")
+      bob = remote_follower!("bob_id", "https://remote.test/users/bob_id")
+      handle_follow(alice, bob.actor_uri)
+
+      assert {:ok, _} = manual(fn -> Follows.authorize(alice.id, bob.id) end)
+
+      bob_id = bob.id
+      assert [%Follow{follower_id: ^bob_id}] = follows(alice.id)
+    end
+
+    test "a local follow keeps the follower's account id" do
+      erin = unlocked_account!("erin_id")
+      frank = unlocked_account!("frank_id")
+
+      assert {:ok, _} = manual(fn -> SukhiFedi.Social.request_follow(erin, frank.id) end)
+
+      erin_id = erin.id
+      assert [%Follow{follower_id: ^erin_id}] = follows(frank.id)
+    end
+
+    test "an unknown actor is neither saved nor accepted yet; a job retries" do
+      carol = unlocked_account!("carol_wait")
+      uri = "https://unreachable.invalid/users/gina"
+
+      handle_follow(carol, uri)
+
+      assert follows(carol.id) == []
+      assert accepts(uri) == []
+      assert [%{args: %{"follower_uri" => ^uri}}] = retries()
+    end
+
+    test "the job saves and accepts the follow once the actor resolves" do
+      carol = unlocked_account!("carol_later")
+      uri = "https://unreachable.invalid/users/hana"
+      handle_follow(carol, uri)
+      [job] = retries()
+
+      assert {:error, :ingest_failed} = manual(fn -> perform(job) end)
+      assert follows(carol.id) == []
+
+      hana = remote_follower!("hana", uri)
+      assert :ok = manual(fn -> perform(job) end)
+
+      hana_id = hana.id
+      assert [%Follow{follower_id: ^hana_id, state: "accepted"}] = follows(carol.id)
+      assert [_] = accepts(uri)
+    end
+
+    test "the job accepts nothing for an account closed in the meantime" do
+      carol = unlocked_account!("carol_closed")
+      uri = "https://unreachable.invalid/users/judy"
+      handle_follow(carol, uri)
+      [job] = retries()
+
+      carol
+      |> Ecto.Changeset.change(%{deleted_at: DateTime.utc_now() |> DateTime.truncate(:second)})
+      |> SukhiFedi.AccountRepo.update!()
+
+      remote_follower!("judy", uri)
+      assert :ok = manual(fn -> perform(job) end)
+
+      assert follows(carol.id) == []
+      assert accepts(uri) == []
+    end
+
+    test "an Undo before the actor resolves cancels the retry" do
+      carol = unlocked_account!("carol_undo")
+      uri = "https://unreachable.invalid/users/ivan"
+      handle_follow(carol, uri)
+
+      inner = %{"type" => "Follow", "actor" => uri, "object" => ActorJson.actor_uri(carol.username)}
+      assert :ok = manual(fn -> Follows.undo_follow(uri, inner) end)
+
+      assert retries() == []
+    end
+  end
+
   # ── helpers ────────────────────────────────────────────────────────────
+
+  @retry_worker "SukhiFedi.AP.FollowAcceptWorker"
+
+  # Retries still waiting to run (a cancelled one is not).
+  defp retries do
+    jobs(@retry_worker) |> Enum.filter(&(&1.state in ["available", "scheduled", "retryable"]))
+  end
+
+  # Accept deliveries queued for the follower's inbox.
+  defp accepts(follower_uri) do
+    jobs("SukhiDelivery.Delivery.Worker")
+    |> Enum.filter(
+      &(&1.args["inbox_url"] == "#{follower_uri}/inbox" and &1.args["raw_json"]["type"] == "Accept")
+    )
+  end
+
+  defp jobs(worker) do
+    SukhiFedi.Queue.repo().all(from j in Oban.Job, where: j.worker == ^worker)
+  end
+
+  defp perform(job), do: SukhiFedi.AP.FollowAcceptWorker.perform(job)
 
   defp handle_follow(followee, follower_uri, instrument \\ nil) do
     followee_uri = ActorJson.actor_uri(followee.username)

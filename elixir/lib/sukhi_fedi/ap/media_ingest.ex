@@ -13,6 +13,7 @@ defmodule SukhiFedi.AP.MediaIngest do
   media, so re-delivery and a re-run of the backfill won't duplicate.
   """
 
+  alias SukhiFedi.Schema.NoteMedia
   import Ecto.Query
 
   alias SukhiFedi.Addons.Media
@@ -57,7 +58,7 @@ defmodule SukhiFedi.AP.MediaIngest do
   @doc "True when the note already has at least one media row linked."
   @spec has_media?(integer()) :: boolean()
   def has_media?(note_id) do
-    Repo.exists?(from(nm in "note_media", where: nm.note_id == ^note_id))
+    Repo.exists?(from(nm in NoteMedia, where: nm.note_id == ^note_id))
   end
 
   defp attrs(%{} = att, account_id) do

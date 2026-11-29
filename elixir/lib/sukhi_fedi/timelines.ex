@@ -13,6 +13,7 @@ defmodule SukhiFedi.Timelines do
   paths can converge.
   """
 
+  alias SukhiFedi.Schema.NoteTag
   import Ecto.Query
 
   alias SukhiFedi.{Accounts, HotCache, Repo}
@@ -91,8 +92,9 @@ defmodule SukhiFedi.Timelines do
 
     note_account_ids = mine ++ (following_account_ids -- hidden)
 
+    # `--` is right-associative: take the three sets away as one list.
     boost_account_ids =
-      mine ++ (following_account_ids -- (excluded -- (pl.hide_boosts -- hidden)))
+      mine ++ (following_account_ids -- (excluded ++ pl.hide_boosts ++ hidden))
 
     load_notes = fn ->
       newest(Note, note_account_ids, limit, opts, fn ids ->
@@ -420,7 +422,7 @@ defmodule SukhiFedi.Timelines do
   defp relational_tag(name, opts, local?) do
     base =
       from(n in Note,
-        join: nt in "note_tags",
+        join: nt in NoteTag,
         on: nt.note_id == n.id,
         join: t in Tag,
         on: t.id == nt.tag_id,
@@ -535,8 +537,8 @@ defmodule SukhiFedi.Timelines do
       # read first, then `in ^ids`: the store has no subquery in a where
       tagged =
         Repo.all(
-          from(nt in "note_tags",
-            join: t in "tags",
+          from(nt in NoteTag,
+            join: t in Tag,
             on: t.id == nt.tag_id,
             where: t.name == ^tag,
             select: nt.note_id

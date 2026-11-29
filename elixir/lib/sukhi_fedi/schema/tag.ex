@@ -2,6 +2,7 @@
 defmodule SukhiFedi.Schema.Tag do
   use Ecto.Schema
   use Ecto.Hosi.Schema
+  alias SukhiFedi.Schema.NoteTag
   import Ecto.Changeset
 
   # the catalog's unique indexes, kept by the store
@@ -10,7 +11,7 @@ defmodule SukhiFedi.Schema.Tag do
   schema "tags" do
     field(:name, :string)
 
-    many_to_many(:notes, SukhiFedi.Schema.Note, join_through: "note_tags")
+    many_to_many(:notes, SukhiFedi.Schema.Note, join_through: NoteTag)
 
     timestamps(type: :utc_datetime, inserted_at: :created_at, updated_at: false)
   end

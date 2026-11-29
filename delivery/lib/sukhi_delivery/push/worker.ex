@@ -17,6 +17,7 @@ defmodule SukhiDelivery.Push.Worker do
 
   use Oban.Worker, queue: :push, max_attempts: 5
 
+  alias SukhiDelivery.Schema.PushSubscription
   alias SukhiDelivery.Repo
   alias WebPush.Subscription
 
@@ -74,7 +75,7 @@ defmodule SukhiDelivery.Push.Worker do
   defp forget(subscription_id) when is_integer(subscription_id) do
     {n, _} =
       Repo.delete_all(
-        from p in "push_subscriptions",
+        from p in PushSubscription,
           where: p.id == ^subscription_id
       )
 

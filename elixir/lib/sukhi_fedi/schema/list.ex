@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 defmodule SukhiFedi.Schema.List do
   use Ecto.Schema
+  alias SukhiFedi.Schema.ListAccount
   import Ecto.Changeset
 
   @replies_policies ~w(followed list none)
@@ -26,7 +27,7 @@ defmodule SukhiFedi.Schema.List do
     field(:filter_replies, :string, default: "all")
     belongs_to(:account, SukhiFedi.Schema.Account)
 
-    many_to_many(:accounts, SukhiFedi.Schema.Account, join_through: "list_accounts")
+    many_to_many(:accounts, SukhiFedi.Schema.Account, join_through: ListAccount)
 
     timestamps(type: :utc_datetime, inserted_at: :created_at, updated_at: :updated_at)
   end

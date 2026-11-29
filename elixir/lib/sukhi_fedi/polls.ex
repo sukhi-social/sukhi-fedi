@@ -136,7 +136,7 @@ defmodule SukhiFedi.Polls do
         })
         |> Repo.insert()
 
-      Repo.insert_all("poll_options", Enum.map(rows, &Map.put(&1, :poll_id, pid)))
+      Repo.insert_all(PollOption, Enum.map(rows, &Map.put(&1, :poll_id, pid)))
       :ok
     else
       :ok

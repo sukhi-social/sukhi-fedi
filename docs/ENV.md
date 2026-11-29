@@ -216,6 +216,7 @@ consistently >0 in `oban_jobs WHERE state='available'`.
 | `OBAN_PUBLISH_CONCURRENCY` | `5` | gateway — publish jobs |
 | `OBAN_PREVIEW_CONCURRENCY` | `3` | gateway — link-preview fetches |
 | `OBAN_BACKFILL_CONCURRENCY` | `2` | gateway — remote outbox backfill |
+| `OBAN_IMPORT_CONCURRENCY` | `10` | gateway — imported follows (account import) |
 
 ## Pull Federation (gateway, delivery)
 

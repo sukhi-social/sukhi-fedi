@@ -18,6 +18,7 @@ defmodule SukhiDelivery.PullFederation.Route do
   heard of Pull Federation sees no difference.
   """
 
+  alias SukhiDelivery.Schema.PullPeer
   import Ecto.Query
 
   alias SukhiDelivery.Repo
@@ -67,7 +68,7 @@ defmodule SukhiDelivery.PullFederation.Route do
   defp tripped(hosts, now) do
     since = DateTime.add(now, -@half_open_ms, :millisecond)
 
-    from(p in "pull_peers",
+    from(p in PullPeer,
       where: p.host in ^hosts and p.failures >= ^@trip and p.notified_at > ^since,
       select: p.host
     )

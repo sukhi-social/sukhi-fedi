@@ -21,6 +21,7 @@ defmodule SukhiFedi.Web.MapController do
   こちらは「いま、どの線路を、どのくらい列車が走っているか」だけ。
   """
 
+  alias SukhiFedi.Schema.DeliveryReceipt
   import Ecto.Query
   import Plug.Conn
 
@@ -116,7 +117,7 @@ defmodule SukhiFedi.Web.MapController do
   defp recent_deliveries(since) do
     since_naive = DateTime.to_naive(since)
 
-    from(r in "delivery_receipts",
+    from(r in DeliveryReceipt,
       where: r.delivered_at > ^since_naive and r.status == "delivered",
       select: count(r.id)
     )

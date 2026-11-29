@@ -2,7 +2,8 @@
 defmodule SukhiFedi.AP.Instructions.Follows do
   @moduledoc """
   Inbound follow traffic: recording an auto-accepted `Follow` (with the
-  Accept delivery, actor-cache nudge and recent-post backfill), flipping
+  Accept delivery, actor-cache nudge and recent-post backfill) once the
+  follower's actor is resolved, flipping
   our outbound follows on `Accept(Follow)`, relay accepts, and
   `Undo(Follow)`.
   """
@@ -10,7 +11,7 @@ defmodule SukhiFedi.AP.Instructions.Follows do
   import Ecto.Query
 
   alias SukhiFedi.Accounts
-  alias SukhiFedi.AP.ActorJson
+  alias SukhiFedi.AP.{ActorJson, FollowAcceptWorker}
   alias SukhiFedi.AP.Instructions.{Extract, Resolve}
   alias SukhiFedi.{Notifications, Outbox, Relays, Repo}
   alias SukhiFedi.Schema.{Account, Follow, FollowRequest, Note}
@@ -30,6 +31,10 @@ defmodule SukhiFedi.AP.Instructions.Follows do
   The `save_and_reply` body: persist the accepted follow, notify the
   followee, deliver the prepared Accept, and warm the new follower up
   (actor-cache nudge + recent-post backfill).
+
+  A follow is saved only with its follower's account. When the actor cannot
+  be resolved now, nothing is saved or answered, and
+  `SukhiFedi.AP.FollowAcceptWorker` tries again later.
   """
   def handle_accepted_follow(save_data, reply, inbox_url) do
     followee = local_followee(save_data)
@@ -40,9 +45,48 @@ defmodule SukhiFedi.AP.Instructions.Follows do
       # out (rebuilt) only once the owner authorizes.
       hold_pending_request(save_data, inbox_url, followee)
     else
-      accept_follow_now(save_data, reply, inbox_url)
+      with {:error, _} <- accept_follow(save_data, reply, inbox_url, followee) do
+        retry_later(save_data, reply, inbox_url, followee)
+      end
     end
   end
+
+  @doc """
+  The retry of `handle_accepted_follow/3`: the same steps, with
+  `{:error, :ingest_failed}` while the follower still cannot be resolved.
+  A followee account closed in the meantime accepts nothing.
+  """
+  def retry_accepted_follow(save_data, reply, inbox_url) do
+    followee = local_followee(save_data)
+
+    cond do
+      is_nil(followee) ->
+        :ok
+
+      locked_and_uninvited?(save_data, followee) ->
+        hold_pending_request(save_data, inbox_url, followee)
+
+      true ->
+        accept_follow(save_data, reply, inbox_url, followee)
+    end
+  end
+
+  defp retry_later(save_data, reply, inbox_url, %Account{id: followee_id}) do
+    %{
+      follower_uri: follower_uri(save_data),
+      followee_id: followee_id,
+      save_data: save_data,
+      reply: reply,
+      inbox_url: inbox_url
+    }
+    |> FollowAcceptWorker.new()
+    |> then(&Oban.insert!(SukhiFedi.Oban, &1))
+
+    :ok
+  end
+
+  defp follower_uri(%{"follow" => %{"actor" => actor}}), do: Extract.extract_uri(actor)
+  defp follower_uri(_), do: nil
 
   defp locked_and_uninvited?(_save_data, nil), do: false
 
@@ -58,18 +102,44 @@ defmodule SukhiFedi.AP.Instructions.Follows do
     SukhiFedi.FollowInvites.invited?(followee_id, instrument)
   end
 
-  defp accept_follow_now(save_data, reply, inbox_url) do
+  defp accept_follow(save_data, reply, inbox_url, followee) do
     # 板宛ての Follow は accounts に相手が居ない ── そのままだと Accept
     # だけ返って、誰が追ってきたか残らない（実際にそうだった）。
     if maybe_deco_follow(save_data, inbox_url) == :deco do
       deliver_accept(reply, inbox_url, save_data["followeeUri"])
+      :ok
     else
-      insert_follow(save_data)
-      maybe_notify_follow(save_data)
-      deliver_accept(reply, inbox_url, save_data["followeeUri"])
-      account_follow_extras(save_data["followeeUri"], inbox_url)
+      with :ok <- record_follow(followee, follower_uri(save_data)) do
+        deliver_accept(reply, inbox_url, save_data["followeeUri"])
+        account_follow_extras(save_data["followeeUri"], inbox_url)
+        :ok
+      end
     end
   end
+
+  # The follower first, then the row and the followee's notification. With no
+  # local followee or no follower there is nothing to record.
+  defp record_follow(%Account{id: followee_id}, follower_uri) when is_binary(follower_uri) do
+    with {:ok, %Account{id: follower_id}} <- Resolve.resolve_or_ingest_actor(follower_uri) do
+      %Follow{
+        follower_uri: follower_uri,
+        follower_id: follower_id,
+        followee_id: followee_id,
+        state: "accepted"
+      }
+      |> Repo.insert(on_conflict: :nothing)
+
+      Notifications.create(%{
+        account_id: followee_id,
+        from_account_id: follower_id,
+        type: "follow"
+      })
+
+      :ok
+    end
+  end
+
+  defp record_follow(_, _), do: :ok
 
   # deco addon を切ってあるインスタンスでは、板の話は無い。
   defp maybe_deco_follow(save_data, inbox_url) do
@@ -172,7 +242,12 @@ defmodule SukhiFedi.AP.Instructions.Follows do
       actor_uri = ActorJson.actor_uri(followee.username)
       deliver_follow_reply("Accept", actor_uri, req.follow_activity, req.follower_inbox)
 
-      %Follow{follower_uri: req.follower_uri, followee_id: followee_id, state: "accepted"}
+      %Follow{
+        follower_uri: req.follower_uri,
+        follower_id: follower_account_id,
+        followee_id: followee_id,
+        state: "accepted"
+      }
       |> Repo.insert(on_conflict: :nothing)
 
       Repo.delete(req)
@@ -332,6 +407,9 @@ defmodule SukhiFedi.AP.Instructions.Follows do
     end
 
     if followee_id do
+      # A follow still waiting for its actor must not be accepted afterwards.
+      FollowAcceptWorker.cancel(actor_uri, followee_id)
+
       from(f in Follow,
         where: f.follower_uri == ^actor_uri and f.followee_id == ^followee_id
       )
@@ -346,57 +424,6 @@ defmodule SukhiFedi.AP.Instructions.Follows do
 
     :ok
   end
-
-  defp insert_follow(%{"follow" => follow_data} = data) do
-    followee_uri = data["followeeUri"]
-
-    account =
-      if followee_uri do
-        username =
-          followee_uri
-          |> URI.parse()
-          |> Map.get(:path, "")
-          |> String.split("/")
-          |> List.last()
-
-        SukhiFedi.Accounts.by_local_username(username)
-      else
-        SukhiFedi.Accounts.by_local_username(data["followee_username"])
-      end
-
-    if account && follow_data do
-      follower_uri = Extract.extract_uri(follow_data["actor"])
-
-      if is_binary(follower_uri) do
-        %Follow{
-          follower_uri: follower_uri,
-          followee_id: account.id,
-          state: "accepted"
-        }
-        |> Repo.insert(on_conflict: :nothing)
-      end
-    end
-  end
-
-  defp insert_follow(_), do: :ok
-
-  # Inbound `Follow` (already auto-accepted via save_and_reply) → follow
-  # notification for the local followee.
-  defp maybe_notify_follow(%{"follow" => follow_data} = data) do
-    with %Account{id: followee_id} <- local_followee(data),
-         follower_uri when is_binary(follower_uri) <- Extract.extract_uri(follow_data["actor"]),
-         {:ok, %Account{id: from_id}} <- Resolve.resolve_or_ingest_actor(follower_uri) do
-      Notifications.create(%{
-        account_id: followee_id,
-        from_account_id: from_id,
-        type: "follow"
-      })
-    end
-
-    :ok
-  end
-
-  defp maybe_notify_follow(_), do: :ok
 
   defp local_followee(%{"followeeUri" => uri}) when is_binary(uri) do
     username = Extract.actor_username(uri)

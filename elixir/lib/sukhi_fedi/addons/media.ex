@@ -35,6 +35,7 @@ defmodule SukhiFedi.Addons.Media do
 
   use SukhiFedi.Addon, id: :media
 
+  alias SukhiFedi.Schema.NoteMedia
   require Logger
   import Ecto.Query
   alias SukhiFedi.Repo
@@ -235,7 +236,7 @@ defmodule SukhiFedi.Addons.Media do
   """
   def attach_to_note(note_id, media_ids) do
     Repo.insert_all(
-      "note_media",
+      NoteMedia,
       Enum.map(media_ids, &%{note_id: note_id, media_id: &1}),
       on_conflict: :nothing
     )

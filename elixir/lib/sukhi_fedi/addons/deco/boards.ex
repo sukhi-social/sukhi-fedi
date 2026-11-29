@@ -16,6 +16,7 @@ defmodule SukhiFedi.Addons.Deco.Boards do
   `get_actor_record/1` が `:not_found` を返す。
   """
 
+  alias SukhiFedi.Schema.NoteTag
   import Ecto.Query
 
   alias SukhiFedi.Repo
@@ -350,7 +351,7 @@ defmodule SukhiFedi.Addons.Deco.Boards do
         from(dn in DecoNote,
           join: n in Note,
           on: n.id == dn.note_id,
-          join: nt in "note_tags",
+          join: nt in NoteTag,
           on: nt.note_id == n.id,
           join: t in Tag,
           on: t.id == nt.tag_id,
