@@ -69,9 +69,9 @@ or JVM, so it cannot open the store by itself.
 ## Switching an existing instance
 
 There is no conversion from the earlier Datalevin or PostgreSQL stores: the data is not carried
-over. A backup is two pieces, and both are needed: `Maintenance.Backup` copies `DATALEVIN_DIR`
-with `dtlv copy`, and the PostgreSQL database, which has the accounts, is dumped separately
-(`infra/backup/`). Write the inventory with:
+over. A backup is two pieces, and both are needed: `Maintenance.Backup` has the running store copy
+its event log (never copy the live directory yourself), and the PostgreSQL database, which has the
+accounts, is dumped separately (`infra/backup/`). Write the inventory with:
 
 ```sh
 podman exec <gateway-container> /app/bin/combined eval 'SukhiFedi.Release.write_backup_manifest!()'

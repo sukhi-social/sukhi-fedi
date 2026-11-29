@@ -64,7 +64,7 @@ refuses to start.
 | Var | Required | Default | Notes |
 |---|---|---|---|
 | `SUKHI_INTAKE_FILE` | no | `/var/lib/sukhi/intake.json` | The marker the gateway writes when intake is closed/opened (JSON: state, since, reason, until, retry_after_s, settled_at, backup). For a static maintenance page to read while the gateway is down. A fresh start writes `open`. docs/OPS_DRAIN_BACKUP.ja.md §5. |
-| `SUKHI_BACKUP_DIR` | no | `/var/lib/sukhi/backups` | Where `Maintenance.Backup` puts `<UTC stamp>/` (a `dtlv` copy of the data; PostgreSQL is not in it). The newest 3 complete ones are kept. docs/OPS_DRAIN_BACKUP.ja.md §4. |
+| `SUKHI_BACKUP_DIR` | no | `/var/lib/sukhi/backups` | Where `Maintenance.Backup` puts `<UTC stamp>/` (the store's own copy of its event log; PostgreSQL is not in it). The newest 3 complete ones are kept. docs/OPS_DRAIN_BACKUP.ja.md §4. |
 | `SUKHI_RAW_BACKEND` | no | `postgres` | Where large originals (`raw`) go: `postgres` (the `raw_blobs` table of the queue database) or `s3` (S3-compatible, same credentials as media). |
 | `SUKHI_RAW_INLINE_MAX` | no | `4096` | Bytes of `raw` kept on the entity itself; larger is stored as a pointer. |
 | `SUKHI_RAW_GRACE_S` | no | `86400` | How old an unreferenced blob must be before GC may delete it. |

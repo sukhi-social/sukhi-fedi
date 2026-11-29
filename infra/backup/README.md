@@ -23,6 +23,8 @@
 
 restic スナップショット 1 本に:
 
+- **ストア(hosigraph)** の控え。動いているアプリに `Maintenance.Backup.run()` を頼み、できたディレクトリを入れる
+  (動いているストアのディレクトリは、直接コピーしない)。取れなければ、この回は失敗で終わる
 - **Postgres** の論理ダンプ(`pg_dump -Fc`、稼働中コンテナ経由でバージョン一致、単一テーブル
   選択 restore 可)
 - **rustfs データ全体**(`media` + `inbound` + `outbound` バケット ── 受信/送信の原本アーカイブ)
@@ -47,7 +49,7 @@ sudo dnf install -y restic   # or: download from https://github.com/restic/resti
 sudo mkdir -p /etc/sukhi-fedi
 sudo cp infra/backup/backup.env.example /etc/sukhi-fedi/backup.env
 sudo chmod 600 /etc/sukhi-fedi/backup.env
-sudo $EDITOR /etc/sukhi-fedi/backup.env     # B2 / restic / postgres を埋める
+sudo $EDITOR /etc/sukhi-fedi/backup.env     # B2 / restic / postgres / ストアを埋める
 
 # 3) スクリプトを置く
 sudo cp infra/backup/sukhi-backup.sh infra/backup/sukhi-backup-verify.sh /usr/local/bin/
@@ -97,7 +99,17 @@ bin/sukhi_fedi eval "SukhiFedi.Release.migrate()"
 bin/sukhi_fedi rpc 'SukhiFedi.Maintenance.RebuildFromArchive.run(:execute)'
 ```
 
-### 2) rustfs(media + inbound + outbound)
+### 2) ストア(hosigraph)
+
+Postgres と同じスナップショットのものを戻す。手順は [`docs/OPS_DRAIN_BACKUP.ja.md`](../../docs/OPS_DRAIN_BACKUP.ja.md) §6。
+
+```sh
+restic restore latest --include 'ecto_hosi' --include '.sukhi-store.json' \
+  --include 'backup-info.json' --include 'backup-manifest.json' --target /tmp/restore
+find /tmp/restore -type d -name datalevin     # これが DATALEVIN_DIR に戻すもの
+```
+
+### 3) rustfs(media + inbound + outbound)
 
 ```sh
 restic restore latest --include '*/sukhi-fedi-rustfs/data/*' --target /
@@ -105,7 +117,7 @@ sudo chown -R 10001:10001 ~/sukhi-fedi-rustfs/data    # rustfs の UID(deploy.ym
 kamal accessory restart rustfs
 ```
 
-### 3) 外科的訂正(主目的・restore 不要)
+### 4) 外科的訂正(主目的・restore 不要)
 
 「間違って入った」を直すのはこっち。手順は [`docs/data-correction.ja.md`](../../docs/data-correction.ja.md)。
 dry-run を必ず先に:
@@ -122,7 +134,9 @@ bin/sukhi_fedi rpc 'SukhiFedi.Maintenance.RebuildFromArchive.run(:execute)'
 1. `restic check`(構造)。`DEEP=1` で `--read-data-subset=5%`(実 blob 再読、bit-rot 検知)。
 2. 最新ダンプを **使い捨て postgres コンテナ** に `pg_restore` して `accounts` の件数を
    assert(`admin_audits` の件数も出す)、破棄。「復元できないダンプ」をここで見つける。
-3. 成功で verify 用 healthcheck に ping。
+3. スナップショットにストアの控え(`events/tail.log` と `backup-info.json`)があることを確かめる。**開けるかまでは見ない。**
+   月に一度、§6 の手順で別の場所に戻し、アプリで開いて数を確かめる。
+4. 成功で verify 用 healthcheck に ping。
 
 手で一度通すなら:
 
