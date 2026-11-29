@@ -1,10 +1,10 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 # サーバーを切る前に、受付を止めて控えを取る
 
-> **意図:** 計画して止めるとき(更新・再起動・移し替え)に、新しい書き込みと連合の受信を先に止め、動いている仕事を静かにしてから、Datalevin と配信キューの控えを取る。
+> **意図:** 計画して止めるとき(更新・再起動・移し替え)に、新しい書き込みと連合の受信を先に止め、動いている仕事を静かにしてから、ストア(hosigraph)の控えを取る。
 > **読む人の困りごと(仮説):** 「いま止めて大丈夫? 投稿が途中で消えない? 控えは本当に開ける?」と、止める直前に不安になる。
 >
-> 状態: **実装済み・単体テスト済み。実機の `dtlv` では通していない**(未確認の一覧は §7)。
+> 状態: **実装済み。ストアの控えと復元は、本物のエンジン(JVM 版)でのテストで確認済み。箱の上の手順は通していない**(未確認の一覧は §7)。
 > 入口は [`OPS_MAINTAIN.ja.md`](OPS_MAINTAIN.ja.md) §3。更新の流れは [`OPS_QUADLET_GITOPS.md`](OPS_QUADLET_GITOPS.md) §7。
 
 ## 1. 一言で
@@ -16,7 +16,7 @@
  書き込みは 503 + Retry-After        キューを止めて、動いている仕事が 0 になるのを待つ
  (読むのは今までどおり)                                   │
                                                           ▼
-                                   控えを取る ─▶ 控えが開くか確かめる ─▶(あとは止める)
+                                   控えを取る(写しながら照合) ─▶(あとは止める)
 ```
 
 - **受付を止める**とは: 書き込み(`GET` `HEAD` `OPTIONS` 以外の全部)と、他サーバーからの受信(inbox)に **`503` と `Retry-After`** を返すこと。
@@ -54,33 +54,33 @@ scripts/sukhi-drain.sh open            # やめる。キューを再開して受
 | 他サーバーの inbox への `POST` | **止まる(503)** | 上に同じ。相手が持ったまま再送する |
 | `GET` / `HEAD` / `OPTIONS`(読む・CORS の下見) | 止まらない | 読み取り専用で見せるため |
 | 通信中のリクエスト | 終わるまで待つ | `AdmissionQueue.running/0` が 0 になるまで。そのあと 3 秒の余裕(数えていない受信のため) |
-| 仕分け待ちの投稿(`outbox` の `pending`、`outbox_dispatch` の仕事) | **流し切るまで待つ** | 流れ切れば、受け付けた投稿は全部 SQLite の配信キューにある。Datalevin と SQLite の「あいだ」に何も残らない |
+| 仕分け待ちの投稿(`outbox` の `pending`、`outbox_dispatch` の仕事) | **流し切るまで待つ** | 流れ切れば、受け付けた投稿は全部 配信キュー(PostgreSQL)にある。ストアとキューの「あいだ」に何も残らない |
 | 配信の仕事(相手ごとに 1 件) | **待たない。キューを止める** | キューに残ったまま控えに入り、再起動後に再開する。落ちている相手を待つと何時間もかかる |
 | Oban のキュー全部(gateway と delivery) | 止める | 動いている仕事が 0 になるまで待つ |
 | Pull Federation の取り込み(puller) | 新しく始めない | 走っている分は終わるまで待つ |
-| Oban の cron、メトリクスの採取、hosigraph の写し、Pull の統計の書き出し | **止めない** | ユーザーのデータではなく、控えにも影響しない(`dtlv copy` も `VACUUM INTO` も、使っているデータベースで一貫した写しを取れる) |
+| Oban の cron、メトリクスの採取、hosigraph の写し、Pull の統計の書き出し | **止めない** | ユーザーのデータではなく、控えにも影響しない(ストアの控えは、書き込みが続いていても、ある一瞬の状態になる) |
 
 ## 4. 控えに入るもの(`SUKHI_BACKUP_DIR`、既定 `/var/lib/sukhi/backups/<UTC 時刻>/`)
 
 | 中身 | 取り方 |
 |---|---|
-| `datalevin/`(`DATALEVIN_DIR`) | `dtlv -d <src> copy <dest>`。使用中でも取れる、と `dtlv` 自身のヘルプにある |
+| `datalevin/ecto_hosi/events/` | 開いているストア自身が写す(`Hosi.backup/3`)。**動いているディレクトリを直接コピーしない** |
 | `datalevin/.sukhi-store.json` | ファイルコピー(カタログの指紋。復元後の起動検査が読む) |
-| `queue.db` / `delivery_queue.db` | SQLite の `VACUUM INTO`。**ファイルを直接コピーしない** |
 | `backup-manifest.json` | 既存の控えの目録(`Release.write_backup_manifest!`)。復元後の検査がそのまま読む |
-| `backup-info.json` | この回に取ったもの(大きさ、版、受付の状態) |
+| `backup-info.json` | この回に取ったもの(大きさ、最後の書き込みの番号 `last_seq`、版、受付の状態) |
 
-- 取り方の約束: `<時刻>.partial` で作り、**全部コピーして、開くか読み戻したあとで**名前を変える
-  (`dtlv stat` を各コピーに、`PRAGMA quick_check` を各 SQLite に)。時刻だけの名前のディレクトリは、開けた控え。失敗したら partial を消す。
-- 取る前にディスクの空き(元の 1.1 倍)を見て、足りなければ**何もコピーせずに**断る。
-- 新しい控えが開けたあとで、古い控えを**最新の 3 つだけ残して**消す(`SukhiFedi.Maintenance.Backup.prune/2`)。消すのは時刻の名前で、中に自分の `backup-info.json` があるものだけ。ほかの人が置いたものは触らない。
+- 写すのはイベントの記録(`events/`)だけ。「いまの状態」のデータベース(khana)は写さず、戻した最初の起動で作り直す。
+- 読み書きは止まらない。書き込みが待つのは最後の短い段階だけ。写しは、ある一瞬のストアそのもの(その瞬間までに返事をした書き込みは全部、あとのものは無し)。
+- 取り方の約束: `<時刻>.partial` で作り、**全部コピーしたあとで**名前を変える。チャンクと消去の記録は、写すときに大きさと SHA-256 を照合する
+  (末尾の記録は、ストアがメモリから書き出す)。時刻だけの名前のディレクトリは、そろった控え。失敗したら partial を消す。
+- 取る前にディスクの空き(`events/` の 1.1 倍)を見て、足りなければ**何もコピーせずに**断る。
+- 新しい控えができたあとで、古い控えを**最新の 3 つだけ残して**消す(`SukhiFedi.Maintenance.Backup.prune/2`)。消すのは時刻の名前で、中に自分の `backup-info.json` があるものだけ。ほかの人が置いたものは触らない。
 - **入らないもの:** PostgreSQL の中身(アカウントとログイン、監査の記録、`outbox`、ジョブのキュー、既定の原本)。
   `infra/backup/` の `pg_dump` などで別に取る。**戻すには両方が要る。**
   ほかに `SUKHI_RAW_BACKEND=s3` のときの原本(バケット側の版管理・複製で守る。`backup-info.json` の `raw_covered` で分かる)、
   `/etc/sukhi/instance.json`(目録に場所だけ書く)、`podman secret`(控えの置き場所ごとに秘密が増えるので、入れない。OPS_QUADLET_GITOPS.md §6)。
-- 取り出した先の `dtlv` は**もう一つ起動する**(`-Xmx` は常駐の子と同じ)。0.5 OCPU / 512 MB の箱では、控えを取る間だけメモリが一時的に増える。空きを見てから回す。
 - 受付を止めずに、いまの状態の控えだけ取りたいとき(夜の定期など)は `bin/combined rpc 'IO.inspect(SukhiFedi.Maintenance.Backup.run())'`。
-  こちらは「止まっているか」を見ない(上の二つの道具が使用中でも一貫して取れるので)。
+  こちらは「止まっているか」を見ない(ストアは使用中でも一貫した写しを取れる)。PostgreSQL とのずれを無くしたいときは、受付を止めて取る。
 
 ## 5. 「受付を止めた」という合図(読み取り専用のメンテナンス画面と共有する)
 
@@ -100,25 +100,28 @@ scripts/sukhi-drain.sh open            # やめる。キューを再開して受
 
 ## 6. 戻す(復元)
 
-控えは、戻せて初めて控え(OPS_MAINTAIN.ja.md §3.4)。手順(**実機で通していない**):
+控えは、戻せて初めて控え(OPS_MAINTAIN.ja.md §3.4)。ストアの部分はテストで確認済み、**箱の上では通していない**。手順:
 
-1. 古い書き手を止める(`systemctl --user stop sukhi-gateway`)。現在の `datalevin/` `queue.db` `delivery_queue.db` は、消さずに脇へ退ける。
-2. 控えの `datalevin/` を `DATALEVIN_DIR` に、`queue.db` を `SUKHI_QUEUE_DB` の位置に、`delivery_queue.db` を `DELIVERY_QUEUE_DB` に戻す。
-   持ち主は元と同じ(`sukhi`)。
-3. 控えの `backup-manifest.json` を `/var/lib/sukhi/backup-manifest.json` に置き、起動前に検査する:
-   `podman run --rm … combined eval 'SukhiFedi.Release.check_backup_manifest!()'`(DATALEVIN.md の「Switching an existing instance」と同じ)。
+1. 古い書き手を止める(`systemctl --user stop sukhi-gateway`)。現在の `DATALEVIN_DIR` は、消さずに脇へ退ける。
+2. 控えの `datalevin/` を、空の `DATALEVIN_DIR` としてコピーする(控えのほうは残す)。持ち主は元と同じ(`sukhi`)。
+   古い `ecto_hosi/` に上書きで混ぜない。
+3. PostgreSQL を、同じ時点のダンプから戻す。
+4. 控えの `backup-manifest.json` を `/var/lib/sukhi/backup-manifest.json` に置き、起動前に検査する:
+   `podman run --rm … combined eval 'SukhiFedi.Release.check_backup_manifest!()'`(STORE.md の「Switching an existing instance」と同じ)。
    カタログの指紋が違えば、起動が断られる。
-4. 起動する。起動した gateway は開いている。ログに `datalevin store manifest` の警告が出ないこと、ログインして読めることを確かめる。
+5. 起動する。最初の起動は khana を作り直すので、そのぶん時間がかかる。起動した gateway は開いている。
+   ログに `datalevin store manifest` の警告が出ないこと、ログインして読めることを確かめる。
 
 ## 7. 未確認(正直に)
 
-- **実機の `dtlv`(1.2.10)で `copy` / `stat` を回していない。** 引数の形(`-d SRC copy DEST`、`-d DEST stat`)は `dtlv` の公式ドキュメントのとおり。
-  宛先ディレクトリを先に作っておいて受け付けるか、WAL(`DATALEVIN_DURABILITY=strict`)を含めてコピーされるか、`stat` が複製のどこまで読むか、は実機で確かめる。
-  最初の一回は、本番ではなく同じ image の別の箱で `run`(`--stop` なし)を回し、§6 の手順で別の場所に戻して数を比べる。
+- **ネイティブの `dtlv` と箱の上**では通していない。テストは JVM 版の Datalevin で、控え → 別の場所に復元 → 件数の確認と、
+  書き込み中の控えを確かめた。最初の一回は、本番ではなく同じ image の別の箱で `run`(`--stop` なし)を回し、§6 で戻して数を比べる。
 - **`bin/combined rpc` が `RESULT` 行まで流すか**(リリースの `rpc` は式の出力だけを返す前提で書いた)。`status` で最初に確かめる。
-- 0.5 OCPU の箱での、控えの所要時間と一時的なメモリ(§4)。
+  `infra/backup/sukhi-backup.sh` の `BACKUP` 行も同じ前提。
+- 大きいストアでの、控えの所要時間と、復元後の最初の起動(khana の作り直し)の時間。
+- `erase` したがまだ `clean` していないものは、控えにも入る。
 - `SUKHI_BACKUP_DIR` を既定のボリュームの外にした場合、`SUKHI_BACKUP_HOST_DIR` は空で hook が呼ばれる(スクリプトは警告する)。
-- 複数ノード(Postgres 版の分割構成)では動かない。受付の状態は 1 つの BEAM のもので、Datalevin は書き手が一つ(combined)のため。Postgres 版の控えは `infra/backup/` のまま。
+- 複数ノード(分割構成)では、ストアを開いているプロセスで控えを呼ぶ必要がある。`sukhi-drain.sh` は combined 向け。
 
 ## 8. しくみ(読む人向け)
 

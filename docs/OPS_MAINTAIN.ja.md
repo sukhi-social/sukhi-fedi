@@ -39,16 +39,16 @@ sudo systemctl list-timers | grep -E 'sukhi|certbot|dnf'   # 自動のものが�
 ただし:
 
 > **いまは dormant(動いていない)で、取る対象は Postgres のダンプ + rustfs + コンテナログ。**
-> **Datalevin のデータと SQLite の配信キューは、対象に入っていない。**
+> **ストア(hosigraph)の控えも対象に入れた。実機では未確認。**
 
-主軸が Datalevin なので、**この穴を先に埋める**のが、手引きの最優先の宿題。
+主軸はストアなので、**実機で戻せることを確かめる**のが、手引きの最優先の宿題。
 
-### 3.2 Datalevin 構成で取るもの
+### 3.2 取るもの
 
 | もの | 取り方(案・**未確認**) |
 | --- | --- |
-| Datalevin(`DATALEVIN_DIR`) | `dtlv` の複製コマンド(`dtlv copy` で、動いたまま一貫した写しを取れる見込み)。**使い方と一貫性は、実機で確かめる** |
-| 配信キュー(SQLite、`SUKHI_QUEUE_DB`) | SQLite の `.backup`(または `VACUUM INTO`)。ファイルを直接コピーしない |
+| ストア(`DATALEVIN_DIR`) | `Maintenance.Backup`(開いているストア自身が `events/` を写す)。**ディレクトリを直接コピーしない** |
+| 配信キュー | PostgreSQL の中。ダンプに入る |
 | 原本・メディア | S3 互換の側で複製(rustfs の複製、またはバケットのバージョニング) |
 | 設定 | `.env`(秘密を含むので暗号化して、別の場所に) |
 | ログ | 任意 |
@@ -56,8 +56,8 @@ sudo systemctl list-timers | grep -E 'sukhi|certbot|dnf'   # 自動のものが�
 取った写しを、restic で暗号化して off-host(B2 など)に置く、という形は既存の一式に載せられる見込み。
 
 **計画して止めるときの控えは実装済み**: [`OPS_DRAIN_BACKUP.ja.md`](OPS_DRAIN_BACKUP.ja.md)(`scripts/sukhi-drain.sh run`)。
-受付を止め、仕事を静かにしてから、Datalevin を `dtlv copy`、SQLite を `VACUUM INTO` で取り、**開くか読み戻して**から控えと呼ぶ。
-夜の定期の控え(timer)と restic への組み込みは、まだ。実機の `dtlv` では未確認(同文書 §7)。
+受付を止め、仕事を静かにしてから、ストアの控えを取る。
+夜の定期の控え(timer と restic)は `infra/backup/`。実機では未確認(同文書 §7)。
 
 ### 3.3 二軸のリカバリ(取り違えない)
 
@@ -118,7 +118,7 @@ sudo systemctl list-timers | grep -E 'sukhi|certbot|dnf'   # 自動のものが�
 
 ## 8. 宿題(この手引きで、まだ埋まっていないところ)
 
-1. **Datalevin + SQLite の控えと、復元の手順**を、実機で確かめて書く(§3.2)。最優先。
+1. **ストアと PostgreSQL の控えと復元**を、実機で確かめる(§3.2)。最優先。
 2. 最初の管理者の作り方(OPS_DEPLOY.ja.md §1.5)。
 3. 週次の点検を `sukhi doctor` にする(CARING_FOR_YOUR_SERVER.ja.md の案)。
 4. コンテナの土台の定期ビルドと走査(RUNTIME.ja.md §11)。

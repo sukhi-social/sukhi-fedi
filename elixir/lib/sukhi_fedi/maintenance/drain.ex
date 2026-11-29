@@ -36,7 +36,7 @@ defmodule SukhiFedi.Maintenance.Drain do
   jobs; the metrics sampler and the optional hosigraph mirror keep their own small
   writes; Pull Federation counters flush on their own timer. None of them is
   a user's data, and the backup does not need them to be still —
-  `dtlv copy` is consistent on a database in use.
+  the store's copy is of one moment, also while it is in use.
 
   Everything the procedure touches is reached through a `world` map of
   functions (`world/0`), so the order and the timeouts are tested without a

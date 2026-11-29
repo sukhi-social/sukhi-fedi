@@ -80,7 +80,7 @@ Anubis と web-next(`sukhi-fedi-web-next`、`sha-` タグを `--tag` に)も同�
 
 - `apply` が失敗(`is-active` が保てない、または `SUKHI_HEALTH_URL` が通らない)したら、記録した前の image に自動で戻る。
 - `rollback` は一つ前に戻る。もう一度呼ぶと、元に戻る。記録は `~/.local/state/sukhi-release/<unit>/` の `current` / `previous` / `history`。
-- **データベースの変更を含む版は、image を戻しても戻らないことがある**(SERVER_SHELL.md §5.6)。Datalevin の控え(`dtlv copy`、OPS_MAINTAIN.ja.md §3)を更新の前に取る。
+- **データベースの変更を含む版は、image を戻しても戻らないことがある**(SERVER_SHELL.md §5.6)。ストアの控え(OPS_MAINTAIN.ja.md §3)を更新の前に取る。
 - 古い image は残る(戻すため)。容量が気になったら `podman image prune` ではなく、`podman images` で `d-…` の古いタグを選んで消す。
 
 ## 5. 署名

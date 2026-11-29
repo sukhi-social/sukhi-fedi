@@ -469,7 +469,7 @@ sudo -iu sukhi                          # 作業するとき。XDG_RUNTIME_DIR �
 | **Pod** | 一つの名前空間に複数のコンテナ(`localhost` で話す) | Anubis と gateway を一つの Pod にできる。必須ではない |
 | **ネットワーク** | netavark / aardvark-dns、rootless は pasta | 名前でつながる内部ネットワーク。外には Anubis の 8080 だけ |
 | **画像の管理** | `podman image prune`、`podman system df` | ディスクの掃除(OPS_MAINTAIN.ja.md §5)に使う |
-| **ボリュームの出し入れ** | `podman volume export` / `import` | 設定の控え。**Datalevin の控えは `dtlv copy`(OPS_MAINTAIN.ja.md §3)で取り、ボリュームの丸ごとコピーに頼らない** |
+| **ボリュームの出し入れ** | `podman volume export` / `import` | 設定の控え。**ストアの控えは `Maintenance.Backup`(OPS_MAINTAIN.ja.md §3)で取り、ボリュームの丸ごとコピーに頼らない** |
 | **画像の信頼(policy.json の sigstore)** | 署名つき image だけを取る方針 | GitHub Actions の keyless 署名の身元(workflow の URI)を表せるかは**未確認**。確認できるまでは `cosign verify`(SERVER_SHELL.md §5.8)を使う |
 | **部分取得** | `zstd:chunked`(§8) | 更新時の取得量を減らす。**まず測る** |
 

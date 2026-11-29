@@ -2,9 +2,11 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
 # Weekly restore-verification for sukhi-fedi backups. An untested backup is
-# theater. This proves the latest restic snapshot is intact AND that the
-# Postgres dump actually pg_restores into a throwaway database with sane row
-# counts — the failure you never want to discover at 3am during a real outage.
+# theater. This proves the latest restic snapshot is intact, holds a copy of the
+# store, AND that the Postgres dump actually pg_restores into a throwaway
+# database with sane row counts — the failure you never want to discover at 3am
+# during a real outage. The store copy is only checked to be there; opening it
+# takes the application (README.md).
 #
 # DORMANT until installed — see infra/backup/README.md.
 set -euo pipefail
@@ -38,6 +40,13 @@ restic restore latest --include "*.dump" --target "$stage"
 dump_file="$(find "$stage" -name '*.dump' | head -1)"
 [ -n "$dump_file" ] || { log "FAIL: no .dump in latest snapshot"; exit 1; }
 log "restored: $dump_file"
+
+log "restore the store copy"
+restic restore latest --include "ecto_hosi" --include "backup-info.json" --target "$stage"
+events="$(find "$stage" -type d -path '*/datalevin/ecto_hosi/events' | head -1)"
+{ [ -n "$events" ] && [ -f "$events/tail.log" ] && [ -f "${events%/datalevin/ecto_hosi/events}/backup-info.json" ]; } ||
+  { log "FAIL: no store copy in latest snapshot"; exit 1; }
+log "restored: $events"
 
 log "spin throwaway postgres ($PG_IMAGE)"
 docker run -d --rm --name "$scratch" \

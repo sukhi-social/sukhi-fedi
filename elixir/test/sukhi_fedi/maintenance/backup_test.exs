@@ -14,29 +14,21 @@ defmodule SukhiFedi.Maintenance.BackupTest do
     File.write!(Path.join(data, ".sukhi-store.json"), ~s({"format":1}))
     on_exit(fn -> File.rm_rf!(tmp) end)
 
-    # The "dtlv": `copy` fills the destination, `stat` just answers.
+    # The store's own copy: it makes the directory and reports what it wrote.
     {:ok, calls} = Agent.start_link(fn -> [] end)
 
-    cmd = fn exe, args ->
-      Agent.update(calls, &[{exe, args} | &1])
-
-      cond do
-        "copy" in args ->
-          dst = List.last(args)
-          File.mkdir_p!(dst)
-          File.write!(Path.join(dst, "data.mdb"), "copied")
-          {"", 0}
-
-        "stat" in args ->
-          {"entries: 1", 0}
-      end
+    copy = fn dir ->
+      Agent.update(calls, &[dir | &1])
+      File.mkdir_p!(Path.join(dir, "events"))
+      File.write!(Path.join(dir, "events/tail.log"), "copied")
+      {:ok, %{generation: 1, chunks: 0, bytes: 6, "last-seq": 42}}
     end
 
     base = [
       root: Path.join(tmp, "backups"),
-      # `sh` is any executable that exists: the fake `cmd` never runs it.
-      config: %Config{dir: data, bin: "sh", xmx: "96m"},
-      cmd: cmd,
+      config: %Config{dir: data},
+      copy: copy,
+      source: fn -> data end,
       free_bytes: fn _ -> :unknown end,
       manifest: fn path -> File.write(path, ~s({"format":1})) end,
       now: fn -> ~U[2026-11-05 10:20:30Z] end
@@ -45,32 +37,26 @@ defmodule SukhiFedi.Maintenance.BackupTest do
     {:ok, tmp: tmp, data: data, base: base, calls: calls}
   end
 
-  defp calls(agent), do: agent |> Agent.get(& &1) |> Enum.reverse() |> Enum.map(&elem(&1, 1))
+  defp calls(agent), do: agent |> Agent.get(& &1) |> Enum.reverse()
 
   describe "run/1" do
-    test "copies the data directory, checks the copy opens, and names it by its time", %{
+    test "has the store copy itself, and names the backup by its time", %{
       tmp: tmp,
       base: base,
       calls: calls
     } do
-      assert {:ok, %{dir: dir, items: [item], bytes: bytes}} = Backup.run(base)
+      assert {:ok, %{dir: dir, items: [item], bytes: 6}} = Backup.run(base)
 
       assert dir == Path.join([tmp, "backups", "20261105T102030Z"])
-      assert item == %{kind: :datalevin, path: "datalevin", bytes: bytes - 0}
-      assert File.read!(Path.join(dir, "datalevin/data.mdb")) == "copied"
+      assert item == %{kind: :datalevin, path: "datalevin", bytes: 6}
+      assert File.read!(Path.join(dir, "datalevin/ecto_hosi/events/tail.log")) == "copied"
       assert File.read!(Path.join(dir, "datalevin/.sukhi-store.json")) == ~s({"format":1})
 
-      # copy first, then stat on the *copy*; -Xmx goes before the subcommand
-      assert [
-               ["-Xmx96m", "-d", _src, "copy", copied],
-               ["-Xmx96m", "-d", copied, "stat"]
-             ] = calls(calls)
-
-      # the copy is built, and read back, under .partial; the rename comes last
-      assert copied == Path.join(dir <> ".partial", "datalevin")
+      # the copy is built under .partial; the rename comes last
+      assert calls(calls) == [Path.join(dir <> ".partial", "datalevin/ecto_hosi")]
 
       info = dir |> Path.join("backup-info.json") |> File.read!() |> JSON.decode!()
-      assert %{"store" => "datalevin", "items" => [%{"kind" => "datalevin"}]} = info
+      assert %{"store" => "hosi", "last_seq" => 42, "items" => [%{"kind" => "datalevin"}]} = info
       assert File.regular?(Path.join(dir, "backup-manifest.json"))
 
       # complete means renamed: nothing is left half-built
@@ -78,33 +64,10 @@ defmodule SukhiFedi.Maintenance.BackupTest do
     end
 
     test "a copy that fails leaves nothing that looks like a backup", %{tmp: tmp, base: base} do
-      failing = Keyword.put(base, :cmd, fn _exe, _args -> {"LMDB: no space\n", 1} end)
+      failing = Keyword.put(base, :copy, fn _ -> {:error, :disk_full} end)
 
-      assert {:error, {:dtlv_copy, 1, "LMDB: no space"}} = Backup.run(failing)
+      assert {:error, {:store_backup, :disk_full}} = Backup.run(failing)
       assert File.ls!(Path.join(tmp, "backups")) == []
-    end
-
-    test "a copy that does not open is a failed backup", %{tmp: tmp, base: base} do
-      cmd = fn _exe, args ->
-        cond do
-          "copy" in args ->
-            File.mkdir_p!(List.last(args))
-            {"", 0}
-
-          "stat" in args ->
-            {"MDB_INVALID", 1}
-        end
-      end
-
-      assert {:error, {:dtlv_stat, 1, "MDB_INVALID"}} = Backup.run(Keyword.put(base, :cmd, cmd))
-      assert File.ls!(Path.join(tmp, "backups")) == []
-    end
-
-    test "no dtlv on the PATH is said plainly", %{base: base} do
-      config = %Config{dir: base[:config].dir, bin: "dtlv-that-does-not-exist"}
-
-      assert {:error, {:dtlv_not_found, "dtlv-that-does-not-exist"}} =
-               Backup.run(Keyword.put(base, :config, config))
     end
 
     test "refuses when the volume cannot hold it, before copying anything", %{
@@ -131,18 +94,14 @@ defmodule SukhiFedi.Maintenance.BackupTest do
     test "only one at a time", %{base: base} do
       parent = self()
 
-      cmd = fn _exe, args ->
-        if "copy" in args do
-          # a different process asks while this one is inside
-          inner = Task.async(fn -> Backup.run(Keyword.put(base, :root, base[:root] <> "-2")) end)
-          send(parent, {:inner, Task.await(inner)})
-          File.mkdir_p!(List.last(args))
-        end
-
-        {"", 0}
+      copy = fn dir ->
+        # a different process asks while this one is inside
+        inner = Task.async(fn -> Backup.run(Keyword.put(base, :root, base[:root] <> "-2")) end)
+        send(parent, {:inner, Task.await(inner)})
+        base[:copy].(dir)
       end
 
-      assert {:ok, _} = Backup.run(Keyword.put(base, :cmd, cmd))
+      assert {:ok, _} = Backup.run(Keyword.put(base, :copy, copy))
       assert_received {:inner, {:error, :already_running}}
     end
   end
