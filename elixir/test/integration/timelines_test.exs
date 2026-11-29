@@ -105,6 +105,51 @@ defmodule SukhiFedi.Integration.TimelinesTest do
     end
   end
 
+  describe "home/2 boosts" do
+    setup do
+      viewer = create_account!("viewer_boost")
+      booster = create_account!("booster_boost")
+      author = create_account!("author_boost")
+
+      {:ok, _} = Social.request_follow(viewer, booster.id)
+      {:ok, note} = Notes.create_status(author, %{"status" => "worth boosting"})
+      {:ok, _} = Notes.reblog(booster, note.id)
+
+      assert boosted_by?(viewer, booster)
+      %{viewer: viewer, booster: booster}
+    end
+
+    test "a hide-boosts list drops its members' boosts", %{viewer: viewer, booster: booster} do
+      {:ok, list} = Lists.create(viewer.id, %{title: "no boosts", filter_hide_boosts: true})
+      :ok = Lists.add_accounts(viewer.id, list.id, [booster.id])
+
+      refute boosted_by?(viewer, booster)
+    end
+
+    test "a muted account's boosts are dropped", %{viewer: viewer, booster: booster} do
+      {:ok, _} = Moderation.mute(viewer.id, booster.id)
+
+      refute boosted_by?(viewer, booster)
+    end
+
+    test "a blocked account's boosts are dropped", %{viewer: viewer, booster: booster} do
+      {:ok, _} = Moderation.block(viewer.id, booster.id)
+
+      refute boosted_by?(viewer, booster)
+    end
+
+    test "an exclusive circle's member stays quiet, also with a hide-boosts list",
+         %{viewer: viewer, booster: booster} do
+      {:ok, circle} = Lists.create(viewer.id, %{title: "quiet", exclusive: true})
+      :ok = Lists.add_accounts(viewer.id, circle.id, [booster.id])
+      refute boosted_by?(viewer, booster)
+
+      {:ok, list} = Lists.create(viewer.id, %{title: "no boosts", filter_hide_boosts: true})
+      :ok = Lists.add_accounts(viewer.id, list.id, [booster.id])
+      refute boosted_by?(viewer, booster)
+    end
+  end
+
   describe "parents_for_notes/1" do
     # 平らに並べる面が返信へ添える一行。話す板と友デコで同じ道を通る。
     test "返信は親の一行を持ち、親を持たない投稿は地図に載らない" do
@@ -414,6 +459,12 @@ defmodule SukhiFedi.Integration.TimelinesTest do
       actor_uri: "https://#{domain}/users/#{username}"
     }
     |> insert_account!()
+  end
+
+  defp boosted_by?(viewer, booster) do
+    Enum.any?(Timelines.home(viewer), fn row ->
+      Map.get(row, :__boost__, false) and row.account.id == booster.id
+    end)
   end
 
   defp local_uri(username), do: "https://#{SukhiFedi.Config.domain!()}/users/#{username}"

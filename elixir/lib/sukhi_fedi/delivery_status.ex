@@ -37,6 +37,7 @@ defmodule SukhiFedi.DeliveryStatus do
   it is read from are pruned and an old post has nothing to say.
   """
 
+  alias SukhiFedi.Schema.Note
   import Ecto.Query
 
   alias SukhiFedi.AccountRepo
@@ -76,7 +77,7 @@ defmodule SukhiFedi.DeliveryStatus do
     since = DateTime.add(now, -@window_days * 86_400, :second)
 
     notes =
-      from(n in "notes",
+      from(n in Note,
         where:
           n.id in ^note_ids and n.account_id == ^account_id and not is_nil(n.ap_id) and
             n.created_at > ^since,

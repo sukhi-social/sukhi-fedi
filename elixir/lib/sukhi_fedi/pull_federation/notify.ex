@@ -12,6 +12,7 @@ defmodule SukhiFedi.PullFederation.Notify do
   the activities themselves arrive later, through `Puller` and `AP.Ingest`.
   """
 
+  alias SukhiFedi.Schema.{Follow, PullCursor, PullPending}
   import Ecto.Query
 
   alias SukhiFedi.AccountRepo
@@ -99,7 +100,7 @@ defmodule SukhiFedi.PullFederation.Notify do
       |> Map.new()
 
     followed =
-      from(f in "follows",
+      from(f in Follow,
         where: f.followee_id in ^Map.keys(remote) and f.state == "accepted",
         distinct: true,
         select: f.followee_id
@@ -108,7 +109,7 @@ defmodule SukhiFedi.PullFederation.Notify do
       |> MapSet.new(&Map.fetch!(remote, &1))
 
     cursors =
-      from(c in "pull_cursors", where: c.actor_uri in ^uris, select: {c.actor_uri, c.seq})
+      from(c in PullCursor, where: c.actor_uri in ^uris, select: {c.actor_uri, c.seq})
       |> Repo.all()
       |> Map.new()
 
@@ -118,11 +119,12 @@ defmodule SukhiFedi.PullFederation.Notify do
           seq > Map.get(cursors, uri, 0),
           do: {uri, seq}
 
-    at = DateTime.to_naive(now)
+    # `insert_all` takes a `:naive_datetime_usec` field at that precision only.
+    at = now |> DateTime.to_naive() |> NaiveDateTime.add(0, :microsecond)
 
     if keep != [] do
       Repo.insert_all(
-        "pull_pending",
+        PullPending,
         Enum.map(keep, fn {uri, seq} ->
           %{host: origin, actor_uri: uri, head: seq, received_at: at}
         end),
@@ -131,10 +133,10 @@ defmodule SukhiFedi.PullFederation.Notify do
       )
 
       for {uri, seq} <- keep do
-        from(p in "pull_pending", where: p.host == ^origin and p.actor_uri == ^uri and p.head < ^seq)
+        from(p in PullPending, where: p.host == ^origin and p.actor_uri == ^uri and p.head < ^seq)
         |> Repo.update_all(set: [head: seq])
 
-        from(p in "pull_pending", where: p.host == ^origin and p.actor_uri == ^uri)
+        from(p in PullPending, where: p.host == ^origin and p.actor_uri == ^uri)
         |> Repo.update_all(set: [received_at: at])
       end
     end
@@ -145,7 +147,7 @@ defmodule SukhiFedi.PullFederation.Notify do
   @doc "Hosts that have something pending, oldest first. For the scheduler."
   @spec pending_hosts(non_neg_integer()) :: [String.t()]
   def pending_hosts(limit) do
-    from(p in "pull_pending",
+    from(p in PullPending,
       group_by: p.host,
       order_by: min(p.received_at),
       limit: ^limit,

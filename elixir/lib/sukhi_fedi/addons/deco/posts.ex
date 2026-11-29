@@ -13,6 +13,7 @@ defmodule SukhiFedi.Addons.Deco.Posts do
   ある。`viewer_id` を受けるのは反応の `me` を立てるためだけ。
   """
 
+  alias SukhiFedi.Schema.NoteTag
   import Ecto.Query
 
   alias SukhiFedi.Accounts
@@ -588,7 +589,7 @@ defmodule SukhiFedi.Addons.Deco.Posts do
     # read first, then `in ^ids`: the store has no subquery in a where
     tagged =
       Repo.all(
-        from(nt in "note_tags",
+        from(nt in NoteTag,
           join: t in Tag,
           on: t.id == nt.tag_id,
           where: t.name == ^name,
@@ -779,7 +780,7 @@ defmodule SukhiFedi.Addons.Deco.Posts do
     ids = Enum.map(views, & &1.id)
 
     by_id =
-      from(nt in "note_tags",
+      from(nt in NoteTag,
         join: t in Tag,
         on: t.id == nt.tag_id,
         where: nt.note_id in ^ids,

@@ -18,6 +18,7 @@ defmodule SukhiShared.PeerCapabilities do
   that repo is.
   """
 
+  alias SukhiShared.Schema.PeerCapability
   import Ecto.Query, only: [from: 2]
 
   alias SukhiShared.Capability
@@ -46,7 +47,7 @@ defmodule SukhiShared.PeerCapabilities do
       host ->
         {notify, stream} = Capability.pull_endpoints(actor_json) || {nil, nil}
 
-        remember(repo, host, Capability.hrefs(actor_json), DateTime.to_naive(now), notify, stream)
+        remember(repo, host, Capability.hrefs(actor_json), usec(now), notify, stream)
 
         :ok
     end
@@ -68,7 +69,7 @@ defmodule SukhiShared.PeerCapabilities do
   def capable_hosts(repo, hosts, href, now) do
     since = now |> DateTime.add(-@fresh_days * 86_400, :second) |> DateTime.to_naive()
 
-    from(p in "peer_capabilities",
+    from(p in PeerCapability,
       where:
         p.host in ^Enum.uniq(hosts) and p.seen_at > type(^since, :naive_datetime) and
           not is_nil(p.pull_notify) and not is_nil(p.pull_stream),
@@ -79,12 +80,15 @@ defmodule SukhiShared.PeerCapabilities do
     |> MapSet.new(&elem(&1, 0))
   end
 
+  # `insert_all` takes a `:naive_datetime_usec` field at that precision only.
+  defp usec(%DateTime{} = at), do: at |> DateTime.to_naive() |> NaiveDateTime.add(0, :microsecond)
+
   # A changed row, or none yet: the first sighting inserts, later ones write
   # only when what the host declared changed or the sighting is over an hour
   # old. Read, then one write, so the same code runs on any store.
   defp remember(repo, host, hrefs, seen_at, notify, stream) do
     current =
-      from(p in "peer_capabilities",
+      from(p in PeerCapability,
         where: p.host == ^host,
         select: {type(p.hrefs, {:array, :string}), type(p.seen_at, :naive_datetime), p.pull_notify, p.pull_stream}
       )
@@ -94,7 +98,7 @@ defmodule SukhiShared.PeerCapabilities do
 
     case current do
       nil ->
-        repo.insert_all("peer_capabilities", [row], on_conflict: :nothing, conflict_target: [:host])
+        repo.insert_all(PeerCapability, [row], on_conflict: :nothing, conflict_target: [:host])
 
       {^hrefs, old_seen, ^notify, ^stream} ->
         if NaiveDateTime.diff(seen_at, old_seen) > 3600, do: update(repo, row)
@@ -105,7 +109,7 @@ defmodule SukhiShared.PeerCapabilities do
   end
 
   defp update(repo, row) do
-    from(p in "peer_capabilities",
+    from(p in PeerCapability,
       where: p.host == ^row.host,
       update: [
         set: [
@@ -131,7 +135,7 @@ defmodule SukhiShared.PeerCapabilities do
     host = String.downcase(host)
     href = Capability.pull_federation()
 
-    from(p in "peer_capabilities",
+    from(p in PeerCapability,
       where:
         p.host == ^host and p.seen_at > type(^since, :naive_datetime) and
           not is_nil(p.pull_notify) and not is_nil(p.pull_stream),

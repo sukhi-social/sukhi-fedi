@@ -23,6 +23,7 @@ defmodule SukhiShared.PullStats do
     * `:host` — also count against this peer host
   """
 
+  alias SukhiShared.Schema.{PullPeerStat, PullStat}
   import Ecto.Query, only: [from: 2]
 
   use GenServer
@@ -107,9 +108,9 @@ defmodule SukhiShared.PullStats do
 
   defp do_flush(repo, now) do
     bucket =
-      now |> DateTime.to_naive() |> then(&%{&1 | minute: 0, second: 0, microsecond: {0, 0}})
+      now |> DateTime.to_naive() |> then(&%{&1 | minute: 0, second: 0, microsecond: {0, 6}})
 
-    at = DateTime.to_naive(now)
+    at = usec(now)
 
     kinds =
       for {{:kind, kind}, n, _} = row <- :ets.tab2list(@table), n != 0, do: {kind, row}
@@ -137,23 +138,26 @@ defmodule SukhiShared.PullStats do
     k + p
   end
 
+  # `insert_all` takes a `:naive_datetime_usec` field at that precision only.
+  defp usec(%DateTime{} = at), do: at |> DateTime.to_naive() |> NaiveDateTime.add(0, :microsecond)
+
   # Add to a bucket's row, creating it first. Three small statements rather
   # than one `ON CONFLICT … GREATEST`, so the same code runs on any store.
   defp add_stat(repo, bucket, kind, n, sum, max) do
     repo.insert_all(
-      "pull_stats",
+      PullStat,
       [%{bucket: bucket, kind: kind, n: 0, sum_ms: 0, max_ms: 0}],
       on_conflict: :nothing,
       conflict_target: [:bucket, :kind]
     )
 
-    from(s in "pull_stats",
+    from(s in PullStat,
       where: s.bucket == type(^bucket, :naive_datetime) and s.kind == ^kind,
       update: [inc: [n: ^n, sum_ms: ^sum]]
     )
     |> repo.update_all([])
 
-    from(s in "pull_stats",
+    from(s in PullStat,
       where:
         s.bucket == type(^bucket, :naive_datetime) and s.kind == ^kind and s.max_ms < ^max,
       update: [set: [max_ms: ^max]]
@@ -163,13 +167,13 @@ defmodule SukhiShared.PullStats do
 
   defp add_peer_stat(repo, host, kind, n, at) do
     repo.insert_all(
-      "pull_peer_stats",
+      PullPeerStat,
       [%{host: host, kind: kind, n: 0, last_at: at}],
       on_conflict: :nothing,
       conflict_target: [:host, :kind]
     )
 
-    from(s in "pull_peer_stats",
+    from(s in PullPeerStat,
       where: s.host == ^host and s.kind == ^kind,
       update: [inc: [n: ^n], set: [last_at: type(^at, :naive_datetime)]]
     )

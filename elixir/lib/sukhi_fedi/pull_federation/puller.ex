@@ -18,6 +18,7 @@ defmodule SukhiFedi.PullFederation.Puller do
 
   use GenServer
 
+  alias SukhiFedi.Schema.{PullHost, PullPending}
   require Logger
 
   import Ecto.Query
@@ -120,14 +121,14 @@ defmodule SukhiFedi.PullFederation.Puller do
     now = NaiveDateTime.utc_now()
 
     waiting =
-      from(p in "pull_pending",
+      from(p in PullPending,
         group_by: p.host,
         select: {p.host, min(p.received_at)}
       )
       |> Repo.all()
 
     next =
-      from(h in "pull_hosts",
+      from(h in PullHost,
         where: h.host in ^Enum.map(waiting, &elem(&1, 0)),
         select: {h.host, type(h.next_pull_at, :naive_datetime_usec)}
       )
@@ -167,10 +168,10 @@ defmodule SukhiFedi.PullFederation.Puller do
   def record(host, {:error, reason}) do
     ensure_host(host)
 
-    from(h in "pull_hosts", where: h.host == ^host)
+    from(h in PullHost, where: h.host == ^host)
     |> Repo.update_all(inc: [failures: 1], set: [last_error: String.slice(inspect(reason), 0, 300)])
 
-    failures = Repo.one(from(h in "pull_hosts", where: h.host == ^host, select: h.failures))
+    failures = Repo.one(from(h in PullHost, where: h.host == ^host, select: h.failures))
     set_next(host, backoff_ms(failures))
     :ok
   end
@@ -179,7 +180,7 @@ defmodule SukhiFedi.PullFederation.Puller do
     ensure_host(host)
     now = NaiveDateTime.utc_now()
 
-    from(h in "pull_hosts", where: h.host == ^host)
+    from(h in PullHost, where: h.host == ^host)
     |> Repo.update_all(set: [next_pull_at: now, failures: 0, last_ok_at: now, last_error: nil])
 
     :ok
@@ -188,7 +189,7 @@ defmodule SukhiFedi.PullFederation.Puller do
   # A row for `host` to update; one that is already there is left as it is.
   defp ensure_host(host) do
     Repo.insert_all(
-      "pull_hosts",
+      PullHost,
       [%{host: host, next_pull_at: NaiveDateTime.utc_now(), failures: 0}],
       on_conflict: :nothing,
       conflict_target: [:host]
@@ -198,7 +199,7 @@ defmodule SukhiFedi.PullFederation.Puller do
   defp set_next(host, delay_ms) do
     at = NaiveDateTime.add(NaiveDateTime.utc_now(), delay_ms, :millisecond)
 
-    from(h in "pull_hosts", where: h.host == ^host)
+    from(h in PullHost, where: h.host == ^host)
     |> Repo.update_all(set: [next_pull_at: at])
   end
 

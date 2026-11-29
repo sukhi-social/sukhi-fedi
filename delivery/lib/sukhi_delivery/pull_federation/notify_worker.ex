@@ -32,6 +32,7 @@ defmodule SukhiDelivery.PullFederation.NotifyWorker do
     max_attempts: 6,
     unique: [period: 30, keys: [:host], states: [:available, :scheduled]]
 
+  alias SukhiDelivery.Schema.{Follow, PullLog, PullPeer}
   import Ecto.Query
 
   alias SukhiDelivery.Accounts
@@ -132,7 +133,7 @@ defmodule SukhiDelivery.PullFederation.NotifyWorker do
     domain = SukhiDelivery.Config.domain!()
 
     newest =
-      from(l in "pull_log",
+      from(l in PullLog,
         where: l.id > ^through,
         group_by: l.account_id,
         select: %{account_id: l.account_id, seq: max(l.seq), max_id: max(l.id)}
@@ -151,7 +152,7 @@ defmodule SukhiDelivery.PullFederation.NotifyWorker do
   defp followed_from(_host, []), do: MapSet.new()
 
   defp followed_from(host, account_ids) do
-    from(f in "follows",
+    from(f in Follow,
       where: f.followee_id in ^account_ids and f.state == "accepted",
       select: {f.followee_id, f.follower_uri}
     )
@@ -161,7 +162,7 @@ defmodule SukhiDelivery.PullFederation.NotifyWorker do
   end
 
   defp notified_through(host) do
-    Repo.one(from(p in "pull_peers", where: p.host == ^host, select: p.notified_through)) || 0
+    Repo.one(from(p in PullPeer, where: p.host == ^host, select: p.notified_through)) || 0
   end
 
   defp mark_ok(host, through), do: Peers.ok(host, through)

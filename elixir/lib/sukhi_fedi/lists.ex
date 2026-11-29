@@ -20,6 +20,7 @@ defmodule SukhiFedi.Lists do
   belongs to someone else" so we don't leak existence.
   """
 
+  alias SukhiFedi.Schema.ListAccount
   import Ecto.Query
 
   alias SukhiFedi.{Accounts, AccountRepo, Repo}
@@ -88,7 +89,7 @@ defmodule SukhiFedi.Lists do
     with {:ok, %List{id: lid}} <- get(viewer_id, id) do
       ids =
         Repo.all(
-          from la in "list_accounts", where: la.list_id == ^lid, select: la.account_id
+          from la in ListAccount, where: la.list_id == ^lid, select: la.account_id
         )
 
       accounts = Accounts.map_by_ids(ids)
@@ -115,7 +116,7 @@ defmodule SukhiFedi.Lists do
 
       rows = Enum.map(existing, fn aid -> %{list_id: lid, account_id: aid} end)
 
-      Repo.insert_all("list_accounts", rows,
+      Repo.insert_all(ListAccount, rows,
         on_conflict: :nothing,
         conflict_target: [:list_id, :account_id]
       )
@@ -131,7 +132,7 @@ defmodule SukhiFedi.Lists do
       ids = Enum.map(account_ids, &SukhiFedi.Coercion.parse_id/1) |> Enum.reject(&is_nil/1)
 
       Repo.delete_all(
-        from la in "list_accounts",
+        from la in ListAccount,
           where: la.list_id == ^lid and la.account_id in ^ids
       )
 
@@ -159,7 +160,7 @@ defmodule SukhiFedi.Lists do
   defp relational_timeline(lid, opts, limit) do
     base =
       from n in Note,
-        join: la in "list_accounts",
+        join: la in ListAccount,
         on: la.account_id == n.account_id,
         where: la.list_id == ^lid and n.visibility in ^SukhiFedi.Visibility.not_direct()
 
@@ -187,7 +188,7 @@ defmodule SukhiFedi.Lists do
   @spec excluded_account_ids(integer()) :: [integer()]
   def excluded_account_ids(viewer_id) when is_integer(viewer_id) do
     Repo.all(
-      from la in "list_accounts",
+      from la in ListAccount,
         join: l in List,
         on: l.id == la.list_id,
         where: l.account_id == ^viewer_id and l.exclusive == true,
@@ -214,7 +215,7 @@ defmodule SukhiFedi.Lists do
   def home_filter_members(viewer_id) when is_integer(viewer_id) do
     rows =
       Repo.all(
-        from la in "list_accounts",
+        from la in ListAccount,
           join: l in List,
           on: l.id == la.list_id,
           where:
@@ -258,7 +259,7 @@ defmodule SukhiFedi.Lists do
 
         _ ->
           Repo.all(
-            from la in "list_accounts",
+            from la in ListAccount,
               where: la.list_id in ^Enum.map(lists, &elem(&1, 0)),
               select: {la.list_id, la.account_id}
           )

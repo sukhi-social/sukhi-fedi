@@ -14,6 +14,7 @@ defmodule SukhiFedi.PullFederation.Serve do
   signature itself was checked at the edge (`Web.SignedRequest`).
   """
 
+  alias SukhiFedi.Schema.{Follow, PullHead, PullLog}
   import Ecto.Query
 
   alias SukhiFedi.AccountRepo
@@ -94,7 +95,7 @@ defmodule SukhiFedi.PullFederation.Serve do
 
     # Of those, the ones some follower on `host` has an accepted follow of.
     followed =
-      from(f in "follows",
+      from(f in Follow,
         where:
           f.followee_id in ^Map.values(ids) and f.state == "accepted" and
             (like(fragment("lower(?)", f.follower_uri), ^"https://#{host}/%") or
@@ -115,7 +116,7 @@ defmodule SukhiFedi.PullFederation.Serve do
     ids = Enum.map(allowed, &elem(&1, 0))
 
     heads =
-      from(h in "pull_heads",
+      from(h in PullHead,
         where: h.account_id in ^ids,
         select: {h.account_id, h.seq, h.pruned_through}
       )
@@ -140,7 +141,7 @@ defmodule SukhiFedi.PullFederation.Serve do
       starts
       |> Enum.sort_by(&elem(&1, 0))
       |> Enum.flat_map(fn {id, _uri, after_seq, _} ->
-        from(l in "pull_log",
+        from(l in PullLog,
           where: l.account_id == ^id and l.seq > ^after_seq,
           order_by: l.seq,
           limit: ^(@page_items + 1),

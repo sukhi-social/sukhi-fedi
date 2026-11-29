@@ -10,6 +10,7 @@ defmodule SukhiDelivery.PullFederation.Log do
   id — an Oban retry of the fan-out appends once.
   """
 
+  alias SukhiDelivery.Schema.{PullHead, PullLog}
   import Ecto.Query
 
   alias SukhiDelivery.Repo
@@ -40,7 +41,7 @@ defmodule SukhiDelivery.PullFederation.Log do
 
           {1, [%{id: id}]} =
             Repo.insert_all(
-              "pull_log",
+              PullLog,
               [%{account_id: account_id, seq: seq, activity_id: activity_id, body: body}],
               returning: [:id]
             )
@@ -55,20 +56,20 @@ defmodule SukhiDelivery.PullFederation.Log do
   # inside the caller's transaction (the update holds the row), so the same
   # code runs on every store.
   defp next_seq(account_id) do
-    Repo.insert_all("pull_heads", [%{account_id: account_id, seq: 0}],
+    Repo.insert_all(PullHead, [%{account_id: account_id, seq: 0}],
       on_conflict: :nothing,
       conflict_target: [:account_id]
     )
 
-    from(h in "pull_heads", where: h.account_id == ^account_id, update: [inc: [seq: 1]])
+    from(h in PullHead, where: h.account_id == ^account_id, update: [inc: [seq: 1]])
     |> Repo.update_all([])
 
-    Repo.one!(from(h in "pull_heads", where: h.account_id == ^account_id, select: h.seq))
+    Repo.one!(from(h in PullHead, where: h.account_id == ^account_id, select: h.seq))
   end
 
   defp existing(activity_id) do
     Repo.one(
-      from(l in "pull_log", where: l.activity_id == ^activity_id, select: %{id: l.id, seq: l.seq})
+      from(l in PullLog, where: l.activity_id == ^activity_id, select: %{id: l.id, seq: l.seq})
     )
   end
 
@@ -79,7 +80,7 @@ defmodule SukhiDelivery.PullFederation.Log do
   """
   @spec retract(String.t()) :: non_neg_integer()
   def retract(activity_id) when is_binary(activity_id) do
-    {n, _} = Repo.delete_all(from(l in "pull_log", where: l.activity_id == ^activity_id))
+    {n, _} = Repo.delete_all(from(l in PullLog, where: l.activity_id == ^activity_id))
     n
   end
 
@@ -93,7 +94,7 @@ defmodule SukhiDelivery.PullFederation.Log do
     cutoff = DateTime.add(now, -@keep_days * 86_400, :second) |> DateTime.to_naive()
 
     Repo.transaction(fn ->
-      aged = from(l in "pull_log", where: l.inserted_at < ^cutoff)
+      aged = from(l in PullLog, where: l.inserted_at < ^cutoff)
       over_cap = over_cap_seqs()
 
       reached =
@@ -105,14 +106,14 @@ defmodule SukhiDelivery.PullFederation.Log do
         Enum.reduce(over_cap, 0, fn {account_id, through}, n ->
           {k, _} =
             Repo.delete_all(
-              from(l in "pull_log", where: l.account_id == ^account_id and l.seq <= ^through)
+              from(l in PullLog, where: l.account_id == ^account_id and l.seq <= ^through)
             )
 
           n + k
         end)
 
       for {account_id, through} <- reached do
-        from(h in "pull_heads",
+        from(h in PullHead,
           where: h.account_id == ^account_id and h.pruned_through < ^through,
           update: [set: [pruned_through: ^through]]
         )
@@ -135,7 +136,7 @@ defmodule SukhiDelivery.PullFederation.Log do
   defp over_cap_seqs do
     for {account_id, n} <-
           Repo.all(
-            from(l in "pull_log",
+            from(l in PullLog,
               group_by: l.account_id,
               having: count(l.id) > ^@keep_per_actor,
               select: {l.account_id, count(l.id)}
@@ -148,7 +149,7 @@ defmodule SukhiDelivery.PullFederation.Log do
 
   defp nth_oldest(account_id, n) do
     Repo.one!(
-      from(l in "pull_log",
+      from(l in PullLog,
         where: l.account_id == ^account_id,
         order_by: [asc: l.seq],
         offset: ^(n - 1),

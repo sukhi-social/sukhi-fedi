@@ -14,6 +14,7 @@ defmodule SukhiFedi.PullFederation.Pull do
   activity would block its actor for ever — and the refusal is counted.
   """
 
+  alias SukhiFedi.Schema.{PullCursor, PullPending}
   require Logger
 
   import Ecto.Query
@@ -61,7 +62,7 @@ defmodule SukhiFedi.PullFederation.Pull do
   # [{actor_uri, head, cursor}] — heads ahead of what we have applied.
   defp pending(host) do
     rows =
-      from(p in "pull_pending",
+      from(p in PullPending,
         where: p.host == ^host,
         order_by: p.received_at,
         limit: ^@max_cursors,
@@ -70,7 +71,7 @@ defmodule SukhiFedi.PullFederation.Pull do
       |> Repo.all()
 
     cursors =
-      from(c in "pull_cursors",
+      from(c in PullCursor,
         where: c.actor_uri in ^Enum.map(rows, &elem(&1, 0)),
         select: {c.actor_uri, c.seq}
       )
@@ -88,7 +89,7 @@ defmodule SukhiFedi.PullFederation.Pull do
 
     if done != [] do
       uris = Enum.map(done, &elem(&1, 0))
-      Repo.delete_all(from(p in "pull_pending", where: p.host == ^host and p.actor_uri in ^uris))
+      Repo.delete_all(from(p in PullPending, where: p.host == ^host and p.actor_uri in ^uris))
     end
 
     todo
@@ -226,16 +227,16 @@ defmodule SukhiFedi.PullFederation.Pull do
 
     for {uri, seq} <- reached do
       Repo.insert_all(
-        "pull_cursors",
+        PullCursor,
         [%{actor_uri: uri, host: host, seq: seq, updated_at: now}],
         on_conflict: :nothing,
         conflict_target: [:actor_uri]
       )
 
-      from(c in "pull_cursors", where: c.actor_uri == ^uri and c.seq < ^seq)
+      from(c in PullCursor, where: c.actor_uri == ^uri and c.seq < ^seq)
       |> Repo.update_all(set: [seq: seq])
 
-      from(c in "pull_cursors", where: c.actor_uri == ^uri)
+      from(c in PullCursor, where: c.actor_uri == ^uri)
       |> Repo.update_all(set: [updated_at: now])
     end
 
@@ -243,14 +244,14 @@ defmodule SukhiFedi.PullFederation.Pull do
     uris = Map.keys(reached)
 
     cursors =
-      from(c in "pull_cursors", where: c.actor_uri in ^uris, select: {c.actor_uri, c.seq})
+      from(c in PullCursor, where: c.actor_uri in ^uris, select: {c.actor_uri, c.seq})
       |> Repo.all()
       |> Map.new()
 
     done =
       for {uri, head} <-
             Repo.all(
-              from(p in "pull_pending",
+              from(p in PullPending,
                 where: p.host == ^host and p.actor_uri in ^uris,
                 select: {p.actor_uri, p.head}
               )
@@ -259,7 +260,7 @@ defmodule SukhiFedi.PullFederation.Pull do
           do: uri
 
     if done != [],
-      do: Repo.delete_all(from(p in "pull_pending", where: p.host == ^host and p.actor_uri in ^done))
+      do: Repo.delete_all(from(p in PullPending, where: p.host == ^host and p.actor_uri in ^done))
 
     :ok
   end

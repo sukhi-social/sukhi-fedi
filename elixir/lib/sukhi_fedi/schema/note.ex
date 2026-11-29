@@ -2,6 +2,7 @@
 defmodule SukhiFedi.Schema.Note do
   use Ecto.Schema
   use Ecto.Hosi.Schema
+  alias SukhiFedi.Schema.{NoteMedia, NoteTag}
   import Ecto.Changeset
 
   # the newest rows of some authors: Repo.highest_in/5, for timelines
@@ -56,8 +57,8 @@ defmodule SukhiFedi.Schema.Note do
     field(:poll_view, :map, virtual: true)
 
     belongs_to(:account, SukhiFedi.Schema.Account)
-    many_to_many(:media, SukhiFedi.Schema.Media, join_through: "note_media")
-    many_to_many(:tags, SukhiFedi.Schema.Tag, join_through: "note_tags")
+    many_to_many(:media, SukhiFedi.Schema.Media, join_through: NoteMedia)
+    many_to_many(:tags, SukhiFedi.Schema.Tag, join_through: NoteTag)
     has_one(:poll, SukhiFedi.Schema.Poll)
     has_many(:reactions, SukhiFedi.Schema.Reaction)
 

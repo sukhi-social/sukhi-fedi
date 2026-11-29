@@ -12,6 +12,7 @@ defmodule SukhiFedi.Tags do
   sure each `tags` row exists, then links them via `note_tags`.
   """
 
+  alias SukhiFedi.Schema.NoteTag
   import Ecto.Query
 
   alias SukhiFedi.Repo
@@ -41,7 +42,7 @@ defmodule SukhiFedi.Tags do
     rows = Enum.map(names, fn n -> %{name: n, created_at: now} end)
 
     {_n, _} =
-      Repo.insert_all("tags", rows,
+      Repo.insert_all(Tag, rows,
         on_conflict: :nothing,
         conflict_target: [:name]
       )
@@ -90,7 +91,7 @@ defmodule SukhiFedi.Tags do
 
         rows = Enum.map(tags, fn t -> %{note_id: note_id, tag_id: t.id} end)
 
-        Repo.insert_all("note_tags", rows,
+        Repo.insert_all(NoteTag, rows,
           on_conflict: :nothing,
           conflict_target: [:note_id, :tag_id]
         )
@@ -115,7 +116,7 @@ defmodule SukhiFedi.Tags do
         _ -> from(t in Tag, where: t.name in ^names, select: t.id) |> Repo.all()
       end
 
-    from(nt in "note_tags", where: nt.note_id == ^note_id and nt.tag_id not in ^keep_ids)
+    from(nt in NoteTag, where: nt.note_id == ^note_id and nt.tag_id not in ^keep_ids)
     |> Repo.delete_all()
 
     upsert_for_note(note_id, content)

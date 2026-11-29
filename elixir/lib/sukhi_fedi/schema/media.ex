@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 defmodule SukhiFedi.Schema.Media do
   use Ecto.Schema
+  alias SukhiFedi.Schema.NoteMedia
   import Ecto.Changeset
 
   schema "media" do
@@ -16,7 +17,7 @@ defmodule SukhiFedi.Schema.Media do
     field(:tags, {:array, :string}, default: [])
     field(:attached_at, :utc_datetime)
     belongs_to(:account, SukhiFedi.Schema.Account)
-    many_to_many(:notes, SukhiFedi.Schema.Note, join_through: "note_media")
+    many_to_many(:notes, SukhiFedi.Schema.Note, join_through: NoteMedia)
 
     timestamps(type: :utc_datetime, inserted_at: :created_at, updated_at: false)
   end

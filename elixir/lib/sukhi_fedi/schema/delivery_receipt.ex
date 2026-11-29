@@ -3,8 +3,7 @@ defmodule SukhiFedi.Schema.DeliveryReceipt do
   @moduledoc """
   A delivery attempt's outcome per activity and inbox.
 
-  Read and written by table name (`from(x in "delivery_receipts")`, `Repo.insert_all("delivery_receipts", ..)`);
-  this module is what gives hosigraph the types of its columns. The row's own key is the
+  This module is what gives hosigraph the types of its columns. The row's own key is the
   entity id; the table's old composite key is by convention, not enforced.
   """
 
