@@ -187,7 +187,7 @@ defmodule SukhiFedi.Social do
     end
   end
 
-  defp insert_follow_with_outbox(%Account{id: follower_id} = _follower, actor_uri, %Account{} = target) do
+  defp insert_follow_with_outbox(%Account{id: follower_id}, actor_uri, %Account{} = target) do
     # Local target ⇒ no federation round-trip needed. Skip the outbox
     # event entirely and stamp the follow as `accepted` so home-timeline
     # visibility kicks in immediately. Remote target ⇒ start in `pending`
@@ -202,6 +202,7 @@ defmodule SukhiFedi.Social do
         %Follow{}
         |> Ecto.Changeset.change(%{
           follower_uri: actor_uri,
+          follower_id: follower_id,
           followee_id: target.id,
           state: if(local_target?, do: "accepted", else: "pending")
         })

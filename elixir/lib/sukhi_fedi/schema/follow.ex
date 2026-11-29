@@ -9,6 +9,8 @@ defmodule SukhiFedi.Schema.Follow do
   schema "follows" do
     field(:follower_uri, :string)
     field(:followee_id, :integer)
+    # The follower's account row, local or remote.
+    field(:follower_id, :integer)
     field(:state, :string, default: "pending")
 
     timestamps(type: :utc_datetime, inserted_at: :created_at, updated_at: false)

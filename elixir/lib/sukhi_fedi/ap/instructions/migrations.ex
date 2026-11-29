@@ -130,6 +130,7 @@ defmodule SukhiFedi.AP.Instructions.Migrations do
       :follow,
       Ecto.Changeset.change(%Follow{}, %{
         follower_uri: old_follow.follower_uri,
+        follower_id: old_follow.follower_id,
         followee_id: new_account.id,
         state: if(is_nil(new_account.domain), do: "accepted", else: "pending")
       })
