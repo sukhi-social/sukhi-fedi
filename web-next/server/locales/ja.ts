@@ -210,6 +210,17 @@ export const ja = {
   'follow.requested': '承認まち',
   'follow.follow': 'フォロー',
 
+  // ── グループ参加 ─────────────────────────────────────
+  'group.badge': 'グループ',
+  'group.join': 'グループに入る',
+  'group.leave': 'グループを出る',
+  'group.requested': '参加を求めました',
+  'group.closed': '参加は閉じています',
+  'group.followNote': 'フォローは読むため、参加は書くためのものです。',
+  'group.postingRestricted': 'このグループに書けるのはモデレーターだけです。',
+  'group.write': 'このグループに書く',
+  'group.writingIn': '@{acct} に書いています',
+
   // ── フォロー一覧 ─────────────────────────────────────
   'accountList.possFollowers': 'の フォロワー',
   'accountList.possFollowing': 'の フォロー中',

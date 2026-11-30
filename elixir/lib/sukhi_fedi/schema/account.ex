@@ -109,9 +109,15 @@ defmodule SukhiFedi.Schema.Account do
 
     # Remote-actor mirror columns. `domain IS NULL` ⇔ local account.
     # For remote rows `actor_uri` is the canonical AP id and `inbox_url`
-    # / `shared_inbox_url` come from the actor JSON.
+    # / `shared_inbox_url` come from the actor JSON. `actor_type` is the
+    # ActivityStreams actor type ("Person", "Group", …); the group_* rows
+    # mirror what a Group declares about joining and posting.
     field(:domain, :string)
     field(:actor_uri, :string)
+    field(:actor_type, :string)
+    field(:group_openness, :string)
+    field(:group_accepts_joins, :boolean)
+    field(:group_posting_restricted_to_mods, :boolean)
     field(:inbox_url, :string)
     field(:shared_inbox_url, :string)
     field(:public_key_id, :string)
@@ -167,6 +173,10 @@ defmodule SukhiFedi.Schema.Account do
       :emojis,
       :fields,
       :actor_uri,
+      :actor_type,
+      :group_openness,
+      :group_accepts_joins,
+      :group_posting_restricted_to_mods,
       :inbox_url,
       :shared_inbox_url,
       :public_key_id,

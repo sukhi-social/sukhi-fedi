@@ -214,6 +214,17 @@ export const en: Dict = {
   'follow.requested': 'Waiting for approval',
   'follow.follow': 'Follow',
 
+  // ── Group membership ─────────────────────────────────
+  'group.badge': 'Group',
+  'group.join': 'Join group',
+  'group.leave': 'Leave group',
+  'group.requested': 'Join requested',
+  'group.closed': 'Joining closed',
+  'group.followNote': 'Following decides what you read; membership decides whether you may post.',
+  'group.postingRestricted': 'Only moderators may post in this group.',
+  'group.write': 'Write in this group',
+  'group.writingIn': 'Writing in @{acct}',
+
   // ── Follow lists ─────────────────────────────────────
   'accountList.possFollowers': '’s followers',
   'accountList.possFollowing': '’s following',

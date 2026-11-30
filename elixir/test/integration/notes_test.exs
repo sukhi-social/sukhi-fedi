@@ -17,7 +17,7 @@ defmodule SukhiFedi.Integration.NotesTest do
   import Ecto.Query
 
   alias SukhiFedi.{Notes, Timelines}
-  alias SukhiFedi.Schema.{Account, ConversationParticipant, Follow, Media, Note, OutboxEvent}
+  alias SukhiFedi.Schema.{Account, ConversationParticipant, Follow, GroupMembership, Media, Note, OutboxEvent}
 
   describe "create_status/2" do
     test "creates a Note + emits sns.outbox.note.created" do
@@ -42,6 +42,47 @@ defmodule SukhiFedi.Integration.NotesTest do
       # Earmark puts a newline after `<p>`; HTML doesn't care, so don't pin it.
       assert ev.payload["content"] =~ ~r{^<p>\s*<strong>hello</strong></p>$}
       assert ev.payload["misskey_content"] == "**hello**"
+    end
+
+    test "a group post stores and federates its audience once membership is accepted" do
+      author = create_account!("alice_group_post")
+      group = remote_group!("libs_post")
+      member!(author, group, "accepted")
+
+      assert {:ok, note} =
+               Notes.create_status(author, %{
+                 "status" => "hello group",
+                 "visibility" => "public",
+                 "group_id" => group.id
+               })
+
+      assert note.audience == group.actor_uri
+      assert outbox_event!(note).payload["audience"] == group.actor_uri
+      assert outbox_event!(note).payload["audience_cc"] == true
+    end
+
+    test "group posting refuses a nonmember, non-public visibility, and moderator-only posting" do
+      author = create_account!("alice_group_rules")
+      group = remote_group!("libs_rules")
+
+      assert {:error, :group_membership_required} =
+               Notes.create_status(author, %{"status" => "hello", "group_id" => group.id})
+
+      member!(author, group, "accepted")
+
+      assert {:error, :group_visibility_mismatch} =
+               Notes.create_status(author, %{
+                 "status" => "hello",
+                 "visibility" => "unlisted",
+                 "group_id" => group.id
+               })
+
+      group
+      |> Account.changeset_remote(%{group_posting_restricted_to_mods: true})
+      |> SukhiFedi.AccountRepo.update!()
+
+      assert {:error, :group_posting_restricted} =
+               Notes.create_status(author, %{"status" => "hello", "group_id" => group.id})
     end
 
     test "題つきの記事: 題は前後を落として置き、outbox には as_article ごと載る" do
@@ -821,6 +862,30 @@ defmodule SukhiFedi.Integration.NotesTest do
       actor_uri: "https://#{domain}/users/#{username}"
     }
     |> insert_account!()
+  end
+
+  defp remote_group!(username) do
+    %Account{
+      username: username,
+      domain: "bonfire.test",
+      display_name: username,
+      summary: "",
+      actor_uri: "https://bonfire.test/pub/group/#{username}",
+      actor_type: "Group",
+      group_openness: "open",
+      group_accepts_joins: true,
+      group_posting_restricted_to_mods: false
+    }
+    |> insert_account!()
+  end
+
+  defp member!(account, group, state) do
+    %GroupMembership{
+      member_uri: "https://#{SukhiFedi.Config.domain!()}/users/#{account.username}",
+      group_id: group.id,
+      state: state
+    }
+    |> Repo.insert!()
   end
 
   defp participant(conversation_ap_id, account_id) do

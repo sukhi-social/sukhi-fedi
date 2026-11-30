@@ -51,9 +51,9 @@ defmodule SukhiFedi.AP.Instructions.Boosts do
   @spec materialize_boost(map()) :: :created | :not_followed | :unresolved | :skip
   def materialize_boost(%{"type" => "Announce", "actor" => actor_uri, "object" => object} = activity) do
     with uri when is_binary(uri) <- Extract.extract_object_id(object),
-         {:ok, %Account{id: booster_id}} <- Resolve.resolve_or_ingest_actor(actor_uri),
+         {:ok, %Account{id: booster_id} = booster} <- Resolve.resolve_or_ingest_actor(actor_uri),
          true <- followed_locally?(booster_id),
-         {:ok, %Note{id: note_id}} <- resolve_or_fetch_note(uri) do
+         {:ok, %Note{id: note_id} = note} <- resolve_or_fetch_note(uri) do
       # `created_at` orders the boost in the home feed (Timelines mints the
       # cursor from it), so stamp the Announce's `published` — not the
       # insert time, which would pile every back-filled boost onto "now".
@@ -65,8 +65,12 @@ defmodule SukhiFedi.AP.Instructions.Boosts do
       |> case do
         # `:replace` returns the row (id set) whether inserted or refreshed,
         # so we can't tell new from updated here — both count as materialised.
-        {:ok, %Boost{}} -> :created
-        {:error, _} -> :unresolved
+        {:ok, %Boost{}} ->
+          stamp_group_audience(note, booster)
+          :created
+
+        {:error, _} ->
+          :unresolved
       end
     else
       false -> :not_followed
@@ -76,6 +80,18 @@ defmodule SukhiFedi.AP.Instructions.Boosts do
   end
 
   def materialize_boost(_), do: :skip
+
+  # FEP-1b12: a note's `audience` (the group it belongs to) is only believed
+  # from the group itself. A note's own `audience` claim is never trusted — any
+  # server could name any group — so it is not stored on ingest. The group's
+  # signed Announce is the proof; the first one stamps the note. A note we
+  # already stamped (our own post, a deco board) keeps its audience.
+  defp stamp_group_audience(%Note{audience: nil} = note, %Account{actor_type: "Group", actor_uri: uri})
+       when is_binary(uri) do
+    note |> Ecto.Changeset.change(audience: uri) |> Repo.update()
+  end
+
+  defp stamp_group_audience(_note, _booster), do: :ok
 
   @doc "Undo(Announce): drop the `boosts` row so an un-boost leaves the home feed."
   def undo_announce(actor_uri, inner) do

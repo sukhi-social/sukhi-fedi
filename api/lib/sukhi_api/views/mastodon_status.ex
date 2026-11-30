@@ -72,6 +72,9 @@ defmodule SukhiApi.Views.MastodonStatus do
       # Mastodon clients; our web client reads this key to route the post
       # to its reader page and to set the page <title>.
       title: Map.get(note, :title),
+      # Sukhi extension: the FEP-1b12 group actor this post belongs to,
+      # rendered as a normal Account so clients can link and badge it.
+      group: render_group(Map.get(note, :group_account)),
       reblog: nil,
       # Quote post (Fedibird-compatible): the quoted status nested one
       # level deep. nil when there's no quote or we don't hold the quoted
@@ -349,6 +352,12 @@ defmodule SukhiApi.Views.MastodonStatus do
   end
 
   defp render_parent(_), do: nil
+
+  defp render_group(group) when is_map(group) and is_map_key(group, :username) do
+    MastodonAccount.render(group, %{})
+  end
+
+  defp render_group(_), do: nil
 
   defp render_account(note) do
     account = Map.get(note, :account)

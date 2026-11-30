@@ -91,6 +91,14 @@ export async function startApiServer({ port = Number(process.env.PORT ?? 4000), 
   let inviteSeq = 0;
   let tokenSeq = 0;
   const notes = {};
+  // 他所のグループ(Bonfire の Group)。入っているかだけ覚える ── 参加と投稿の画面を試すため。
+  const LIBS = {
+    ...PEOPLE[1], id: '7', username: 'libs', acct: 'libs@bonfire.test', display_name: 'Libs',
+    note: '<p>Bonfire の本のグループ。</p>', url: 'https://bonfire.test/@libs',
+    group: true, group_openness: 'open', group_accepts_joins: true, group_posting_restricted_to_mods: false
+  };
+  let libsMember = false;
+  const libsRel = () => ({ id: '7', following: true, followed_by: false, requested: false, group: libsMember ? { member: true, role: 'member' } : null });
 
   // プロフィールの編集(PATCH update_credentials)も、覚えておく ── 設定の画面を、行って帰って試すため。
   // 形は gateway の verify_credentials に合わせる(source に原文・ひとこと欄・通知のペース)。
@@ -393,7 +401,7 @@ export async function startApiServer({ port = Number(process.env.PORT ?? 4000), 
       return;
     }
     if (pathname === '/api/v1/statuses' && method === 'POST' && json?.scheduled_at) {
-      const s = { id: `sch${scheduled.length + 1}`, scheduled_at: json.scheduled_at, params: { text: json.status, media_ids: json.media_ids ?? null, poll: json.poll ?? null, title: json.title ?? null, as_article: json.as_article ?? null, spoiler_text: json.spoiler_text ?? null, visibility: json.visibility ?? null } };
+      const s = { id: `sch${scheduled.length + 1}`, scheduled_at: json.scheduled_at, params: { text: json.status, media_ids: json.media_ids ?? null, poll: json.poll ?? null, title: json.title ?? null, as_article: json.as_article ?? null, spoiler_text: json.spoiler_text ?? null, visibility: json.visibility ?? null, group_id: json.group_id ?? null } };
       scheduled.push(s);
       res.writeHead(200, { 'content-type': 'application/json' });
       res.end(JSON.stringify(s));
@@ -419,7 +427,7 @@ export async function startApiServer({ port = Number(process.env.PORT ?? 4000), 
     // 人の頁(/@nabi)は、聞かれた acct の人を返す(返事を作る respond() は道しか見ないので、ここで)。
     if (pathname === '/api/v1/accounts/lookup' && method === 'GET') {
       const acct = new URL(req.url ?? '/', 'http://localhost').searchParams.get('acct');
-      const who = PEOPLE.find((p) => p.acct === acct || p.username === acct);
+      const who = acct === LIBS.acct ? LIBS : PEOPLE.find((p) => p.acct === acct || p.username === acct);
       if (who) {
         res.writeHead(200, { 'content-type': 'application/json' });
         res.end(JSON.stringify(who));
@@ -581,10 +589,24 @@ export async function startApiServer({ port = Number(process.env.PORT ?? 4000), 
       res.end(JSON.stringify({ id: nt[1], following: true, followed_by: true, requested: false, ...(comment ? { note: comment } : {}) }));
       return;
     }
+    // グループ。入る・出る(入ったかを覚え、組みなおされた関係を返す)。書くときの group_id は、お預かりの控え(scheduled)に残る。
+    const gj = pathname.match(/^\/api\/v1-bonfire\/groups\/7\/(join|leave)$/);
+    if (gj && method === 'POST') {
+      libsMember = gj[1] === 'join';
+      requestLog.push(`group ${gj[1]} 7`);
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify(libsRel()));
+      return;
+    }
+    if (pathname === '/api/v1/accounts/7' && method === 'GET') {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify(LIBS));
+      return;
+    }
     // 関係。頼まれた id だけを返す(本物の gateway と同じ。返す先は r[0] を読むこともある)。メモは、書いたものを足す。
     if (pathname === '/api/v1/accounts/relationships' && method === 'GET') {
       const asked = new URL(req.url ?? '/', 'http://localhost').searchParams.getAll('id[]');
-      const rels = JSON.parse(respond(pathname, method).body)
+      const rels = [...JSON.parse(respond(pathname, method).body), ...(asked.includes('7') ? [libsRel()] : [])]
         .filter((r) => asked.length === 0 || asked.includes(r.id))
         .map((r) => (notes[r.id] ? { ...r, note: notes[r.id] } : r));
       res.writeHead(200, { 'content-type': 'application/json' });

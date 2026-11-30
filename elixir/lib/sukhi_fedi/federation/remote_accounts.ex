@@ -52,6 +52,10 @@ defmodule SukhiFedi.Federation.RemoteAccounts do
       mergeable = %{
         display_name: actor_json["name"],
         summary: actor_json["summary"],
+        actor_type: actor_type(actor_json["type"]),
+        group_openness: group_openness(actor_json["openness"]),
+        group_accepts_joins: boolean_or_nil(get_in(actor_json, ["capabilities", "acceptsJoins"])),
+        group_posting_restricted_to_mods: boolean_or_nil(actor_json["postingRestrictedToMods"]),
         fields: property_values(actor_json["attachment"]),
         emojis: Emojis.from_tag(actor_json["tag"]),
         inbox_url: actor_json["inbox"],
@@ -178,6 +182,20 @@ defmodule SukhiFedi.Federation.RemoteAccounts do
       _ -> {:error, :no_domain}
     end
   end
+
+  # Actor type and group capabilities are identity-shaped facts, but a sparse
+  # document may omit them. Keep only values the document actually carries;
+  # `present_only/1` then stops a partial refetch from clobbering them.
+  defp actor_type(type) when is_binary(type) and byte_size(type) <= 64, do: type
+  defp actor_type(_), do: nil
+
+  defp group_openness(openness) when openness in ["open", "moderated", "invite_only"],
+    do: openness
+
+  defp group_openness(_), do: nil
+
+  defp boolean_or_nil(value) when is_boolean(value), do: value
+  defp boolean_or_nil(_), do: nil
 
   defp shared_inbox(actor_json) do
     case get_in(actor_json, ["endpoints", "sharedInbox"]) do

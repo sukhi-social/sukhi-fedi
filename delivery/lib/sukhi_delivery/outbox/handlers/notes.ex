@@ -13,6 +13,7 @@ defmodule SukhiDelivery.Outbox.Handlers.Notes do
     only: [
       maybe_put_attachments: 2,
       maybe_put_audience: 2,
+      maybe_put_audience_cc: 2,
       maybe_put_cw: 2,
       maybe_put_emojis: 2,
       maybe_put_misskey_content: 2,
@@ -61,8 +62,15 @@ defmodule SukhiDelivery.Outbox.Handlers.Notes do
         # on the same shared inbox) is not also notified.
         {follower_push, pull_hosts} = PullFederation.Route.split(followers_inboxes(actor_uri))
 
+        # FEP-1b12: the named group is a delivery recipient — that is what
+        # lets the group relay the post back as its own Announce.
+        group_inbox =
+          if p["audience_cc"] == true,
+            do: List.wrap(inbox_for_actor_uri(p["audience"])),
+            else: []
+
         recipients =
-          (follower_push ++ relay_inboxes() ++ reply_inbox ++ mention_inboxes)
+          (follower_push ++ relay_inboxes() ++ reply_inbox ++ mention_inboxes ++ group_inbox)
           |> Enum.uniq()
 
         pull_hosts = pull_hosts -- Enum.map(recipients, &SukhiShared.PeerCapabilities.host_of/1)
@@ -89,8 +97,9 @@ defmodule SukhiDelivery.Outbox.Handlers.Notes do
           # 題つきの投稿は、線の上で本文の頭に「> 題 — @書いた人」を
           # 添える。組むのは builders 側 ── ここは運ぶだけ。
           |> maybe_put_titled(p)
-          # FEP-1b12: どの板のものか。表札のある板だけが持つ。
+          # FEP-1b12: どの板のものか。リモートの Group なら cc にも置く。
           |> maybe_put_audience(p["audience"])
+          |> maybe_put_audience_cc(p["audience_cc"])
 
         translate_and_fanout("note", translator_payload, actor_uri, activity_id, recipients,
           extract_note: true,
@@ -112,7 +121,11 @@ defmodule SukhiDelivery.Outbox.Handlers.Notes do
         :no_actor
 
       %{actor_uri: actor_uri} ->
-        recipients = followers_inboxes(actor_uri) ++ relay_inboxes()
+        recipients =
+          (followers_inboxes(actor_uri) ++
+             relay_inboxes() ++ group_update_inboxes(p["audience_cc"], p["audience"]))
+          |> Enum.uniq()
+
         ap_id = note_ap_id(actor_uri, p["note_id"])
         activity_id = "#{ap_id}#update-#{update_tag(p)}"
 
@@ -133,6 +146,8 @@ defmodule SukhiDelivery.Outbox.Handlers.Notes do
           |> maybe_put_cw(p["cw"])
           |> maybe_put_sensitive(p["sensitive"])
           |> maybe_put_emojis(p["emojis"])
+          |> maybe_put_audience(p["audience"])
+          |> maybe_put_audience_cc(p["audience_cc"])
 
         translate_and_fanout("update", translator_payload, actor_uri, activity_id, recipients,
           extract: "update"
@@ -141,6 +156,9 @@ defmodule SukhiDelivery.Outbox.Handlers.Notes do
   end
 
   def updated(_), do: :missing_account
+
+  defp group_update_inboxes(true, audience), do: List.wrap(inbox_for_actor_uri(audience))
+  defp group_update_inboxes(_, _), do: []
 
   defp update_tag(%{"quote_authorization_ap_id" => stamp}) when is_binary(stamp), do: "quote-auth"
   defp update_tag(%{"quote_of_ap_id" => q}) when is_binary(q), do: "quote"

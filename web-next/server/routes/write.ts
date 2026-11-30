@@ -111,6 +111,19 @@ route('POST', '/accounts/:id/note', async (ctx) => {
 //  ・一覧からなら(`row` に、その行の id)、解いた行を空にして返す。
 const MODERATION = new Set(['mute', 'unmute', 'block', 'unblock']);
 
+route('POST', '/groups/:id/:verb', async (ctx) => {
+  await needMe(ctx);
+  const verb = ctx.params.verb;
+  if (verb !== 'join' && verb !== 'leave') return redirect('/');
+  const id = encodeURIComponent(ctx.params.id);
+  await gwJson<Relationship>(ctx, 'POST', `/api/v1-bonfire/groups/${id}/${verb}`, { json: {} });
+  const [account, rels] = await Promise.all([
+    gwJson<Account>(ctx, 'GET', `/api/v1/accounts/${id}`),
+    gwJson<Relationship[]>(ctx, 'GET', '/api/v1/accounts/relationships', { query: { 'id[]': ctx.params.id } })
+  ]);
+  return backOr(ctx, profileActions(ctx, account, rels[0]));
+});
+
 route('POST', '/accounts/:id/:verb', async (ctx) => {
   await needMe(ctx);
   const verb = ctx.params.verb;
@@ -120,7 +133,8 @@ route('POST', '/accounts/:id/:verb', async (ctx) => {
   if (isFollow) return backOr(ctx, followButton(ctx, ctx.params.id, rel));
   const row = String((await ctx.form()).get('row') ?? '').replace(/[^\w-]/g, '');
   if (row) return backOr(ctx, html`<article class="account-row" id="${row}"></article>`);
-  return backOr(ctx, profileActions(ctx, ctx.params.id, rel));
+  const account = await gwJson<Account>(ctx, 'GET', `/api/v1/accounts/${encodeURIComponent(ctx.params.id)}`);
+  return backOr(ctx, profileActions(ctx, account, rel));
 });
 
 // ── 書く(compose) ──────────────────────────────────────────────
@@ -146,6 +160,7 @@ type ComposeView = {
   kind?: 'note' | 'article';
   replyId?: string;
   quoteId?: string;
+  groupId?: string;
   error?: string;
 };
 
@@ -166,6 +181,7 @@ async function composePage(ctx: Ctx, me: Account, v: ComposeView = {}, status = 
   const q = ctx.url.searchParams;
   const replyId = v.replyId ?? q.get('reply_to') ?? undefined;
   const quoteId = v.quoteId ?? q.get('quote') ?? undefined;
+  const groupId = v.groupId ?? q.get('group') ?? q.get('group_id') ?? undefined;
 
   const fetchOne = (id?: string) =>
     id ? gwJson<Status>(ctx, 'GET', `/api/v1/statuses/${encodeURIComponent(id)}`, { auth: 'optional' }).catch(() => null) : Promise.resolve(null);
@@ -176,9 +192,10 @@ async function composePage(ctx: Ctx, me: Account, v: ComposeView = {}, status = 
   const shared = [...new Set(['title', 'text', 'url'].map((k) => (q.get(k) ?? '').trim()).filter(Boolean))].join('\n');
   // 書きかけが戻るのは、はじめの一通(返信でも引用でも記事でも、共有からでも、失敗して返ってきた頁でもない)だけ。
   const note = !replyId && !quoteId && !article;
-  const [replyTo, quoteOf, held, emojis, draft] = await Promise.all([
+  const [replyTo, quoteOf, held, emojis, draft, group] = await Promise.all([
     fetchOne(replyId), fetchOne(quoteId), heldList(ctx), customEmojis(ctx),
-    note && !shared && !v.values ? readDraft(ctx) : Promise.resolve(null)
+    note && !shared && !v.values ? readDraft(ctx) : Promise.resolve(null),
+    groupId ? gwJson<Account>(ctx, 'GET', `/api/v1/accounts/${encodeURIComponent(groupId)}`).catch(() => null) : Promise.resolve(null)
   ]);
   if (draft) v = { ...v, values: draft };
   const emojiGroups = byCategory(emojis);
@@ -206,6 +223,7 @@ async function composePage(ctx: Ctx, me: Account, v: ComposeView = {}, status = 
         ${article ? html`<input type="hidden" name="kind" value="article" />` : ''}
         ${replyId ? html`<input type="hidden" name="in_reply_to_id" value="${replyId}" />` : ''}
         ${quoteId ? html`<input type="hidden" name="quote_id" value="${quoteId}" />` : ''}
+        ${groupId && group ? html`<input type="hidden" name="group_id" value="${groupId}" />` : ''}
         ${quoteOf
           ? html`<p class="composer-reply"><span>${t('compose.quoting', { acct: quoteOf.account.acct })}</span><a class="chip" href="/compose">${t('compose.cancel')}</a></p>
               <div class="quote-card"><div class="quote-head">${avatar(quoteOf.account.avatar, nameOf(quoteOf.account), 'quote-avatar')}<span class="quote-name">${nameHtml(quoteOf.account)}</span><span class="quote-acct">@${quoteOf.account.acct}</span></div>
@@ -213,6 +231,7 @@ async function composePage(ctx: Ctx, me: Account, v: ComposeView = {}, status = 
           : replyTo
             ? html`<p class="composer-reply"><span>${t('compose.replyTo', { acct: replyTo.account.acct })}</span><a class="chip" href="/compose">${t('compose.cancel')}</a></p>`
             : ''}
+        ${group ? html`<p class="composer-reply"><span>${t('group.writingIn', { acct: group.acct })}</span><a class="chip" href="/compose">${t('compose.cancel')}</a></p>` : ''}
         ${v.error ? html`<p class="error" role="alert">${v.error}</p>` : ''}
 
         <p class="composer-reply" x-show="restored" x-cloak>
@@ -284,7 +303,7 @@ async function composePage(ctx: Ctx, me: Account, v: ComposeView = {}, status = 
           </label>
           <label class="stack-tight">
             <span class="visually-hidden">${t('compose.visLabel')}</span>
-            <select name="visibility">${visLabels.filter(([val]) => !(article && val === 'direct')).map(([val, label]) => html`<option value="${val}" ${val === vis ? raw('selected') : ''}>${label}</option>`)}</select>
+            <select name="visibility">${visLabels.filter(([val]) => (group ? val === 'public' : !(article && val === 'direct'))).map(([val, label]) => html`<option value="${val}" ${val === vis ? raw('selected') : ''}>${label}</option>`)}</select>
           </label>
           <button type="submit" class="btn primary px-6 py-2" :disabled="notReady()">${article ? t('compose.submitArticle') : t('compose.submit')}</button>
         </div>
@@ -353,7 +372,7 @@ route('POST', '/compose', async (ctx) => {
     title, asArticle: str('as_article') !== '0'
   };
   const view = (error: string): Promise<Reply> =>
-    composePage(ctx, me, { values, kind: article ? 'article' : 'note', replyId: str('in_reply_to_id') || undefined, quoteId: str('quote_id') || undefined, error }, 422);
+    composePage(ctx, me, { values, kind: article ? 'article' : 'note', replyId: str('in_reply_to_id') || undefined, quoteId: str('quote_id') || undefined, groupId: str('group_id') || undefined, error }, 422);
 
   const files = attachedFiles(f);
   // 画像があれば、本文は空でもいい(記事は、文章がすべてなので別)。
@@ -382,6 +401,7 @@ route('POST', '/compose', async (ctx) => {
     }
     if (str('in_reply_to_id')) body.in_reply_to_id = str('in_reply_to_id');
     if (str('quote_id')) body.quote_id = str('quote_id');
+    if (str('group_id')) body.group_id = str('group_id');
     if (mediaIds.length) body.media_ids = mediaIds;
     if (filled.length >= 2) {
       const sec = Number(values.pollExpires);

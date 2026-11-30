@@ -74,7 +74,41 @@ defmodule SukhiApi.StatusHydration do
 
     deliveries = deliveries(notes, viewer_id)
 
-    MastodonStatus.render_list(notes, counts, viewer_flags, reactions, cards, parents, deliveries)
+    notes
+    |> with_group_accounts()
+    |> MastodonStatus.render_list(counts, viewer_flags, reactions, cards, parents, deliveries)
+  end
+
+  # Resolve every post's audience in one actor query, including the note
+  # inside a boost shell. Views stay pure; this is the one hydration point.
+  # No post names a group → no call at all (most lists).
+  defp with_group_accounts(notes) do
+    uris =
+      notes
+      |> Enum.flat_map(fn n -> [Map.get(n, :audience), audience_of_boost(n)] end)
+      |> Enum.filter(&is_binary/1)
+      |> Enum.uniq()
+
+    with [_ | _] <- uris,
+         {:ok, groups} when is_map(groups) <- GatewayRpc.run(SukhiFedi.Accounts, :map_by_actor_uris, [uris]) do
+      Enum.map(notes, &put_group_account(&1, groups))
+    else
+      _ -> notes
+    end
+  end
+
+  defp audience_of_boost(%{note: inner}) when is_map(inner), do: Map.get(inner, :audience)
+  defp audience_of_boost(_), do: nil
+
+  defp put_group_account(%{note: inner} = boost, groups) when is_map(inner) do
+    Map.put(boost, :note, put_group_account(inner, groups))
+  end
+
+  defp put_group_account(note, groups) do
+    case groups[Map.get(note, :audience)] do
+      nil -> note
+      group -> Map.put(note, :group_account, group)
+    end
   end
 
   # Delivery state is the author's to see, so only the viewer's own notes

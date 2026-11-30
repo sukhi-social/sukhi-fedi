@@ -39,7 +39,7 @@ defmodule SukhiApi.Capabilities.MastodonStatuses do
         ok(403, %{error: "this endpoint requires a user-bound token"})
 
       %{} = v ->
-        attrs = decode_status_attrs(req)
+        attrs = req |> decode_status_attrs() |> drop_internal_attrs()
 
         # A `scheduled_at` turns this into a deferred publish: store the
         # params + an Oban job and return a ScheduledStatus, rather than
@@ -107,6 +107,12 @@ defmodule SukhiApi.Capabilities.MastodonStatuses do
   end
 
   defp maybe_stream_new_post(_note, _rendered, _v), do: :ok
+
+  # `audience` is the post's group as the server decided it (a deco board, or
+  # a group `group_id` resolved and checked in `Notes.create_status`). A client
+  # names a group with `group_id` only; one that sends `audience` itself would
+  # have any local URI stored and federated as its post's group.
+  defp drop_internal_attrs(attrs), do: Map.drop(attrs, ["audience", :audience])
 
   defp decode_status_attrs(req) do
     headers = req[:headers] || []

@@ -87,6 +87,29 @@ defmodule SukhiApi.Views.MastodonAccountTest do
     end
   end
 
+  describe "group actors" do
+    test "a Group renders as a group with its declared join and posting rules" do
+      out =
+        MastodonAccount.render(
+          account(%{
+            actor_type: "Group",
+            group_openness: "moderated",
+            group_accepts_joins: true,
+            group_posting_restricted_to_mods: false
+          })
+        )
+
+      assert out.group == true
+      assert out.group_openness == "moderated"
+      assert out.group_accepts_joins == true
+      assert out.group_posting_restricted_to_mods == false
+    end
+
+    test "an ordinary actor is not a group" do
+      assert MastodonAccount.render(account(%{actor_type: "Person"})).group == false
+    end
+  end
+
   describe "url is the profile page a person opens; uri stays the actor id" do
     test "a local account's url is /@name" do
       out = MastodonAccount.render(account(%{}))

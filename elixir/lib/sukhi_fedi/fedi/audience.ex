@@ -28,6 +28,14 @@ defmodule SukhiFedi.Fedi.Audience do
   @spec direct([String.t()]) :: resolved()
   def direct(actors), do: %{to: actors, cc: []}
 
+  @doc "Add a FEP-1b12 group actor to `cc` (never `to`, where Mastodon would read it as a mention)."
+  @spec with_group_cc(resolved(), String.t() | nil) :: resolved()
+  def with_group_cc(audience, group) when is_binary(group) and group != "" do
+    Map.update!(audience, :cc, fn cc -> Enum.uniq(cc ++ [group]) end)
+  end
+
+  def with_group_cc(audience, _), do: audience
+
   @doc """
   For Undo / Accept / Reject: address to the AP id of the thing being
   acted on. Routing is what matters; the delivery set is carried

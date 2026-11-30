@@ -38,6 +38,11 @@ defmodule SukhiFedi.Schema.Note do
     field(:sensitive, :boolean, default: false)
     field(:in_reply_to_ap_id, :string)
     field(:conversation_ap_id, :string)
+    # FEP-1b12: the group actor this post belongs to. Set when we write it, or
+    # when that group's own Announce of it arrives (`Boosts.materialize_boost/1`);
+    # never from the note's own claim. Kept structured so an edit keeps the same
+    # audience and the API can name the group.
+    field(:audience, :string)
     field(:quote_of_ap_id, :string)
     # FEP-044f: the `QuoteAuthorization` stamp the quoted post's author
     # granted us, echoed on our outbound note so third parties verify the
@@ -55,6 +60,9 @@ defmodule SukhiFedi.Schema.Note do
     # Virtual, populated by `Notes.with_refs/2` when the note owns a poll:
     # the `Polls.get_with_results/2` map, ready for `MastodonPoll.render/1`.
     field(:poll_view, :map, virtual: true)
+    # Virtual, populated by the API hydration layer: the shadow account of
+    # `audience`, when that group actor is known here.
+    field(:group_account, :map, virtual: true)
 
     belongs_to(:account, SukhiFedi.Schema.Account)
     many_to_many(:media, SukhiFedi.Schema.Media, join_through: NoteMedia)
@@ -84,6 +92,7 @@ defmodule SukhiFedi.Schema.Note do
       :ap_id,
       :in_reply_to_ap_id,
       :conversation_ap_id,
+      :audience,
       :quote_of_ap_id,
       :quote_authorization_ap_id,
       :mfm,

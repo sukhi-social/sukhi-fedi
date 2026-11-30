@@ -29,6 +29,10 @@ defmodule SukhiDelivery.Outbox.Payload do
 
   def maybe_put_audience(payload, _), do: payload
 
+  @doc false
+  def maybe_put_audience_cc(payload, true), do: Map.put(payload, :audienceCc, true)
+  def maybe_put_audience_cc(payload, _), do: payload
+
   # 題が無ければ何も足さない ── 話す板の投稿は素の Note のまま。
   @doc false
   def maybe_put_titled(payload, p) do

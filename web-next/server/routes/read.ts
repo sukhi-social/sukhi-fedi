@@ -336,9 +336,10 @@ route('GET', '/@:acct', async (ctx) => {
           <p class="muted">@${account.acct}</p>
           ${rel ? noteBlock(ctx, account.id, rel) : ''}
         </div>
-        ${rel ? profileActions(ctx, account.id, rel) : ''}
+        ${rel ? profileActions(ctx, account, rel) : ''}
         ${isSelf ? html`<a class="chip" href="/settings">${t('profile.edit')}</a>` : ''}
       </div>
+      ${account.group ? html`<p class="profile-group-note"><span class="role-badge">${t('group.badge')}</span> ${account.group_posting_restricted_to_mods ? t('group.postingRestricted') : t('group.followNote')} ${rel?.group?.member ? html`<a class="chip" href="/compose?group=${account.id}">${t('group.write')}</a>` : ''}</p>` : ''}
       ${account.roles?.length ? html`<p class="profile-roles">${account.roles.map((r) => html`<span class="role-badge">${r.name}</span>`)}</p>` : ''}
       ${account.note ? html`<div class="profile-note">${raw(renderEmojis(account.note, account.emojis))}</div>` : ''}
       ${account.location || account.birthday || account.created_at
