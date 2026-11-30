@@ -331,7 +331,8 @@ defmodule SukhiFedi.Social do
       %Account{} = group ->
         actor_uri = local_actor_uri(member)
 
-        with {:ok, _follow} <- request_follow(member, group.id) do
+        with :ok <- joinable_group(group),
+             {:ok, _follow} <- request_follow(member, group.id) do
           case existing_membership(actor_uri, group.id) do
             nil -> insert_membership_with_outbox(actor_uri, group)
             %GroupMembership{} = m -> {:ok, m}
@@ -339,6 +340,17 @@ defmodule SukhiFedi.Social do
         end
     end
   end
+
+  # Rows mirrored before actor types were stored carry no type: keep the
+  # historical join path open for them. Once the actor is known to be a
+  # Group, only what it declares closes the door: invite-only, or joins
+  # switched off. A Group that says nothing about joining stays joinable, as
+  # it was before we kept these fields.
+  defp joinable_group(%Account{actor_type: nil}), do: :ok
+  defp joinable_group(%Account{actor_type: type}) when type != "Group", do: {:error, :not_group}
+  defp joinable_group(%Account{group_openness: "invite_only"}), do: {:error, :invite_only}
+  defp joinable_group(%Account{group_accepts_joins: false}), do: {:error, :joins_closed}
+  defp joinable_group(%Account{}), do: :ok
 
   defp insert_membership_with_outbox(actor_uri, %Account{id: group_id}) do
     Multi.new()

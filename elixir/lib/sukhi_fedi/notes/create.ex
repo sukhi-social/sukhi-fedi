@@ -115,9 +115,21 @@ defmodule SukhiFedi.Notes.Create do
 
   defp truthy?(v), do: v not in [nil, false, "false", 0, "0", ""]
 
+  # FEP-1b12: 投稿先のグループ(`audience`)を、書き込みの前に一度だけ決める。
+  # 決まらなければ(入っていない・公開でない・モデレーターだけ…)ここで断る。
   defp insert_status(account_id, params) do
     visibility = normalize_visibility(params[:visibility] || params["visibility"] || "public")
 
+    case resolve_post_audience(account_id, params, visibility) do
+      {:ok, audience, audience_cc?} ->
+        insert_status(account_id, params, visibility, audience, audience_cc?)
+
+      {:error, _} = err ->
+        err
+    end
+  end
+
+  defp insert_status(account_id, params, visibility, audience, audience_cc?) do
     # deco 発の「連合に出さない」指定。notes.visibility は変えず
     # (公開のまま local API/timeline から普通に読める)、出前だけを
     # 止める ── outbox payload に載せるだけで、notes 側には持たせない。
@@ -127,9 +139,6 @@ defmodule SukhiFedi.Notes.Create do
     # `local_only` と同じで、連合の側にだけ効く上乗せ。
     # フォームで来た `"false"` / `"0"` を真と読まない(`!!` だとそう読む)。
     as_article? = truthy?(params[:as_article] || params["as_article"])
-
-    # FEP-1b12 の `audience` ── どの板の投稿か。deco が入れてくる。
-    audience = params[:audience] || params["audience"]
 
     if visibility == "direct" do
       create_direct_status(account_id, params)
@@ -166,7 +175,8 @@ defmodule SukhiFedi.Notes.Create do
           title: normalize_title(params[:title] || params["title"]),
           cw: params[:spoiler_text] || params["spoiler_text"] || params[:cw] || params["cw"],
           sensitive: params[:sensitive] || params["sensitive"] || false,
-          visibility: visibility
+          visibility: visibility,
+          audience: audience
         }
         |> resolve_in_reply_to(params)
         |> resolve_quote(params)
@@ -216,6 +226,7 @@ defmodule SukhiFedi.Notes.Create do
             title: n.title,
             as_article: as_article?,
             audience: audience,
+            audience_cc: audience_cc?,
             author_handle: author_handle(n),
             author_uri: author_uri(n)
           }
@@ -241,6 +252,83 @@ defmodule SukhiFedi.Notes.Create do
     end
   end
 
+  # FEP-1b12 group posting. `group_id` (the group's account id) is the client's
+  # way in; a caller-supplied `audience` is checked the same way, so neither
+  # path can skip the membership and visibility rules. A local `audience` is
+  # a deco board, which its own write path (`Deco.Posts`) has authorized.
+  @spec resolve_post_audience(integer(), map(), String.t()) ::
+          {:ok, String.t() | nil, boolean()} | {:error, atom()}
+  defp resolve_post_audience(account_id, params, visibility) do
+    explicit = params[:audience] || params["audience"]
+    group_ref = params[:group_id] || params["group_id"]
+
+    cond do
+      visibility == "direct" and (present?(explicit) or present?(group_ref)) ->
+        {:error, :group_visibility_mismatch}
+
+      present?(group_ref) ->
+        case group_ref |> Ids.parse_int() |> then(&(&1 && Accounts.get(&1))) do
+          %Account{} = group -> validate_group_post(account_id, group, visibility)
+          _ -> {:error, :group_not_found}
+        end
+
+      is_binary(explicit) and explicit != "" and not local_actor_uri?(explicit) ->
+        case Accounts.by_actor_uri(explicit) do
+          %Account{} = group -> validate_group_post(account_id, group, visibility)
+          _ -> {:error, :group_not_found}
+        end
+
+      true ->
+        {:ok, if(present?(explicit), do: explicit, else: nil), false}
+    end
+  end
+
+  defp validate_group_post(_account_id, %Account{domain: nil}, _visibility),
+    do: {:error, :not_remote}
+
+  defp validate_group_post(account_id, %Account{} = group, visibility) do
+    cond do
+      visibility != "public" ->
+        {:error, :group_visibility_mismatch}
+
+      group.actor_type not in [nil, "Group"] ->
+        {:error, :not_group}
+
+      group.group_posting_restricted_to_mods == true ->
+        {:error, :group_posting_restricted}
+
+      not accepted_member?(account_id, group.id) ->
+        {:error, :group_membership_required}
+
+      true ->
+        {:ok, group.actor_uri, group.actor_type == "Group"}
+    end
+  end
+
+  defp accepted_member?(account_id, group_id) do
+    case Accounts.get(account_id) do
+      %Account{username: username} ->
+        member_uri = "https://#{SukhiFedi.Config.domain!()}/users/#{username}"
+
+        match?(
+          %SukhiFedi.Schema.GroupMembership{state: "accepted"},
+          Repo.get_by(SukhiFedi.Schema.GroupMembership, member_uri: member_uri, group_id: group_id)
+        )
+
+      _ ->
+        false
+    end
+  end
+
+  defp local_actor_uri?(uri), do: SukhiFedi.AP.Instructions.Extract.own_host?(uri)
+  defp present?(value), do: value not in [nil, ""]
+
+  defp group_audience?(audience) when is_binary(audience) do
+    match?(%Account{actor_type: "Group"}, Accounts.by_actor_uri(audience))
+  end
+
+  defp group_audience?(_), do: false
+
   @doc """
   Re-deliver a note to our followers as an `Update(Note)` (FEP-044f).
 
@@ -265,6 +353,8 @@ defmodule SukhiFedi.Notes.Create do
           quote_of_ap_id: note.quote_of_ap_id,
           quote_authorization_ap_id: note.quote_authorization_ap_id,
           in_reply_to_ap_id: note.in_reply_to_ap_id,
+          audience: note.audience,
+          audience_cc: group_audience?(note.audience),
           emojis: note.emojis || []
         })
 

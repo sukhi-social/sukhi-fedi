@@ -100,7 +100,7 @@ defmodule SukhiFedi.Fedi.Builders do
   # ── Builders ─────────────────────────────────────────────────────────────
 
   defp note(p) do
-    audience = Audience.public(p["actor"])
+    audience = note_audience(p)
     activity = wrap_create(p, note_object(p, audience), audience)
     finalize_note(activity, p, "note")
   end
@@ -110,20 +110,30 @@ defmodule SukhiFedi.Fedi.Builders do
   # quote. Same object + post-sign injections as a fresh note; only the
   # envelope and the `updated` stamp differ.
   defp update(p) do
-    audience = Audience.public(p["actor"])
+    audience = note_audience(p)
     object = Map.put(note_object(p, audience), "updated", now())
 
-    activity = %{
-      "@context" => @context,
-      "id" => p["activityId"],
-      "type" => "Update",
-      "actor" => p["actor"],
-      "to" => audience.to,
-      "cc" => audience.cc,
-      "object" => object
-    }
+    activity =
+      %{
+        "@context" => @context,
+        "id" => p["activityId"],
+        "type" => "Update",
+        "actor" => p["actor"],
+        "to" => audience.to,
+        "cc" => audience.cc,
+        "object" => object
+      }
+      |> put_if("audience", p["audience"])
 
     finalize_note(activity, p, "update")
+  end
+
+  # Public, plus the FEP-1b12 group in `cc` when the post is addressed to a
+  # remote one (`audienceCc`): in `cc`, never `to`, where Mastodon would read
+  # it as a mention. One place, so Create and Update address the same way.
+  defp note_audience(p) do
+    group = if p["audienceCc"] == true, do: p["audience"], else: nil
+    Audience.public(p["actor"]) |> Audience.with_group_cc(group)
   end
 
   # The Note object shared by `note/1` (Create) and `update/1` (Update).
@@ -469,6 +479,7 @@ defmodule SukhiFedi.Fedi.Builders do
       "cc" => audience.cc,
       "object" => object
     }
+    |> put_if("audience", p["audience"])
   end
 
   defp sign(%{"privateKeyJwk" => jwk, "keyId" => key_id}, activity) do

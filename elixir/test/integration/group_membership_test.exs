@@ -13,8 +13,8 @@ defmodule SukhiFedi.Integration.GroupMembershipTest do
   import Ecto.Query
 
   alias SukhiFedi.{Repo, Social}
-  alias SukhiFedi.AP.Instructions.{Follows, Memberships}
-  alias SukhiFedi.Schema.{Account, Follow, GroupMembership, OutboxEvent}
+  alias SukhiFedi.AP.Instructions.{Boosts, Follows, Memberships}
+  alias SukhiFedi.Schema.{Account, Follow, GroupMembership, Note, OutboxEvent}
 
   @group_uri "https://bonfire.test/pub/group/libs"
 
@@ -61,6 +61,78 @@ defmodule SukhiFedi.Integration.GroupMembershipTest do
     test "an unknown group is :not_found" do
       alice = account!("alice_jg4")
       assert {:error, :not_found} = Social.join_group(alice, 99_999_999)
+    end
+
+    test "a known non-Group actor is not joined as a group" do
+      alice = account!("alice_jg5")
+
+      person =
+        remote_group!("person_jg5")
+        |> then(fn group ->
+          group
+          |> Account.changeset_remote(%{actor_type: "Person"})
+          |> SukhiFedi.AccountRepo.update!()
+        end)
+
+      assert {:error, :not_group} = Social.join_group(alice, person.id)
+    end
+
+    test "an invite-only or join-closed Group is refused before Follow or Join" do
+      alice = account!("alice_jg6")
+      invite = remote_group!("invite_jg6", "bonfire.test", %{group_openness: "invite_only"})
+
+      closed =
+        remote_group!("closed_jg6", "bonfire.test", %{
+          group_openness: nil,
+          group_accepts_joins: false
+        })
+
+      assert {:error, :invite_only} = Social.join_group(alice, invite.id)
+      assert {:error, :joins_closed} = Social.join_group(alice, closed.id)
+      assert follows_of(invite.id) == []
+      assert follows_of(closed.id) == []
+    end
+  end
+
+  describe "join_group/2 — what the group declares" do
+    test "a Group that says nothing about joining stays joinable" do
+      alice = account!("alice_jg7")
+      silent = remote_group!("silent_jg7", "bonfire.test", %{group_openness: nil, group_accepts_joins: nil})
+
+      assert {:ok, %GroupMembership{state: "pending"}} = Social.join_group(alice, silent.id)
+    end
+  end
+
+  # FEP-1b12: a post is the group's only on the group's word — its own
+  # `audience` claim is not stored, the group's Announce of it is.
+  describe "a Group's Announce" do
+    test "stamps the note's audience with the group" do
+      {alice, group, _m} = joined!("alice_an", "libs_an")
+      accept_follow!(alice, group)
+      note = remote_note!(group, "https://elsewhere.test/notes/an1")
+
+      assert :created = announce(group, note)
+      assert Repo.get!(Note, note.id).audience == group.actor_uri
+    end
+
+    test "keeps an audience the note already has" do
+      {alice, group, _m} = joined!("alice_an2", "libs_an2")
+      accept_follow!(alice, group)
+      note = remote_note!(group, "https://elsewhere.test/notes/an2", audience: "https://sukhi.test/groups/x")
+
+      assert :created = announce(group, note)
+      assert Repo.get!(Note, note.id).audience == "https://sukhi.test/groups/x"
+    end
+
+    test "from an actor that is not a Group leaves the audience alone" do
+      alice = account!("alice_an3")
+      person = remote_group!("person_an3", "bonfire.test", %{actor_type: "Person"})
+      {:ok, _} = Social.request_follow(alice, person.id)
+      accept_follow!(alice, person)
+      note = remote_note!(person, "https://elsewhere.test/notes/an3")
+
+      assert :created = announce(person, note)
+      assert Repo.get!(Note, note.id).audience == nil
     end
   end
 
@@ -214,6 +286,23 @@ defmodule SukhiFedi.Integration.GroupMembershipTest do
     {alice, group, m}
   end
 
+  defp announce(booster, note),
+    do: Boosts.materialize_boost(%{"type" => "Announce", "actor" => booster.actor_uri, "object" => note.ap_id})
+
+  # `materialize_boost` only follows boosters a local user follows (accepted).
+  defp accept_follow!(follower, followee) do
+    [%Follow{} = f] =
+      Enum.filter(follows_of(followee.id), &(&1.follower_uri == local_uri(follower.username)))
+
+    f |> Ecto.Changeset.change(state: "accepted") |> Repo.update!()
+  end
+
+  defp remote_note!(author, ap_id, extra \\ []) do
+    %Note{content: "hello", visibility: "public", account_id: author.id, ap_id: ap_id}
+    |> struct(Map.new(extra))
+    |> Repo.insert!()
+  end
+
   # The inbox hands an Accept/Reject to this one function.
   defp reply(activity), do: Memberships.maybe_handle_join_reply(activity)
 
@@ -247,15 +336,27 @@ defmodule SukhiFedi.Integration.GroupMembershipTest do
     |> insert_account!()
   end
 
-  defp remote_group!(username, domain \\ "bonfire.test") do
-    %Account{
-      username: username,
-      display_name: username,
-      summary: "",
-      domain: domain,
-      actor_uri: if(domain == "bonfire.test", do: "#{@group_uri}-#{username}", else: "https://#{domain}/users/#{username}"),
-      inbox_url: "https://#{domain}/inbox"
-    }
+  defp remote_group!(username, domain \\ "bonfire.test", extra \\ %{}) do
+    Map.merge(
+      %{
+        username: username,
+        display_name: username,
+        summary: "",
+        domain: domain,
+        actor_uri:
+          if(domain == "bonfire.test",
+            do: "#{@group_uri}-#{username}",
+            else: "https://#{domain}/users/#{username}"
+          ),
+        inbox_url: "https://#{domain}/inbox",
+        actor_type: "Group",
+        group_openness: "open",
+        group_accepts_joins: true,
+        group_posting_restricted_to_mods: false
+      },
+      extra
+    )
+    |> then(&struct(Account, &1))
     |> insert_account!()
   end
 end

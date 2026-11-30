@@ -151,6 +151,22 @@ once a membership exists (absent for any other account).
   `unfollow` is the separate choice. Leaving a group you aren't in is a
   200, as `unfollow` is.
 
+Remote actor ingest mirrors the actor type and a Group's declared `openness`,
+`capabilities.acceptsJoins`, and `postingRestrictedToMods`. `Account` renders
+them as `group`, `group_openness`, `group_accepts_joins`, and
+`group_posting_restricted_to_mods`.
+
+Posting into a joined group is a sukhi extension on `POST /api/v1/statuses`:
+pass `group_id` with the group's account id (an `audience` a client sends is
+ignored: the server decides it). The post must be public, the actor must be a Group when its type is known,
+accepted membership is required, and moderator-only posting is refused. The
+stored note's group renders on `Status` as `group` (a normal Account object).
+A post that someone else wrote counts as the group's only once that group's own
+`Announce` of it has arrived; a post's own `audience` claim is not believed.
+On the wire the scalar FEP-1b12 `audience` is present on both activity and
+object, with the group additionally in `cc`, and the group's inbox is a
+delivery recipient so Bonfire can relay the post back with `Announce`.
+
 ## Timelines
 
 | Method | Path | Scope |

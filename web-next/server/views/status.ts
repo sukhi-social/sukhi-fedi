@@ -191,6 +191,7 @@ function inner(ctx: Ctx, s: Status, o: StatusOpts): SafeHtml {
   return html`<article class="status" id="${o.domId ?? `st-${s.id}`}">
     <a href="/@${a.acct}" tabindex="-1" aria-hidden="true">${avatar(a.avatar, nameOf(a))}</a>
     <div class="body">
+      ${s.group ? html`<a class="reply-to status-group" href="/@${s.group.acct}">${t('group.badge')} · ${nameHtml(s.group)}</a>` : ''}
       ${s.in_reply_to_id
         ? replyAcct
           ? html`<a class="reply-to" href="/@${replyAcct}/${s.in_reply_to_id}">${icon('reply')} ${t('status.replyTo', { acct: replyAcct })}</a>`

@@ -66,6 +66,12 @@ export type Account = {
   roles?: { id: string; name: string; color: string }[];
   locked?: boolean;
   bot?: boolean;
+  // ActivityPub Group actor (Bonfire/FEP-1b12). The group_* fields are
+  // sukhi extensions describing what the actor itself declares.
+  group?: boolean;
+  group_openness?: 'open' | 'moderated' | 'invite_only' | null;
+  group_accepts_joins?: boolean | null;
+  group_posting_restricted_to_mods?: boolean | null;
   discoverable?: boolean;
   indexable?: boolean;
   created_at?: string;
@@ -130,6 +136,8 @@ export type Status = {
   in_reply_to_id?: string | null;
   in_reply_to_account_id?: string | null;
   account: Account;
+  // Sukhi extension: the FEP-1b12 group this post belongs to, when known.
+  group?: Account | null;
   // Fedibird-compatible quote post, nested one level deep (no further).
   quote?: Status | null;
   // Boost (reblog): the boosted status, nested one level deep. Present only
@@ -209,6 +217,9 @@ export type Relationship = {
   requested: boolean;
   blocking?: boolean;
   muting?: boolean;
+  // Sukhi extension for Group actors. `member` is membership (not follow);
+  // a pending Join appears in `requested` just like a pending Follow does.
+  group?: { member: boolean; role: string | null } | null;
   // あなただけに見える私的メモ。連合はしない、ローカルだけの呼び名。
   note?: string;
 };

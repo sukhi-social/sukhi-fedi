@@ -47,6 +47,31 @@ defmodule SukhiFedi.Integration.RemoteAccountsTest do
     assert refetched.public_key_pem == "PEMDATA"
   end
 
+  test "a Group actor's joinability and posting rules are mirrored without clobbering" do
+    actor =
+      Map.merge(full_actor(), %{
+        "id" => "https://bonfire.example/pub/group/libs",
+        "preferredUsername" => "libs",
+        "type" => "Group",
+        "openness" => "moderated",
+        "capabilities" => %{"acceptsJoins" => true},
+        "postingRestrictedToMods" => false
+      })
+
+    {:ok, group} = RemoteAccounts.upsert_from_actor_json(actor)
+
+    assert group.actor_type == "Group"
+    assert group.group_openness == "moderated"
+    assert group.group_accepts_joins == true
+    assert group.group_posting_restricted_to_mods == false
+
+    {:ok, sparse} =
+      RemoteAccounts.upsert_from_actor_json(%{"id" => actor["id"], "preferredUsername" => "libs"})
+
+    assert sparse.actor_type == "Group"
+    assert sparse.group_openness == "moderated"
+  end
+
   test "a remote bio is sanitized HTML and its emoji tags are mirrored" do
     actor =
       full_actor()

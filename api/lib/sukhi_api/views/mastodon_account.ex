@@ -101,7 +101,13 @@ defmodule SukhiApi.Views.MastodonAccount do
       bot: Map.get(account, :is_bot, false) || false,
       discoverable: Map.get(account, :discoverable, false) || false,
       indexable: Map.get(account, :indexable, false) || false,
-      group: false,
+      group: Map.get(account, :actor_type) == "Group",
+      # Sukhi extensions for a Group actor (Bonfire/FEP-1b12): how joins are
+      # opened, whether joins are accepted at all, and whether only moderators
+      # may post. Clients that don't know groups ignore them.
+      group_openness: Map.get(account, :group_openness),
+      group_accepts_joins: Map.get(account, :group_accepts_joins),
+      group_posting_restricted_to_mods: Map.get(account, :group_posting_restricted_to_mods),
       created_at: Timestamp.iso8601(Map.get(account, :created_at)),
       note: Map.get(account, :summary) || "",
       url: profile_url,

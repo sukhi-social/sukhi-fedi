@@ -127,6 +127,66 @@ defmodule SukhiFedi.Fedi.BuildersTest do
       refute "https://sukhi.test/users/hinata-deco" in List.wrap(object["cc"])
     end
 
+    test "remote FEP-1b12 groups ride cc, on object and activity" do
+      group = "https://bonfire.example/groups/cats"
+
+      activity =
+        build!("note", %{
+          "actor" => FediGolden.actor(),
+          "content" => "<p>hello</p>",
+          "recipientInboxes" => [],
+          "noteId" => "https://sukhi.test/notes/grouped",
+          "activityId" => "https://sukhi.test/notes/grouped/activity",
+          "audience" => group,
+          "audienceCc" => true
+        })["note"]
+
+      assert activity["audience"] == group
+      assert group in List.wrap(activity["cc"])
+      refute group in List.wrap(activity["to"])
+      assert activity["object"]["audience"] == group
+      assert group in List.wrap(activity["object"]["cc"])
+      refute group in List.wrap(activity["object"]["to"])
+    end
+
+    test "an Update of a group post addresses the group the same way" do
+      group = "https://bonfire.example/groups/cats"
+
+      update =
+        build!("update", %{
+          "actor" => FediGolden.actor(),
+          "content" => "<p>edited</p>",
+          "recipientInboxes" => [],
+          "noteId" => "https://sukhi.test/notes/grouped",
+          "activityId" => "https://sukhi.test/notes/grouped#update-1",
+          "audience" => group,
+          "audienceCc" => true
+        })["update"]
+
+      assert update["audience"] == group
+      assert group in List.wrap(update["cc"])
+      refute group in List.wrap(update["to"])
+      assert update["object"]["audience"] == group
+      assert group in List.wrap(update["object"]["cc"])
+    end
+
+    test "a group that is not asked for in cc (a local board) stays out of cc" do
+      group = "https://sukhi.test/groups/board"
+
+      activity =
+        build!("note", %{
+          "actor" => FediGolden.actor(),
+          "content" => "<p>hello</p>",
+          "recipientInboxes" => [],
+          "noteId" => "https://sukhi.test/notes/boarded",
+          "activityId" => "https://sukhi.test/notes/boarded/activity",
+          "audience" => group
+        })["note"]
+
+      assert activity["audience"] == group
+      refute group in List.wrap(activity["cc"])
+    end
+
     test "表札の無い板は audience を持たない" do
       refute Map.has_key?(titled!(), "audience")
     end

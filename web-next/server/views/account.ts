@@ -23,15 +23,36 @@ export function followButton(ctx: Ctx, accountId: string, rel: Relationship): Sa
   </form>`;
 }
 
-// プロフィールの右上の一塊: フォローと、「…」(ミュート・ブロック)。ミュート・ブロックのあとは
-// フォローの状態も変わるので、この一塊ごと差し替える(`#pf-actions`)。
-export function profileActions(ctx: Ctx, accountId: string, rel: Relationship): SafeHtml {
+// Group membership is deliberately separate from following: a follower reads,
+// a member may post. The button says which one it changes.
+export function groupButton(ctx: Ctx, account: Account, rel: Relationship): SafeHtml {
+  const t = ctx.t;
+  const member = rel.group?.member === true;
+  const requested = !member && !!rel.group;
+  // 閉じるのは、グループ自身が「招待だけ」「参加は受けない」と宣言したときだけ(言わなければ開いている)。
+  const joinable = account.group_openness !== 'invite_only' && account.group_accepts_joins !== false;
+  const state = member ? 'member' : requested ? 'requested' : joinable ? 'none' : 'closed';
+  const label = state === 'member' ? t('group.leave') : state === 'requested' ? t('group.requested') : state === 'closed' ? t('group.closed') : t('group.join');
+  const verb = member ? 'leave' : 'join';
+  if (state === 'requested' || state === 'closed') {
+    return html`<button type="button" class="follow-btn" data-state="${state}" disabled>${label}</button>`;
+  }
+  return html`<form method="post" action="/groups/${account.id}/${verb}" in-place up-target="#pf-actions">
+    <button type="submit" class="follow-btn" data-state="${state}">${label}</button>
+  </form>`;
+}
+
+// プロフィールの右上の一塊: グループなら参加、それからフォローと、「…」
+// (ミュート・ブロック)。参加とフォローは別の行為なので、両方を別の字で出す。
+export function profileActions(ctx: Ctx, account: Account, rel: Relationship): SafeHtml {
+  const accountId = account.id;
   const t = ctx.t;
   const act = (verb: string, label: string, opts: { danger?: boolean; confirm?: string } = {}) => html`<form method="post" action="/accounts/${accountId}/${verb}" in-place up-target="#pf-actions" ${opts.confirm ? html`up-confirm="${opts.confirm}"` : ''}>
     <button type="submit" class="menu-item ${opts.danger ? 'danger' : ''}" role="menuitem">${label}</button>
   </form>`;
   return html`<div class="profile-actions" id="pf-actions">
     ${rel.blocking ? html`<span class="muted text-sm">${t('settings.blocking')}</span>` : rel.muting ? html`<span class="muted text-sm">${t('settings.muting')}</span>` : ''}
+    ${!rel.blocking && account.group ? groupButton(ctx, account, rel) : ''}
     ${rel.blocking ? '' : followButton(ctx, accountId, rel)}
     <span class="boost-wrap" x-data="{ open: false }" @click.outside="open = false" @keydown.escape="open = false" @closemenus.document="open = false">
       <button type="button" class="chip" aria-haspopup="menu" :aria-expanded="open" aria-label="${t('status.more')}" @click="open = !open">…</button>

@@ -211,6 +211,17 @@ export const ko: Dict = {
   'follow.requested': '승인 대기',
   'follow.follow': '팔로우',
 
+  // ── 그룹 참여 ────────────────────────────────────────
+  'group.badge': '그룹',
+  'group.join': '그룹 참여',
+  'group.leave': '그룹 나가기',
+  'group.requested': '참여 요청함',
+  'group.closed': '참여가 닫혀 있어요',
+  'group.followNote': '팔로우는 읽기를, 참여는 쓰기를 결정해요.',
+  'group.postingRestricted': '이 그룹에는 운영자만 쓸 수 있어요.',
+  'group.write': '이 그룹에 쓰기',
+  'group.writingIn': '@{acct}에 쓰는 중',
+
   // ── 팔로우 목록 ──────────────────────────────────────
   'accountList.possFollowers': '의 팔로워',
   'accountList.possFollowing': '의 팔로잉',
