@@ -119,7 +119,7 @@ defmodule SukhiFedi.Notes.Counts do
   Excludes the favourite emoji — those still flow through
   `favourites_count`/`favourited` to stay Mastodon-compatible.
   """
-  @spec reactions_for_notes([integer()], integer() | nil) :: %{
+  @spec reactions_for_notes([integer()], Ecto.UUID.t() | nil) :: %{
           integer() => [%{name: String.t(), count: non_neg_integer(), me: boolean()}]
         }
   def reactions_for_notes(note_ids, viewer_id \\ nil)
@@ -139,7 +139,7 @@ defmodule SukhiFedi.Notes.Counts do
         nil ->
           MapSet.new()
 
-        id when is_integer(id) ->
+        id when is_uuid(id) ->
           from(r in Reaction,
             where:
               r.note_id in ^note_ids and r.account_id == ^id and r.emoji != ^@favourite_emoji,
