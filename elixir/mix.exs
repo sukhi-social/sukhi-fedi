@@ -151,7 +151,7 @@ defmodule SukhiFedi.MixProject do
     case System.get_env("ECTO_HOSI_PATH") do
       nil ->
         {:ecto_hosi,
-         github: "sukhi-social/hosigraph", sparse: "ecto_hosi", tag: "ecto-hosi-v0.2.0"}
+         github: "sukhi-social/hosigraph", sparse: "ecto_hosi", tag: "ecto-hosi-v0.2.1"}
 
       path ->
         {:ecto_hosi, path: path, override: true}

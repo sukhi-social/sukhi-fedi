@@ -84,7 +84,7 @@ defmodule SukhiFedi.Integration.PasskeysTest do
       "authenticator_data" => b64(auth_data),
       "signature" => b64(signature),
       "client_data_json" => b64(client_data),
-      "user_handle" => b64(Integer.to_string(account.id))
+      "user_handle" => b64(account.id)
     }
   end
 
@@ -122,7 +122,7 @@ defmodule SukhiFedi.Integration.PasskeysTest do
     {_ref, options} = Passkeys.register_options(account)
 
     assert options.rp.id == @rp_id
-    assert options.user.id == b64(Integer.to_string(account.id))
+    assert options.user.id == b64(account.id)
     assert options.user.name == account.username
     assert %{residentKey: "required"} = options.authenticatorSelection
   end
@@ -219,7 +219,7 @@ defmodule SukhiFedi.Integration.PasskeysTest do
     # An empty label means "no label", not an empty string.
     assert {:ok, %{nickname: nil}} = Passkeys.rename(account, cred.id, "   ")
 
-    assert {:error, :not_found} = Passkeys.rename(account, cred.id + 1, "x")
+    assert {:error, :not_found} = Passkeys.rename(account, Ecto.UUID.generate(version: 7), "x")
 
     {ref, options} = Passkeys.login_options()
     response = auth |> assertion_response(account, options.challenge, 1) |> Map.put("ref", ref)

@@ -88,7 +88,7 @@ defmodule SukhiFedi.PullFederation.Serve do
     ids =
       from(a in "accounts",
         where: is_nil(a.domain) and a.username in ^names,
-        select: {a.username, a.id}
+        select: {a.username, type(a.id, Ecto.UUID)}
       )
       |> AccountRepo.all()
       |> Map.new()

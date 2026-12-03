@@ -94,7 +94,7 @@ defmodule SukhiFedi.PullFederation.Notify do
     remote =
       from(a in "accounts",
         where: a.actor_uri in ^uris and not is_nil(a.domain),
-        select: {a.id, a.actor_uri}
+        select: {type(a.id, Ecto.UUID), a.actor_uri}
       )
       |> AccountRepo.all()
       |> Map.new()

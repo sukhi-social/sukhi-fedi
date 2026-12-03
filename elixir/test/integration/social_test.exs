@@ -67,7 +67,7 @@ defmodule SukhiFedi.Integration.SocialTest do
 
     test "follow of unknown account → :not_found" do
       alice = create_account!("alice_404")
-      assert {:error, :not_found} = Social.request_follow(alice, 99_999_999)
+      assert {:error, :not_found} = Social.request_follow(alice, "019a0000-0000-7000-8000-0000ffffffff")
     end
   end
 
@@ -231,7 +231,7 @@ defmodule SukhiFedi.Integration.SocialTest do
 
     test "caps at 40 ids" do
       alice = create_account!("alice_cap")
-      ids = Enum.to_list(1..50)
+      ids = for _ <- 1..50, do: Ecto.UUID.generate(version: 7)
       # Just make sure it doesn't crash; result count matches input
       # (since none of these accounts exist, all relationships are
       # all-false but we get one entry per requested id).
@@ -303,7 +303,7 @@ defmodule SukhiFedi.Integration.SocialTest do
 
     test "note about an unknown account → :not_found" do
       alice = create_account!("alice_note_404")
-      assert {:error, :not_found} = Social.set_account_note(alice, 99_999_999, "x")
+      assert {:error, :not_found} = Social.set_account_note(alice, "019a0000-0000-7000-8000-0000ffffffff", "x")
     end
   end
 

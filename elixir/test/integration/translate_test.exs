@@ -135,7 +135,7 @@ defmodule SukhiFedi.Integration.TranslateTest do
     note = note!(author, "안녕", "public")
 
     # A sealed key copied from another account does not open on this one.
-    {:ok, foreign, _} = Key.seal(@key, reader.id + 1000)
+    {:ok, foreign, _} = Key.seal(@key, Ecto.UUID.generate(version: 7))
     reader |> Ecto.Changeset.change(translate_deepl_key: foreign) |> SukhiFedi.AccountRepo.update!()
 
     assert {:error, :no_key} = Translate.status(reader, note.id, "ja")

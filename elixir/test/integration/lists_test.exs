@@ -33,7 +33,7 @@ defmodule SukhiFedi.Integration.ListsTest do
 
       # A circle is a roster, not a subscription: both the followed (bob) and
       # the un-followed (carol) go in. The non-existent id is skipped (FK).
-      assert :ok = Lists.add_accounts(alice.id, list.id, [bob.id, carol.id, 99_999_999])
+      assert :ok = Lists.add_accounts(alice.id, list.id, [bob.id, carol.id, "019a0000-0000-7000-8000-0000ffffffff"])
       assert {:ok, members} = Lists.list_accounts(alice.id, list.id)
       ids = members |> Enum.map(& &1.id) |> Enum.sort()
       assert ids == Enum.sort([bob.id, carol.id])

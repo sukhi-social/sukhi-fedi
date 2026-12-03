@@ -213,7 +213,7 @@ defmodule SukhiFedi.DeliveryStatus do
         o.subject == ^Map.fetch!(@subjects, kind) and o.aggregate_type == "note" and
           o.aggregate_id in ^Enum.map(ids, &to_string/1),
       order_by: [asc: o.id],
-      select: {o.aggregate_id, o.id, o.status}
+      select: {o.aggregate_id, type(o.id, Ecto.UUID), o.status}
     )
     |> AccountRepo.all()
     |> Map.new(fn {aggregate_id, id, status} ->
@@ -228,11 +228,11 @@ defmodule SukhiFedi.DeliveryStatus do
     from(j in "oban_jobs",
       where:
         j.worker == ^@dispatch_worker and
-          fragment("CAST(?->>'outbox_id' AS TEXT)", j.args) in ^Enum.map(outbox_ids, &to_string/1),
+          fragment("CAST(?->>'outbox_id' AS TEXT)", j.args) in ^outbox_ids,
       group_by: [fragment("CAST(?->>'outbox_id' AS TEXT)", j.args), j.state],
       select: {fragment("CAST(?->>'outbox_id' AS TEXT)", j.args), j.state, count(j.id)}
     )
-    |> counts_by_key(&String.to_integer/1)
+    |> counts_by_key(& &1)
   end
 
   # activity id => %{oban_state => jobs}, over every inbox. Which inbox a
