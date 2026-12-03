@@ -60,9 +60,12 @@ defmodule SukhiApi.Capabilities.AdminTest do
   defp restore(key, nil), do: Application.delete_env(:sukhi_api, key)
   defp restore(key, v), do: Application.put_env(:sukhi_api, key, v)
 
-  defp admin_fixture(id \\ 1) do
+  # the account numbered n, as a UUIDv7 id
+  defp uuid(n), do: "019a0000-0000-7000-8000-" <> String.pad_leading(Integer.to_string(n), 12, "0")
+
+  defp admin_fixture(n \\ 1) do
     %{
-      id: id,
+      id: uuid(n),
       username: "root",
       display_name: "Root",
       summary: "",
@@ -77,10 +80,10 @@ defmodule SukhiApi.Capabilities.AdminTest do
     }
   end
 
-  defp user_fixture(id, username, overrides \\ %{}) do
+  defp user_fixture(n, username, overrides \\ %{}) do
     Map.merge(
       %{
-        id: id,
+        id: uuid(n),
         username: username,
         display_name: String.capitalize(username),
         summary: "",
@@ -185,7 +188,7 @@ defmodule SukhiApi.Capabilities.AdminTest do
       suspended =
         user_fixture(10, "alice", %{
           suspended_at: ~U[2026-04-21 12:00:00Z],
-          suspended_by_id: 1,
+          suspended_by_id: uuid(1),
           suspension_reason: "spam"
         })
 
@@ -194,7 +197,7 @@ defmodule SukhiApi.Capabilities.AdminTest do
       })
 
       req =
-        authed("POST", "/api/admin/accounts/10/suspend", admin_fixture(), ["admin:write"], %{
+        authed("POST", "/api/admin/accounts/#{uuid(10)}/suspend", admin_fixture(), ["admin:write"], %{
           body: JSON.encode!(%{"reason" => "spam"})
         })
 
@@ -204,14 +207,14 @@ defmodule SukhiApi.Capabilities.AdminTest do
       body = JSON.decode!(resp.body)
       assert body["suspended"] == true
       assert body["suspension_reason"] == "spam"
-      assert body["suspended_by_id"] == "1"
+      assert body["suspended_by_id"] == uuid(1)
     end
 
     test "404 on missing account" do
       Application.put_env(:sukhi_api, :fake_moderation, %{suspend_account: {:error, :not_found}})
 
       req =
-        authed("POST", "/api/admin/accounts/999/suspend", admin_fixture(), ["admin:write"], %{
+        authed("POST", "/api/admin/accounts/#{uuid(999)}/suspend", admin_fixture(), ["admin:write"], %{
           body: "{}"
         })
 
@@ -226,7 +229,7 @@ defmodule SukhiApi.Capabilities.AdminTest do
 
       Application.put_env(:sukhi_api, :fake_accounts, %{set_admin: {:ok, promoted}})
 
-      req = authed("POST", "/api/admin/accounts/10/promote", admin_fixture(), ["admin:write"])
+      req = authed("POST", "/api/admin/accounts/#{uuid(10)}/promote", admin_fixture(), ["admin:write"])
       {:ok, resp} = Router.handle(req)
       assert resp.status == 200
       assert JSON.decode!(resp.body)["is_admin"] == true
@@ -237,7 +240,7 @@ defmodule SukhiApi.Capabilities.AdminTest do
 
       Application.put_env(:sukhi_api, :fake_accounts, %{set_admin: {:ok, demoted}})
 
-      req = authed("POST", "/api/admin/accounts/10/demote", admin_fixture(), ["admin:write"])
+      req = authed("POST", "/api/admin/accounts/#{uuid(10)}/demote", admin_fixture(), ["admin:write"])
       {:ok, resp} = Router.handle(req)
       assert resp.status == 200
       assert JSON.decode!(resp.body)["is_admin"] == false
@@ -317,7 +320,7 @@ defmodule SukhiApi.Capabilities.AdminTest do
         domain: "evil.example",
         severity: "suspend",
         reason: "spam",
-        created_by_id: 1,
+        created_by_id: uuid(1),
         inserted_at: ~U[2026-04-21 12:00:00Z]
       }
 

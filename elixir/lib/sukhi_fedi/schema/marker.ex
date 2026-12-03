@@ -8,7 +8,7 @@ defmodule SukhiFedi.Schema.Marker do
   hosi_unique([:account_id, :timeline], name: "markers_account_id_timeline_index")
 
   schema "markers" do
-    belongs_to(:account, SukhiFedi.Schema.Account)
+    belongs_to(:account, SukhiFedi.Schema.Account, type: :string)
     field(:timeline, :string)
     field(:last_read_id, :string)
     field(:version, :integer, default: 1)

@@ -90,6 +90,7 @@ defmodule SukhiFedi.Integration.AccountRepoTest do
   # the way in or out shows.
   defp sample(field, :string), do: String.slice("#{field}", 0, 8)
   defp sample(_, type) when type in [:id, :integer], do: 7
+  defp sample(_, Ecto.UUID), do: "019a0000-0000-7000-8000-000000000007"
   defp sample(_, :boolean), do: true
   defp sample(_, :binary), do: <<0, 255, 1>>
   defp sample(_, :date), do: ~D[2026-02-03]
@@ -180,7 +181,7 @@ defmodule SukhiFedi.Integration.AccountRepoTest do
     }
 
     a = insert!(attrs)
-    assert is_integer(a.id)
+    assert {:ok, _} = Ecto.UUID.cast(a.id)
     assert %DateTime{} = a.created_at
 
     b = AccountRepo.get!(Account, a.id)
@@ -310,8 +311,8 @@ defmodule SukhiFedi.Integration.AccountRepoTest do
     row =
       AdminAudit.changeset(%{
         action: "suspend",
-        admin_account_id: 1,
-        target_account_id: 99_999,
+        admin_account_id: "019a0000-0000-7000-8000-000000000001",
+        target_account_id: "019a0000-0000-7000-8000-000000099999",
         reason: "spam",
         metadata: %{"severity" => "high"}
       })

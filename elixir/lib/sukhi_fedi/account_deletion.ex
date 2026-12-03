@@ -26,6 +26,8 @@ defmodule SukhiFedi.AccountDeletion do
   the followers' inboxes *after* this runs, and reads them.
   """
 
+  import SukhiShared.Uuid, only: [is_uuid: 1]
+
   import Ecto.Query
 
   alias SukhiFedi.Accounts
@@ -43,7 +45,7 @@ defmodule SukhiFedi.AccountDeletion do
   @spec pending(Account.t() | integer()) :: AccountDeletion.t() | nil
   def pending(%Account{id: id}), do: pending(id)
 
-  def pending(account_id) when is_integer(account_id) do
+  def pending(account_id) when is_uuid(account_id) do
     AccountRepo.one(from(d in live(), where: d.account_id == ^account_id, limit: 1))
   end
 

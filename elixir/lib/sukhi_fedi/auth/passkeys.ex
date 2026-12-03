@@ -60,7 +60,7 @@ defmodule SukhiFedi.Auth.Passkeys do
       challenge: Base.url_encode64(challenge.bytes, padding: false),
       rp: %{id: rp_id(), name: domain()},
       user: %{
-        id: Base.url_encode64(Integer.to_string(account.id), padding: false),
+        id: Base.url_encode64(account.id, padding: false),
         name: account.username,
         displayName: account.display_name || account.username
       },
@@ -267,7 +267,7 @@ defmodule SukhiFedi.Auth.Passkeys do
   defp user_handle_ok("", _cred), do: :ok
 
   defp user_handle_ok(handle_b64, cred) do
-    expected = Integer.to_string(cred.account_id)
+    expected = cred.account_id
 
     case Base.url_decode64(to_string(handle_b64), padding: false) do
       {:ok, ^expected} -> :ok

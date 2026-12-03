@@ -9,6 +9,8 @@ defmodule SukhiFedi.Markers do
   it back.
   """
 
+  import SukhiShared.Uuid, only: [is_uuid: 1]
+
   import Ecto.Query
 
   alias SukhiFedi.Repo
@@ -20,9 +22,9 @@ defmodule SukhiFedi.Markers do
   def allowed?(t) when is_binary(t), do: t in @allowed
   def allowed?(_), do: false
 
-  @spec get(integer(), [String.t()]) :: %{String.t() => Marker.t()}
+  @spec get(String.t(), [String.t()]) :: %{String.t() => Marker.t()}
   def get(account_id, timelines)
-      when is_integer(account_id) and is_list(timelines) do
+      when is_uuid(account_id) and is_list(timelines) do
     case Enum.filter(timelines, &allowed?/1) do
       [] ->
         %{}
@@ -36,10 +38,10 @@ defmodule SukhiFedi.Markers do
     end
   end
 
-  @spec upsert(integer(), String.t(), String.t()) ::
+  @spec upsert(String.t(), String.t(), String.t()) ::
           {:ok, Marker.t()} | {:error, Ecto.Changeset.t() | :invalid_timeline}
   def upsert(account_id, timeline, last_read_id)
-      when is_integer(account_id) and is_binary(timeline) and is_binary(last_read_id) do
+      when is_uuid(account_id) and is_binary(timeline) and is_binary(last_read_id) do
     if allowed?(timeline) do
       case Repo.get_by(Marker, account_id: account_id, timeline: timeline) do
         nil ->

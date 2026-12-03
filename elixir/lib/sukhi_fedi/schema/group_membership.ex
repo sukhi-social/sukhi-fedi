@@ -15,7 +15,7 @@ defmodule SukhiFedi.Schema.GroupMembership do
 
   schema "group_memberships" do
     field(:member_uri, :string)
-    field(:group_id, :integer)
+    field(:group_id, :string)
     field(:state, :string, default: "pending")
 
     timestamps(type: :utc_datetime, inserted_at: :created_at, updated_at: false)

@@ -16,7 +16,7 @@ defmodule SukhiFedi.Schema.PullLog do
 
   @primary_key {:id, :id, autogenerate: true}
   schema "pull_log" do
-    field(:account_id, :integer)
+    field(:account_id, :string)
     field(:seq, :integer)
     field(:activity_id, :string)
     field(:body, :map)

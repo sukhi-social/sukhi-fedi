@@ -442,7 +442,7 @@ defmodule SukhiFedi.Integration.LocalAccountsTest do
         SukhiFedi.JoinApplications.submit(%{"email" => email, "lang" => "ja"})
 
       {:ok, _} = SukhiFedi.JoinApplications.received(claim)
-      {:ok, _} = SukhiFedi.JoinApplications.welcome(app.receipt, nil, 1)
+      {:ok, _} = SukhiFedi.JoinApplications.welcome(app.receipt, nil, "019a0000-0000-7000-8000-0000ffffffff")
 
       %{body: body} = SukhiFedi.Mailer.Capture.last_to(email)
       [_, key] = Regex.run(~r{/welcome/([A-Za-z0-9_-]+)}, body)

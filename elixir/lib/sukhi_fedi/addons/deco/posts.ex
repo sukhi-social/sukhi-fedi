@@ -13,6 +13,8 @@ defmodule SukhiFedi.Addons.Deco.Posts do
   ある。`viewer_id` を受けるのは反応の `me` を立てるためだけ。
   """
 
+  import SukhiShared.Uuid, only: [is_uuid: 1]
+
   alias SukhiFedi.Schema.NoteTag
   import Ecto.Query
 
@@ -148,7 +150,7 @@ defmodule SukhiFedi.Addons.Deco.Posts do
   # (natadeco の中だけ)。他の値・未指定は全域扱い。
   defp write(account_id, deco_id, params, default_local \\ nil)
 
-  defp write(account_id, deco_id, params, default_local) when is_integer(account_id) do
+  defp write(account_id, deco_id, params, default_local) when is_uuid(account_id) do
     params = stringify(params)
 
     # 板の側だけが持つもの(もう一つの言語ぶん、場所)は notes に渡さない。

@@ -19,6 +19,9 @@ defmodule SukhiFedi.Schema.JoinApplication do
   @hope_max 2000
   @langs ~w(ja ko en)
 
+  @primary_key {:id, Ecto.UUID, autogenerate: [version: 7, precision: :monotonic]}
+  @foreign_key_type Ecto.UUID
+
   schema "join_applications" do
     field(:receipt, :string)
     field(:email, :string)

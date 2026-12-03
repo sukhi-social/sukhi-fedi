@@ -33,9 +33,14 @@ defmodule SukhiApi.Capabilities.SukhiBotsTest do
     def call(_, _, _, _), do: {:error, :not_connected}
   end
 
-  @viewer %{id: 7, username: "alice", display_name: "A", summary: "", is_admin: false}
-  @admin %{id: 9, username: "hinata", display_name: "ひなた", summary: "", is_admin: true}
-  @bot %{id: 21, username: "shiro", display_name: "シロ", summary: "", is_bot: true}
+  @u7 "019a0000-0000-7000-8000-000000000007"
+  @u9 "019a0000-0000-7000-8000-000000000009"
+  @u21 "019a0000-0000-7000-8000-000000000021"
+  @u404 "019a0000-0000-7000-8000-000000000404"
+
+  @viewer %{id: @u7, username: "alice", display_name: "A", summary: "", is_admin: false}
+  @admin %{id: @u9, username: "hinata", display_name: "ひなた", summary: "", is_admin: true}
+  @bot %{id: @u21, username: "shiro", display_name: "シロ", summary: "", is_bot: true}
 
   setup do
     prev = %{
@@ -86,7 +91,7 @@ defmodule SukhiApi.Capabilities.SukhiBotsTest do
     signed_in_as(@admin)
 
     stub([
-      {{:create_bot, [9, %{"username" => "shiro", "display_name" => "シロ"}]},
+      {{:create_bot, [@u9, %{"username" => "shiro", "display_name" => "シロ"}]},
        {:ok, %{account: @bot, token: "k3y"}}}
     ])
 
@@ -121,7 +126,7 @@ defmodule SukhiApi.Capabilities.SukhiBotsTest do
     signed_in_as(@admin)
 
     stub([
-      {{:create_bot, [9, %{"username" => "shiro"}]},
+      {{:create_bot, [@u9, %{"username" => "shiro"}]},
        {:error, {:validation, %{username: ["taken"]}}}}
     ])
 
@@ -132,18 +137,18 @@ defmodule SukhiApi.Capabilities.SukhiBotsTest do
 
   test "鍵の取り替えは admin.id と bot の id で gateway へ" do
     signed_in_as(@admin)
-    stub([{{:rotate_bot_token, [9, 21]}, {:ok, %{account: @bot, token: "n3w"}}}])
+    stub([{{:rotate_bot_token, [@u9, @u21]}, {:ok, %{account: @bot, token: "n3w"}}}])
 
-    {:ok, resp} = post("/api/v1/sukhi/bots/21/token", %{})
+    {:ok, resp} = post("/api/v1/sukhi/bots/#{@u21}/token", %{})
     assert resp.status == 200
     assert %{"token" => "n3w"} = JSON.decode!(resp.body)
   end
 
-  test "居ない bot は 404、数字でない id は 400" do
+  test "居ない bot は 404、UUID でない id は 400" do
     signed_in_as(@admin)
-    stub([{{:rotate_bot_token, [9, 404]}, {:error, :not_found}}])
+    stub([{{:rotate_bot_token, [@u9, @u404]}, {:error, :not_found}}])
 
-    {:ok, resp} = post("/api/v1/sukhi/bots/404/token", %{})
+    {:ok, resp} = post("/api/v1/sukhi/bots/#{@u404}/token", %{})
     assert resp.status == 404
 
     {:ok, resp} = post("/api/v1/sukhi/bots/abc/token", %{})
@@ -152,7 +157,7 @@ defmodule SukhiApi.Capabilities.SukhiBotsTest do
 
   test "本人が名前と期限つきで鍵を足す(admin でなくてよい・余分な欄は渡らない)" do
     stub([
-      {{:issue_personal_token, [7, %{"name" => "ci", "expires_in_days" => 30}]},
+      {{:issue_personal_token, [@u7, %{"name" => "ci", "expires_in_days" => 30}]},
        {:ok, %{name: "ci", token: "k3y", expires_in_days: 30}}}
     ])
 
@@ -167,7 +172,7 @@ defmodule SukhiApi.Capabilities.SukhiBotsTest do
 
   test "名前や期限が悪いと 422 (gateway の検証がそのまま返る)" do
     stub([
-      {{:issue_personal_token, [7, %{"name" => "ci", "expires_in_days" => 9999}]},
+      {{:issue_personal_token, [@u7, %{"name" => "ci", "expires_in_days" => 9999}]},
        {:error, {:validation, %{expires_in_days: ["invalid"]}}}}
     ])
 

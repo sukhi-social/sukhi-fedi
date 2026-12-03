@@ -14,7 +14,7 @@ defmodule SukhiFedi.Schema.AnnouncementDismissal do
 
   schema "announcement_dismissals" do
     belongs_to(:announcement, SukhiFedi.Schema.Announcement)
-    belongs_to(:account, SukhiFedi.Schema.Account)
+    belongs_to(:account, SukhiFedi.Schema.Account, type: :string)
 
     timestamps(type: :utc_datetime, inserted_at: :created_at, updated_at: false)
   end

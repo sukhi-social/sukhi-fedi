@@ -14,7 +14,7 @@ defmodule SukhiFedi.Schema.FollowRequest do
   )
 
   schema "follow_requests" do
-    field(:followee_id, :integer)
+    field(:followee_id, :string)
     field(:follower_uri, :string)
     field(:follow_activity, :map)
     field(:follower_inbox, :string)

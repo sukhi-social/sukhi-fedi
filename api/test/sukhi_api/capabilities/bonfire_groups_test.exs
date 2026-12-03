@@ -49,7 +49,11 @@ defmodule SukhiApi.Capabilities.BonfireGroupsTest do
     :ok
   end
 
-  defp viewer_fixture, do: %{id: 1, username: "me"}
+  @u1 "019a0000-0000-7000-8000-000000000001"
+  @u2 "019a0000-0000-7000-8000-000000000002"
+  @u9999 "019a0000-0000-7000-8000-000000009999"
+
+  defp viewer_fixture, do: %{id: @u1, username: "me"}
 
   defp authed_post(path, scopes \\ ["write:follows"]) do
     Application.put_env(:sukhi_api, :fake_oauth, %{
@@ -70,15 +74,15 @@ defmodule SukhiApi.Capabilities.BonfireGroupsTest do
       Application.put_env(:sukhi_api, :fake_social, %{
         join_group: {:ok, %{id: 7, state: "pending"}},
         list_relationships: [
-          %{id: 2, following: false, requested: true, group: %{member: false, role: nil}}
+          %{id: @u2, following: false, requested: true, group: %{member: false, role: nil}}
         ]
       })
 
-      {:ok, resp} = Router.handle(authed_post("/api/v1-bonfire/groups/2/join"))
+      {:ok, resp} = Router.handle(authed_post("/api/v1-bonfire/groups/#{@u2}/join"))
       assert resp.status == 200
 
       body = JSON.decode!(resp.body)
-      assert body["id"] == "2"
+      assert body["id"] == @u2
       assert body["requested"] == true
       assert body["group"] == %{"member" => false, "role" => nil}
     end
@@ -87,11 +91,11 @@ defmodule SukhiApi.Capabilities.BonfireGroupsTest do
       Application.put_env(:sukhi_api, :fake_social, %{
         join_group: {:ok, %{id: 7, state: "accepted"}},
         list_relationships: [
-          %{id: 2, following: true, requested: false, group: %{member: true, role: "member"}}
+          %{id: @u2, following: true, requested: false, group: %{member: true, role: "member"}}
         ]
       })
 
-      {:ok, resp} = Router.handle(authed_post("/api/v1-bonfire/groups/2/join"))
+      {:ok, resp} = Router.handle(authed_post("/api/v1-bonfire/groups/#{@u2}/join"))
 
       assert JSON.decode!(resp.body)["group"] == %{"member" => true, "role" => "member"}
     end
@@ -99,7 +103,7 @@ defmodule SukhiApi.Capabilities.BonfireGroupsTest do
     test "a local account is not a group to join → 422" do
       Application.put_env(:sukhi_api, :fake_social, %{join_group: {:error, :not_remote}})
 
-      {:ok, resp} = Router.handle(authed_post("/api/v1-bonfire/groups/2/join"))
+      {:ok, resp} = Router.handle(authed_post("/api/v1-bonfire/groups/#{@u2}/join"))
 
       assert resp.status == 422
       assert JSON.decode!(resp.body) == %{"error" => "not a remote group"}
@@ -108,25 +112,25 @@ defmodule SukhiApi.Capabilities.BonfireGroupsTest do
     test "unknown group → 404" do
       Application.put_env(:sukhi_api, :fake_social, %{join_group: {:error, :not_found}})
 
-      {:ok, resp} = Router.handle(authed_post("/api/v1-bonfire/groups/9999/join"))
+      {:ok, resp} = Router.handle(authed_post("/api/v1-bonfire/groups/#{@u9999}/join"))
 
       assert resp.status == 404
       assert JSON.decode!(resp.body) == %{"error" => "group_not_found"}
     end
 
     test "invalid id → 400" do
-      {:ok, resp} = Router.handle(authed_post("/api/v1-bonfire/groups/notanint/join"))
+      {:ok, resp} = Router.handle(authed_post("/api/v1-bonfire/groups/not-an-id/join"))
       assert resp.status == 400
     end
 
     test "a read-only token can't join" do
-      {:ok, resp} = Router.handle(authed_post("/api/v1-bonfire/groups/2/join", ["read"]))
+      {:ok, resp} = Router.handle(authed_post("/api/v1-bonfire/groups/#{@u2}/join", ["read"]))
       assert resp.status in [401, 403]
     end
 
     test "missing token → 401" do
       {:ok, resp} =
-        Router.handle(%{method: "POST", path: "/api/v1-bonfire/groups/2/join", headers: []})
+        Router.handle(%{method: "POST", path: "/api/v1-bonfire/groups/#{@u2}/join", headers: []})
 
       assert resp.status == 401
     end
@@ -134,7 +138,7 @@ defmodule SukhiApi.Capabilities.BonfireGroupsTest do
     test "gateway drops out before the Relationship refetch → 503, not a 500" do
       Application.put_env(:sukhi_api, :fake_social, %{join_group: {:ok, %{id: 7}}})
 
-      {:ok, resp} = Router.handle(authed_post("/api/v1-bonfire/groups/2/join"))
+      {:ok, resp} = Router.handle(authed_post("/api/v1-bonfire/groups/#{@u2}/join"))
 
       assert resp.status == 503
       assert JSON.decode!(resp.body) == %{"error" => "gateway_not_connected"}
@@ -145,10 +149,10 @@ defmodule SukhiApi.Capabilities.BonfireGroupsTest do
     test "answers the Relationship without a group key once the membership is gone" do
       Application.put_env(:sukhi_api, :fake_social, %{
         leave_group: {:ok, %{id: 7}},
-        list_relationships: [%{id: 2, following: true, requested: false, group: nil}]
+        list_relationships: [%{id: @u2, following: true, requested: false, group: nil}]
       })
 
-      {:ok, resp} = Router.handle(authed_post("/api/v1-bonfire/groups/2/leave"))
+      {:ok, resp} = Router.handle(authed_post("/api/v1-bonfire/groups/#{@u2}/leave"))
       assert resp.status == 200
 
       body = JSON.decode!(resp.body)
@@ -159,16 +163,16 @@ defmodule SukhiApi.Capabilities.BonfireGroupsTest do
     test "leaving a group you are not in is still 200 (idempotent, like unfollow)" do
       Application.put_env(:sukhi_api, :fake_social, %{
         leave_group: {:error, :not_found},
-        list_relationships: [%{id: 2, following: false}]
+        list_relationships: [%{id: @u2, following: false}]
       })
 
-      {:ok, resp} = Router.handle(authed_post("/api/v1-bonfire/groups/2/leave"))
+      {:ok, resp} = Router.handle(authed_post("/api/v1-bonfire/groups/#{@u2}/leave"))
 
       assert resp.status == 200
     end
 
     test "gateway unreachable → 503" do
-      {:ok, resp} = Router.handle(authed_post("/api/v1-bonfire/groups/2/leave"))
+      {:ok, resp} = Router.handle(authed_post("/api/v1-bonfire/groups/#{@u2}/leave"))
 
       assert resp.status == 503
       assert JSON.decode!(resp.body) == %{"error" => "gateway_not_connected"}

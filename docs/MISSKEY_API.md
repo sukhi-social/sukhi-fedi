@@ -88,6 +88,6 @@ before writing the auth capability (OPEN_QUESTIONS Q3).
 - **Quote notes.** No quote storage today (`quote_of_ap_id` was
   retired). `/api/notes/create` with `renoteId` + text would need the
   column reinstated first.
-- **IDs.** Internally bigserial, rendered as decimal strings — the
-  same as the Mastodon surface. Misskey clients expecting aid/aidx
+- **IDs.** As on the Mastodon surface: an account has a UUIDv7, a
+  store record an integer rendered as a decimal string. Misskey clients expecting aid/aidx
   ordering may see non-chronological ids.

@@ -7,6 +7,8 @@ defmodule SukhiFedi.Web.StreamingSocketTest do
   alias SukhiFedi.Addons.Streaming.Registry
   alias SukhiFedi.Web.StreamingSocket
 
+  @me "019a0000-0000-7000-8000-000000000007"
+
   setup do
     start_supervised!(Registry)
     :ok
@@ -31,8 +33,8 @@ defmodule SukhiFedi.Web.StreamingSocketTest do
     end
 
     test "direct feed is labelled direct and is keyed per account" do
-      Registry.subscribe(:direct, 7)
-      Registry.broadcast(:direct, %{event: "conversation", payload: %{"id" => "c1"}}, 7)
+      Registry.subscribe(:direct, @me)
+      Registry.broadcast(:direct, %{event: "conversation", payload: %{"id" => "c1"}}, @me)
       assert_receive {:stream_event, "direct", %{event: "conversation"}}
 
       Registry.broadcast(:direct, %{event: "conversation", payload: %{"id" => "c2"}}, 8)
@@ -62,7 +64,7 @@ defmodule SukhiFedi.Web.StreamingSocketTest do
 
   describe "init/1" do
     test "subscribes to the initial stream from the query param" do
-      {:ok, state} = StreamingSocket.init(%{account_id: 7, initial_stream: "public:local"})
+      {:ok, state} = StreamingSocket.init(%{account_id: @me, initial_stream: "public:local"})
       assert MapSet.member?(state.streams, "public:local")
     end
 
@@ -72,7 +74,7 @@ defmodule SukhiFedi.Web.StreamingSocketTest do
     end
 
     test "subscribes to the direct stream for a user-bound token" do
-      {:ok, state} = StreamingSocket.init(%{account_id: 7, initial_stream: "direct"})
+      {:ok, state} = StreamingSocket.init(%{account_id: @me, initial_stream: "direct"})
       assert MapSet.member?(state.streams, "direct")
     end
 
@@ -82,14 +84,14 @@ defmodule SukhiFedi.Web.StreamingSocketTest do
     end
 
     test "without an initial stream, subscribes to nothing" do
-      {:ok, state} = StreamingSocket.init(%{account_id: 7, initial_stream: nil})
+      {:ok, state} = StreamingSocket.init(%{account_id: @me, initial_stream: nil})
       assert MapSet.size(state.streams) == 0
     end
   end
 
   describe "handle_info/2 — event delivery" do
     test "pushes a Mastodon frame for a subscribed stream, double-encoding the payload" do
-      {:ok, state} = StreamingSocket.init(%{account_id: 7, initial_stream: "public:local"})
+      {:ok, state} = StreamingSocket.init(%{account_id: @me, initial_stream: "public:local"})
 
       event = %{event: "update", payload: %{"id" => "9", "content" => "hi"}}
       assert {:push, {:text, json}, ^state} = StreamingSocket.handle_info({:stream_event, "public:local", event}, state)
@@ -103,13 +105,13 @@ defmodule SukhiFedi.Web.StreamingSocketTest do
     end
 
     test "ignores events for a stream the socket is not subscribed to" do
-      {:ok, state} = StreamingSocket.init(%{account_id: 7, initial_stream: "public:local"})
+      {:ok, state} = StreamingSocket.init(%{account_id: @me, initial_stream: "public:local"})
       event = %{event: "update", payload: %{"id" => "9"}}
       assert {:ok, ^state} = StreamingSocket.handle_info({:stream_event, "user", event}, state)
     end
 
     test "passes a binary payload through untouched (e.g. delete events)" do
-      {:ok, state} = StreamingSocket.init(%{account_id: 7, initial_stream: "public:local"})
+      {:ok, state} = StreamingSocket.init(%{account_id: @me, initial_stream: "public:local"})
       event = %{event: "delete", payload: "12345"}
 
       assert {:push, {:text, json}, _} = StreamingSocket.handle_info({:stream_event, "public:local", event}, state)
@@ -117,7 +119,7 @@ defmodule SukhiFedi.Web.StreamingSocketTest do
     end
 
     test "pushes a conversation frame on the direct stream" do
-      {:ok, state} = StreamingSocket.init(%{account_id: 7, initial_stream: "direct"})
+      {:ok, state} = StreamingSocket.init(%{account_id: @me, initial_stream: "direct"})
 
       event = %{event: "conversation", payload: %{"id" => "42", "unread" => true}}
       assert {:push, {:text, json}, ^state} = StreamingSocket.handle_info({:stream_event, "direct", event}, state)
@@ -129,14 +131,14 @@ defmodule SukhiFedi.Web.StreamingSocketTest do
     end
 
     test "heartbeat pings the client" do
-      {:ok, state} = StreamingSocket.init(%{account_id: 7, initial_stream: nil})
+      {:ok, state} = StreamingSocket.init(%{account_id: @me, initial_stream: nil})
       assert {:push, {:ping, ""}, ^state} = StreamingSocket.handle_info(:heartbeat, state)
     end
   end
 
   describe "handle_in/2 — multiplexed subscribe/unsubscribe" do
     test "subscribe adds a stream, unsubscribe removes it" do
-      {:ok, state} = StreamingSocket.init(%{account_id: 7, initial_stream: nil})
+      {:ok, state} = StreamingSocket.init(%{account_id: @me, initial_stream: nil})
 
       {:ok, state} = StreamingSocket.handle_in({~s({"type":"subscribe","stream":"user"}), [opcode: :text]}, state)
       assert MapSet.member?(state.streams, "user")
@@ -146,7 +148,7 @@ defmodule SukhiFedi.Web.StreamingSocketTest do
     end
 
     test "an unknown stream is ignored" do
-      {:ok, state} = StreamingSocket.init(%{account_id: 7, initial_stream: nil})
+      {:ok, state} = StreamingSocket.init(%{account_id: @me, initial_stream: nil})
 
       {:ok, new_state} =
         StreamingSocket.handle_in({~s({"type":"subscribe","stream":"hashtag","tag":"x"}), [opcode: :text]}, state)
@@ -155,7 +157,7 @@ defmodule SukhiFedi.Web.StreamingSocketTest do
     end
 
     test "malformed frames are ignored" do
-      {:ok, state} = StreamingSocket.init(%{account_id: 7, initial_stream: nil})
+      {:ok, state} = StreamingSocket.init(%{account_id: @me, initial_stream: nil})
       assert {:ok, ^state} = StreamingSocket.handle_in({"not json", [opcode: :text]}, state)
     end
   end

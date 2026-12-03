@@ -125,9 +125,9 @@ defmodule SukhiApi.Capabilities.OAuth do
   end
 
   defp choose_target(sessions, choose) do
-    case Integer.parse(choose) do
-      {account_id, ""} -> Enum.find(sessions, &(&1.account.id == account_id))
-      _ -> nil
+    case SukhiShared.Uuid.cast(choose) do
+      {:ok, account_id} -> Enum.find(sessions, &(&1.account.id == account_id))
+      :error -> nil
     end
   end
 

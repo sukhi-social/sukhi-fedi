@@ -9,6 +9,9 @@ defmodule SukhiFedi.Schema.EmailCode do
   (account, purpose) — requesting again replaces it.
   """
 
+  @primary_key {:id, Ecto.UUID, autogenerate: [version: 7, precision: :monotonic]}
+  @foreign_key_type Ecto.UUID
+
   schema "email_codes" do
     field(:email, :string)
     field(:purpose, :string)

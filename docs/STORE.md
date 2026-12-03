@@ -43,7 +43,8 @@ Read `ARCHITECTURE.md` first. This page covers what the store changes.
 - Rows in `Repo` name accounts by id. Nothing checks that the account exists, and a query
   cannot join the two: read one, then pass `in ^ids` to the other.
 - `Repo` refuses a query for a PostgreSQL table (the store would answer it with no rows).
-- Account ids start at 2: hosigraph keeps ids up to 1 for itself and refuses a reference to them.
+- A PostgreSQL row's id (an account, a session, …) is a UUIDv7 the application makes; a row in
+  `Repo` names an account by it, as lower-case text. `SukhiShared.Uuid` reads one from outside.
 - An account row is never deleted (a closed account stays, blanked), so no `ON DELETE` rule has
   to reach from PostgreSQL into the store.
 - There is no transaction across them. In a `Multi` on `Repo`, the audit and outbox steps write

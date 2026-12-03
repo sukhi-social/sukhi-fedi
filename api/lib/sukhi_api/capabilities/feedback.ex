@@ -75,7 +75,7 @@ defmodule SukhiApi.Capabilities.Feedback do
 
   # The router already verified whatever credential came; no account on
   # assigns means anonymous.
-  defp viewer_id(%{assigns: %{current_account: %{id: id}}}) when is_integer(id), do: id
+  defp viewer_id(%{assigns: %{current_account: %{id: id}}}) when is_binary(id), do: id
   defp viewer_id(_req), do: nil
 
   defp cs_errors(%{errors: errors}),

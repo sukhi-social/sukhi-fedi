@@ -5,6 +5,8 @@ defmodule SukhiFedi.Social do
   plugin node via `SukhiApi.GatewayRpc.call(SukhiFedi.Social, :fun, [args])`.
   """
 
+  import SukhiShared.Uuid, only: [is_uuid: 1]
+
   import Ecto.Query
 
   alias SukhiFedi.Accounts
@@ -167,12 +169,12 @@ defmodule SukhiFedi.Social do
 
   Idempotent: a duplicate follow returns the existing row.
   """
-  @spec request_follow(Account.t(), integer()) ::
+  @spec request_follow(Account.t(), String.t()) ::
           {:ok, Follow.t()} | {:error, :self_follow | :not_found | term()}
   def request_follow(%Account{id: same}, target_id) when same == target_id,
     do: {:error, :self_follow}
 
-  def request_follow(%Account{} = follower, target_id) when is_integer(target_id) do
+  def request_follow(%Account{} = follower, target_id) when is_uuid(target_id) do
     case Accounts.get(target_id) do
       nil ->
         {:error, :not_found}
@@ -257,8 +259,8 @@ defmodule SukhiFedi.Social do
   Emits `sns.outbox.follow.undone` so the delivery node can later send
   an outbound `Undo(Follow)` activity.
   """
-  @spec unfollow(Account.t(), integer()) :: {:ok, Follow.t()} | {:error, :not_found | term()}
-  def unfollow(%Account{} = follower, target_id) when is_integer(target_id) do
+  @spec unfollow(Account.t(), String.t()) :: {:ok, Follow.t()} | {:error, :not_found | term()}
+  def unfollow(%Account{} = follower, target_id) when is_uuid(target_id) do
     actor_uri = local_actor_uri(follower)
 
     case existing_follow(actor_uri, target_id) do
@@ -318,9 +320,9 @@ defmodule SukhiFedi.Social do
   A local account has no `Join` to send, so it is refused (`:not_remote`).
   Idempotent: a duplicate join returns the existing row.
   """
-  @spec join_group(Account.t(), integer()) ::
+  @spec join_group(Account.t(), String.t()) ::
           {:ok, GroupMembership.t()} | {:error, :not_found | :not_remote | term()}
-  def join_group(%Account{} = member, group_id) when is_integer(group_id) do
+  def join_group(%Account{} = member, group_id) when is_uuid(group_id) do
     case Accounts.get(group_id) do
       nil ->
         {:error, :not_found}
@@ -384,9 +386,9 @@ defmodule SukhiFedi.Social do
   The follow is left alone: leaving and unfollowing are two choices, and
   `unfollow/2` is the second.
   """
-  @spec leave_group(Account.t(), integer()) ::
+  @spec leave_group(Account.t(), String.t()) ::
           {:ok, GroupMembership.t()} | {:error, :not_found | term()}
-  def leave_group(%Account{} = member, group_id) when is_integer(group_id) do
+  def leave_group(%Account{} = member, group_id) when is_uuid(group_id) do
     case existing_membership(local_actor_uri(member), group_id) do
       nil ->
         {:error, :not_found}
@@ -424,9 +426,9 @@ defmodule SukhiFedi.Social do
 
   Returns a list shaped for `SukhiApi.Views.MastodonRelationship`.
   """
-  @spec list_relationships(Account.t(), [integer()]) :: [map()]
+  @spec list_relationships(Account.t(), [String.t()]) :: [map()]
   def list_relationships(%Account{} = viewer, target_ids) when is_list(target_ids) do
-    target_ids = target_ids |> Enum.map(&SukhiFedi.Coercion.parse_id/1) |> Enum.reject(&is_nil/1)
+    target_ids = target_ids |> Enum.map(&SukhiFedi.Coercion.parse_uuid/1) |> Enum.reject(&is_nil/1)
 
     if target_ids == [] do
       []
@@ -529,10 +531,10 @@ defmodule SukhiFedi.Social do
   string clears it. Upsert on the (author, target) pair so there is at
   most one note per target. Returns `{:ok, note}` or `{:error, reason}`.
   """
-  @spec set_account_note(Account.t(), integer(), String.t()) ::
+  @spec set_account_note(Account.t(), String.t(), String.t()) ::
           {:ok, AccountNote.t()} | {:error, :not_found | term()}
   def set_account_note(%Account{id: author_id}, target_id, comment)
-      when is_integer(target_id) and is_binary(comment) do
+      when is_uuid(target_id) and is_binary(comment) do
     if AccountRepo.exists?(from(a in Account, where: a.id == ^target_id)) do
       %AccountNote{}
       |> AccountNote.changeset(%{

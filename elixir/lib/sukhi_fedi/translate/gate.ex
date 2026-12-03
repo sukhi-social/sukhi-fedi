@@ -32,6 +32,8 @@ defmodule SukhiFedi.Translate.Gate do
   (docs/TRANSLATION.md).
   """
 
+  import SukhiShared.Uuid, only: [is_uuid: 1]
+
   @table :translate_flight
   @per_hour 60
   @auto_per_hour 120
@@ -47,8 +49,8 @@ defmodule SukhiFedi.Translate.Gate do
   answer is returned unchanged. `auto: true` (the page asking by itself) counts
   against the separate auto allowance and leaves one hosted place free.
   """
-  @spec run(integer(), :libre | :deepl, (-> result), keyword()) :: result | {:error, refusal()} when result: term()
-  def run(account_id, engine, fun, opts \\ []) when is_integer(account_id) and engine in [:libre, :deepl] do
+  @spec run(String.t(), :libre | :deepl, (-> result), keyword()) :: result | {:error, refusal()} when result: term()
+  def run(account_id, engine, fun, opts \\ []) when is_uuid(account_id) and engine in [:libre, :deepl] do
     auto? = Keyword.get(opts, :auto, false) == true
     {bucket, limit} = if auto?, do: {"translate_auto:#{account_id}", @auto_per_hour}, else: {"translate:#{account_id}", @per_hour}
 

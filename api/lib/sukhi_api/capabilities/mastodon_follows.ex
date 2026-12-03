@@ -23,7 +23,7 @@ defmodule SukhiApi.Capabilities.MastodonFollows do
     id = req[:path_params]["id"]
 
     with %{} = v <- viewer,
-         {:ok, target_id} <- parse_int(id),
+         {:ok, target_id} <- parse_uuid(id),
          {:ok, _follow} <- GatewayRpc.run(SukhiFedi.Social, :request_follow, [v, target_id]),
          {:ok, [rel | _]} <- relationships(v, [target_id]) do
       ok(200, MastodonRelationship.render(rel))
@@ -31,7 +31,7 @@ defmodule SukhiApi.Capabilities.MastodonFollows do
       nil ->
         ok(403, %{error: "this endpoint requires a user-bound token"})
 
-      {:error, :bad_int} ->
+      {:error, :bad_id} ->
         ok(400, %{error: "invalid_id"})
 
       {:error, :not_found} ->
@@ -56,7 +56,7 @@ defmodule SukhiApi.Capabilities.MastodonFollows do
     id = req[:path_params]["id"]
 
     with %{} = v <- viewer,
-         {:ok, target_id} <- parse_int(id) do
+         {:ok, target_id} <- parse_uuid(id) do
       case GatewayRpc.run(SukhiFedi.Social, :unfollow, [v, target_id]) do
         {:ok, _follow} ->
           respond_with_relationship(v, target_id)
@@ -74,7 +74,7 @@ defmodule SukhiApi.Capabilities.MastodonFollows do
       end
     else
       nil -> ok(403, %{error: "this endpoint requires a user-bound token"})
-      {:error, :bad_int} -> ok(400, %{error: "invalid_id"})
+      {:error, :bad_id} -> ok(400, %{error: "invalid_id"})
     end
   end
 
@@ -92,15 +92,12 @@ defmodule SukhiApi.Capabilities.MastodonFollows do
     end
   end
 
-  defp parse_int(s) when is_binary(s) do
-    case Integer.parse(s) do
-      {n, ""} -> {:ok, n}
-      _ -> {:error, :bad_int}
+  defp parse_uuid(s) do
+    case SukhiShared.Uuid.cast(s) do
+      {:ok, id} -> {:ok, id}
+      :error -> {:error, :bad_id}
     end
   end
-
-  defp parse_int(n) when is_integer(n), do: {:ok, n}
-  defp parse_int(_), do: {:error, :bad_int}
 
   defp ok(status, body) do
     {:ok,

@@ -12,7 +12,7 @@ defmodule SukhiFedi.Schema.ConversationParticipant do
   schema "conversation_participants" do
     field(:conversation_ap_id, :string)
     field(:unread, :boolean, default: false)
-    belongs_to(:account, SukhiFedi.Schema.Account)
+    belongs_to(:account, SukhiFedi.Schema.Account, type: :string)
 
     timestamps(type: :utc_datetime, inserted_at: :created_at, updated_at: false)
   end

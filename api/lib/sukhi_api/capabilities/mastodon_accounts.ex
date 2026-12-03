@@ -7,6 +7,8 @@ defmodule SukhiApi.Capabilities.MastodonAccounts do
   `:id/statuses`, `:id/followers`, `:id/following`) do not.
   """
 
+  import SukhiShared.Uuid, only: [is_uuid: 1]
+
   use SukhiApi.Capability, addon: :mastodon_api
 
   alias SukhiApi.{GatewayRpc, Multipart, Pagination, StatusHydration}
@@ -352,10 +354,10 @@ defmodule SukhiApi.Capabilities.MastodonAccounts do
     id = req[:path_params]["id"]
     viewer = req[:assigns][:current_account]
 
-    with {:ok, int_id} <- parse_int(id),
+    with {:ok, account_id} <- parse_uuid(id),
          opts = parse_status_opts(req[:query]) |> Map.put(:viewer_id, viewer && viewer.id),
          {:ok, notes} when is_list(notes) <-
-           GatewayRpc.run(SukhiFedi.Accounts, :list_statuses, [int_id, Map.to_list(opts)]) do
+           GatewayRpc.run(SukhiFedi.Accounts, :list_statuses, [account_id, Map.to_list(opts)]) do
       body = StatusHydration.many(notes, viewer)
       headers = [{"content-type", "application/json"}]
 
@@ -372,7 +374,7 @@ defmodule SukhiApi.Capabilities.MastodonAccounts do
 
       {:ok, %{status: 200, body: JSON.encode!(body), headers: headers}}
     else
-      {:error, :bad_int} ->
+      {:error, :bad_id} ->
         ok(400, %{error: "invalid_id"})
 
       {:unavailable, why} ->
@@ -402,12 +404,12 @@ defmodule SukhiApi.Capabilities.MastodonAccounts do
   def followers(req) do
     id = req[:path_params]["id"]
 
-    with {:ok, int_id} <- parse_int(id),
+    with {:ok, account_id} <- parse_uuid(id),
          {:ok, items} when is_list(items) <-
-           GatewayRpc.run(SukhiFedi.Social, :list_followers, [int_id]) do
+           GatewayRpc.run(SukhiFedi.Social, :list_followers, [account_id]) do
       ok(200, Enum.map(items, &render_follower/1))
     else
-      {:error, :bad_int} -> ok(400, %{error: "invalid_id"})
+      {:error, :bad_id} -> ok(400, %{error: "invalid_id"})
       {:unavailable, why} -> ok(503, GatewayRpc.unavailable_body(why))
       _ -> ok(500, %{error: "internal_error"})
     end
@@ -416,22 +418,22 @@ defmodule SukhiApi.Capabilities.MastodonAccounts do
   def following(req) do
     id = req[:path_params]["id"]
 
-    with {:ok, int_id} <- parse_int(id),
+    with {:ok, account_id} <- parse_uuid(id),
          {:ok, %{} = account} <-
-           account_by_id(int_id),
+           account_by_id(account_id),
          actor_uri = local_actor_uri(account.username),
          {:ok, items} when is_list(items) <-
            GatewayRpc.run(SukhiFedi.Social, :list_following, [actor_uri]) do
       ok(200, Enum.map(items, fn item -> MastodonAccount.render(item, %{}) end))
     else
-      {:error, :bad_int} -> ok(400, %{error: "invalid_id"})
+      {:error, :bad_id} -> ok(400, %{error: "invalid_id"})
       {:error, :not_found} -> ok(404, %{error: "account_not_found"})
       {:unavailable, why} -> ok(503, GatewayRpc.unavailable_body(why))
       _ -> ok(500, %{error: "internal_error"})
     end
   end
 
-  defp account_by_id(int_id), do: GatewayRpc.run(SukhiFedi.Accounts, :get_account, [int_id])
+  defp account_by_id(account_id), do: GatewayRpc.run(SukhiFedi.Accounts, :get_account, [account_id])
 
   # The gateway resolves each follower URI to a real account row where it
   # can; those arrive as projection maps carrying `:id`. A URI it couldn't
@@ -524,13 +526,13 @@ defmodule SukhiApi.Capabilities.MastodonAccounts do
     viewer = req[:assigns][:current_account]
 
     with %{id: vid} <- viewer,
-         {:ok, int_id} <- parse_int(id),
+         {:ok, account_id} <- parse_uuid(id),
          {:ok, _uri} <-
-           GatewayRpc.run(SukhiFedi.AP.Instructions.Follows, action, [vid, int_id]) do
-      ok(200, relationship_after(viewer, int_id))
+           GatewayRpc.run(SukhiFedi.AP.Instructions.Follows, action, [vid, account_id]) do
+      ok(200, relationship_after(viewer, account_id))
     else
       nil -> ok(403, %{error: "this endpoint requires a user-bound token"})
-      {:error, :bad_int} -> ok(400, %{error: "invalid_id"})
+      {:error, :bad_id} -> ok(400, %{error: "invalid_id"})
       {:error, :not_found} -> ok(404, %{error: "follow_request_not_found"})
       {:unavailable, why} -> ok(503, GatewayRpc.unavailable_body(why))
       _ -> ok(500, %{error: "internal_error"})
@@ -617,9 +619,9 @@ defmodule SukhiApi.Capabilities.MastodonAccounts do
     |> Enum.uniq()
     |> Enum.take(40)
     |> Enum.map(fn s ->
-      case Integer.parse(s) do
-        {n, ""} -> n
-        _ -> nil
+      case SukhiShared.Uuid.cast(s) do
+        {:ok, id} -> id
+        :error -> nil
       end
     end)
     |> Enum.reject(&is_nil/1)
@@ -642,19 +644,19 @@ defmodule SukhiApi.Capabilities.MastodonAccounts do
         ok(403, %{error: "this endpoint requires a user-bound token"})
 
       %{} = v ->
-        with {:ok, int_id} <- parse_int(id),
+        with {:ok, account_id} <- parse_uuid(id),
              comment = decode_note_comment(req),
              {:ok, _saved} <-
-               GatewayRpc.run(SukhiFedi.Social, :set_account_note, [v, int_id, comment]) do
+               GatewayRpc.run(SukhiFedi.Social, :set_account_note, [v, account_id, comment]) do
           rel =
-            case GatewayRpc.run(SukhiFedi.Social, :list_relationships, [v, [int_id]]) do
+            case GatewayRpc.run(SukhiFedi.Social, :list_relationships, [v, [account_id]]) do
               {:ok, [r]} -> r
-              _ -> %{id: int_id}
+              _ -> %{id: account_id}
             end
 
           ok(200, MastodonRelationship.render(rel))
         else
-          {:error, :bad_int} -> ok(400, %{error: "invalid_id"})
+          {:error, :bad_id} -> ok(400, %{error: "invalid_id"})
           {:error, :not_found} -> ok(404, %{error: "account_not_found"})
           {:unavailable, why} -> ok(503, GatewayRpc.unavailable_body(why))
           _ -> ok(500, %{error: "internal_error"})
@@ -686,7 +688,7 @@ defmodule SukhiApi.Capabilities.MastodonAccounts do
 
   # ── helpers ──────────────────────────────────────────────────────────────
 
-  defp counts_for(account_id) when is_integer(account_id) do
+  defp counts_for(account_id) when is_uuid(account_id) do
     case GatewayRpc.run(SukhiFedi.Accounts, :counts_for, [account_id]) do
       {:ok, %{} = m} -> m
       _ -> %{followers: 0, following: 0, statuses: 0}
@@ -698,15 +700,12 @@ defmodule SukhiApi.Capabilities.MastodonAccounts do
     "https://#{domain}/users/#{username}"
   end
 
-  defp parse_int(s) when is_binary(s) do
-    case Integer.parse(s) do
-      {n, ""} -> {:ok, n}
-      _ -> {:error, :bad_int}
+  defp parse_uuid(s) do
+    case SukhiShared.Uuid.cast(s) do
+      {:ok, id} -> {:ok, id}
+      :error -> {:error, :bad_id}
     end
   end
-
-  defp parse_int(n) when is_integer(n), do: {:ok, n}
-  defp parse_int(_), do: {:error, :bad_int}
 
   defp parse_query(nil), do: %{}
   defp parse_query(""), do: %{}

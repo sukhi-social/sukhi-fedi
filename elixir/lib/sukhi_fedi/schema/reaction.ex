@@ -16,7 +16,7 @@ defmodule SukhiFedi.Schema.Reaction do
 
   schema "reactions" do
     field(:emoji, :string)
-    belongs_to(:account, SukhiFedi.Schema.Account)
+    belongs_to(:account, SukhiFedi.Schema.Account, type: :string)
     belongs_to(:note, SukhiFedi.Schema.Note)
 
     timestamps(type: :utc_datetime, inserted_at: :created_at, updated_at: false)

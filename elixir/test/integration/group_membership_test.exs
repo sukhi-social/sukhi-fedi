@@ -60,7 +60,7 @@ defmodule SukhiFedi.Integration.GroupMembershipTest do
 
     test "an unknown group is :not_found" do
       alice = account!("alice_jg4")
-      assert {:error, :not_found} = Social.join_group(alice, 99_999_999)
+      assert {:error, :not_found} = Social.join_group(alice, "019a0000-0000-7000-8000-0000ffffffff")
     end
 
     test "a known non-Group actor is not joined as a group" do

@@ -16,6 +16,8 @@ defmodule SukhiFedi.ScheduledStatuses do
   own schedules.
   """
 
+  import SukhiShared.Uuid, only: [is_uuid: 1]
+
   import Ecto.Query
 
   alias SukhiFedi.Repo
@@ -44,7 +46,7 @@ defmodule SukhiFedi.ScheduledStatuses do
           {:ok, ScheduledStatus.t()} | {:error, :too_soon | :invalid_time | term()}
   def create(%Account{id: aid}, params, scheduled_at), do: create(aid, params, scheduled_at)
 
-  def create(account_id, params, scheduled_at) when is_integer(account_id) do
+  def create(account_id, params, scheduled_at) when is_uuid(account_id) do
     with {:ok, at} <- parse_time(scheduled_at),
          :ok <- far_enough_ahead(at),
          {:ok, scheduled} <-
@@ -64,7 +66,7 @@ defmodule SukhiFedi.ScheduledStatuses do
   @spec list(Account.t() | integer()) :: [ScheduledStatus.t()]
   def list(%Account{id: aid}), do: list(aid)
 
-  def list(account_id) when is_integer(account_id) do
+  def list(account_id) when is_uuid(account_id) do
     from(s in ScheduledStatus,
       where: s.account_id == ^account_id,
       order_by: [asc: s.scheduled_at]
@@ -77,7 +79,7 @@ defmodule SukhiFedi.ScheduledStatuses do
           {:ok, ScheduledStatus.t()} | {:error, :not_found}
   def get(%Account{id: aid}, id), do: get(aid, id)
 
-  def get(account_id, id) when is_integer(account_id) do
+  def get(account_id, id) when is_uuid(account_id) do
     case owned(account_id, id) do
       nil -> {:error, :not_found}
       scheduled -> {:ok, scheduled}
@@ -93,7 +95,7 @@ defmodule SukhiFedi.ScheduledStatuses do
           {:ok, ScheduledStatus.t()} | {:error, :not_found | :too_soon | :invalid_time | term()}
   def reschedule(%Account{id: aid}, id, scheduled_at), do: reschedule(aid, id, scheduled_at)
 
-  def reschedule(account_id, id, scheduled_at) when is_integer(account_id) do
+  def reschedule(account_id, id, scheduled_at) when is_uuid(account_id) do
     with %ScheduledStatus{} = scheduled <- owned(account_id, id),
          {:ok, at} <- parse_time(scheduled_at),
          :ok <- far_enough_ahead(at),
@@ -123,7 +125,7 @@ defmodule SukhiFedi.ScheduledStatuses do
           {:ok, ScheduledStatus.t()} | {:error, :not_found}
   def cancel(%Account{id: aid}, id), do: cancel(aid, id)
 
-  def cancel(account_id, id) when is_integer(account_id) do
+  def cancel(account_id, id) when is_uuid(account_id) do
     case owned(account_id, id) do
       nil ->
         {:error, :not_found}

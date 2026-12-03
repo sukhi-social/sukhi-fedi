@@ -15,6 +15,8 @@ defmodule SukhiFedi.Addons.WebPush do
   Design: `docs/WEBPUSH.md`.
   """
 
+  import SukhiShared.Uuid, only: [is_uuid: 1]
+
   use SukhiFedi.Addon, id: :web_push
 
   import Ecto.Query
@@ -72,7 +74,7 @@ defmodule SukhiFedi.Addons.WebPush do
   browser hands them a new endpoint, so "newest" is a reasonable
   proxy.
   """
-  def get_subscription_for(account_id) when is_integer(account_id) do
+  def get_subscription_for(account_id) when is_uuid(account_id) do
     Repo.one(
       from p in PushSubscription,
         where: p.account_id == ^account_id,

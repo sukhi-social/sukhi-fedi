@@ -10,7 +10,7 @@ defmodule SukhiFedi.Schema.InstanceBlock do
     field(:domain, :string)
     field(:severity, :string)
     field(:reason, :string)
-    belongs_to(:created_by, SukhiFedi.Schema.Account)
+    belongs_to(:created_by, SukhiFedi.Schema.Account, type: :string)
     timestamps()
   end
 end

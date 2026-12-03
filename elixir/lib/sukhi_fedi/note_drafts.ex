@@ -20,6 +20,8 @@ defmodule SukhiFedi.NoteDrafts do
       its draft once the note is actually posted.
   """
 
+  import SukhiShared.Uuid, only: [is_uuid: 1]
+
   import Ecto.Query
 
   alias SukhiFedi.Repo
@@ -28,7 +30,7 @@ defmodule SukhiFedi.NoteDrafts do
   @doc "The account's draft, or `nil`."
   @spec get(Account.t() | integer()) :: NoteDraft.t() | nil
   def get(%Account{id: aid}), do: get(aid)
-  def get(account_id) when is_integer(account_id), do: owned(account_id)
+  def get(account_id) when is_uuid(account_id), do: owned(account_id)
 
   @doc """
   Save the account's draft, replacing the one already there (one draft
@@ -40,7 +42,7 @@ defmodule SukhiFedi.NoteDrafts do
           {:ok, NoteDraft.t()} | {:error, Ecto.Changeset.t()}
   def upsert(%Account{id: aid}, attrs), do: upsert(aid, attrs)
 
-  def upsert(account_id, attrs) when is_integer(account_id) do
+  def upsert(account_id, attrs) when is_uuid(account_id) do
     (owned(account_id) || %NoteDraft{})
     |> NoteDraft.changeset(Map.put(attrs, "account_id", account_id))
     |> Repo.insert_or_update()
@@ -54,7 +56,7 @@ defmodule SukhiFedi.NoteDrafts do
   @spec delete(Account.t() | integer()) :: :ok
   def delete(%Account{id: aid}), do: delete(aid)
 
-  def delete(account_id) when is_integer(account_id) do
+  def delete(account_id) when is_uuid(account_id) do
     case owned(account_id) do
       nil -> :ok
       %NoteDraft{} = draft -> with {:ok, _} <- Repo.delete(draft), do: :ok

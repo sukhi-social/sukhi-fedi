@@ -8,7 +8,8 @@ inside `api/` prints the live route table.
 
 ## Conventions and global deviations
 
-- **IDs.** Internally bigserial; rendered as decimal strings via
+- **IDs.** An account (a PostgreSQL row) has a UUIDv7; a store record has an
+  integer, rendered as a decimal string. Both go out through
   `SukhiApi.Views.Id.encode/1`. Wire-format compatible with Mastodon's
   string ids; lexical ordering is **not** chronological. Snowflake
   migration is deferred (see OPEN_QUESTIONS Q6).

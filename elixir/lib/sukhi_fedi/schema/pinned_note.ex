@@ -11,7 +11,7 @@ defmodule SukhiFedi.Schema.PinnedNote do
   hosi_ref(:note_id, to: "notes", on_delete: :cascade, name: "pinned_notes_note_id_fkey")
 
   schema "pinned_notes" do
-    belongs_to(:account, SukhiFedi.Schema.Account)
+    belongs_to(:account, SukhiFedi.Schema.Account, type: :string)
     belongs_to(:note, SukhiFedi.Schema.Note)
     field(:position, :integer, default: 0)
 

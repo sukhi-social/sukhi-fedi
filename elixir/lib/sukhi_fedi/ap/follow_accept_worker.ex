@@ -31,7 +31,7 @@ defmodule SukhiFedi.AP.FollowAcceptWorker do
         where:
           j.worker == ^worker and
             fragment("?->>'follower_uri' = ?", j.args, ^follower_uri) and
-            fragment("(?->>'followee_id')::bigint = ?", j.args, ^followee_id)
+            fragment("?->>'followee_id' = ?", j.args, ^followee_id)
       )
 
     Oban.cancel_all_jobs(SukhiFedi.Oban, query)

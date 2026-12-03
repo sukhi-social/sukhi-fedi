@@ -19,6 +19,6 @@ defmodule SukhiFedi.Schema.ListAccount do
 
   schema "list_accounts" do
     field(:list_id, :integer)
-    field(:account_id, :integer)
+    field(:account_id, :string)
   end
 end

@@ -14,7 +14,7 @@ defmodule SukhiFedi.Schema.PollVote do
   hosi_ref(:poll_id, to: "polls", on_delete: :cascade, name: "poll_votes_poll_id_fkey")
 
   schema "poll_votes" do
-    belongs_to(:account, SukhiFedi.Schema.Account)
+    belongs_to(:account, SukhiFedi.Schema.Account, type: :string)
     belongs_to(:poll, SukhiFedi.Schema.Poll)
     belongs_to(:option, SukhiFedi.Schema.PollOption)
 

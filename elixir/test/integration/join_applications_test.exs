@@ -4,6 +4,10 @@ defmodule SukhiFedi.Integration.JoinApplicationsTest do
 
   @moduletag :integration
 
+  # the greeter: an admin account id (audit rows keep it as written)
+  @by "019a0000-0000-7000-8000-000000000001"
+  @by42 "019a0000-0000-7000-8000-000000000042"
+
   alias SukhiFedi.{JoinApplications, Mailer}
   alias SukhiFedi.Schema.JoinApplication
 
@@ -315,7 +319,7 @@ defmodule SukhiFedi.Integration.JoinApplicationsTest do
          %{email: email} do
       app = confirmed(email)
 
-      assert {:ok, welcomed} = JoinApplications.welcome(app.receipt, "夜の読書の話、すてきでした。", 1)
+      assert {:ok, welcomed} = JoinApplications.welcome(app.receipt, "夜の読書の話、すてきでした。", @by)
 
       mail = Mailer.Capture.last_to(email)
       assert mail.body =~ "ゆき さん"
@@ -342,7 +346,7 @@ defmodule SukhiFedi.Integration.JoinApplicationsTest do
 
     test "a welcome without a line, or a name, still reads whole", %{email: email} do
       app = confirmed(email, %{"call_name" => ""})
-      assert {:ok, _} = JoinApplications.welcome(app.receipt, nil, 1)
+      assert {:ok, _} = JoinApplications.welcome(app.receipt, nil, @by)
       mail = Mailer.Capture.last_to(email)
       refute mail.body =~ "ひとこと"
       assert mail.body =~ "こんにちは。"
@@ -352,7 +356,7 @@ defmodule SukhiFedi.Integration.JoinApplicationsTest do
       app = confirmed(email)
       break_mail()
 
-      assert {:error, :send_failed} = JoinApplications.welcome(app.receipt, "ようこそ", 1)
+      assert {:error, :send_failed} = JoinApplications.welcome(app.receipt, "ようこそ", @by)
 
       stored = SukhiFedi.AccountRepo.get!(JoinApplication, app.id)
       assert stored.entry_hash == nil and stored.welcomed_at == nil
@@ -362,7 +366,7 @@ defmodule SukhiFedi.Integration.JoinApplicationsTest do
 
     test "one that never said yes cannot be welcomed", %{email: email} do
       {:ok, %{application: app}} = JoinApplications.submit(attrs(email))
-      assert {:error, :not_found} = JoinApplications.welcome(app.receipt, "ようこそ", 1)
+      assert {:error, :not_found} = JoinApplications.welcome(app.receipt, "ようこそ", @by)
     end
   end
 
@@ -370,7 +374,7 @@ defmodule SukhiFedi.Integration.JoinApplicationsTest do
     test "answers gently, with the reason as written, then deletes it", %{email: email} do
       app = confirmed(email)
 
-      assert :ok = JoinApplications.decline(app.receipt, "今は、受けられる人数がいっぱいです。", 1)
+      assert :ok = JoinApplications.decline(app.receipt, "今は、受けられる人数がいっぱいです。", @by)
 
       mail = Mailer.Capture.last_to(email)
       assert mail.body =~ "お迎えしないことにしました"
@@ -384,7 +388,7 @@ defmodule SukhiFedi.Integration.JoinApplicationsTest do
       app = confirmed(email)
       break_mail()
 
-      assert {:error, :send_failed} = JoinApplications.decline(app.receipt, nil, 1)
+      assert {:error, :send_failed} = JoinApplications.decline(app.receipt, nil, @by)
       assert {:ok, _} = JoinApplications.fetch_waiting(app.receipt)
     end
   end
@@ -392,7 +396,7 @@ defmodule SukhiFedi.Integration.JoinApplicationsTest do
   describe "entry keys" do
     test "work once", %{email: email} do
       app = confirmed(email)
-      {:ok, _} = JoinApplications.welcome(app.receipt, nil, 1)
+      {:ok, _} = JoinApplications.welcome(app.receipt, nil, @by)
       key = entry_key_from(email)
 
       assert {:ok, %JoinApplication{joined_at: %DateTime{}}} = JoinApplications.consume_entry(key)
@@ -402,7 +406,7 @@ defmodule SukhiFedi.Integration.JoinApplicationsTest do
 
     test "stop working after 14 days", %{email: email} do
       app = confirmed(email)
-      {:ok, _} = JoinApplications.welcome(app.receipt, nil, 1)
+      {:ok, _} = JoinApplications.welcome(app.receipt, nil, @by)
       key = entry_key_from(email)
 
       just_before = DateTime.add(DateTime.utc_now(), 13 * 24 * 3600, :second)
@@ -433,10 +437,10 @@ defmodule SukhiFedi.Integration.JoinApplicationsTest do
 
     test "welcoming writes who and which receipt — nothing they wrote", %{email: email} do
       app = confirmed(email)
-      {:ok, _} = JoinApplications.welcome(app.receipt, "ようこそ", 42)
+      {:ok, _} = JoinApplications.welcome(app.receipt, "ようこそ", @by42)
 
       assert [row] = audits("join_welcomed", app.receipt)
-      assert row.admin_account_id == 42
+      assert row.admin_account_id == @by42
       raw = inspect(row)
       refute raw =~ email
       refute raw =~ "ゆき"
@@ -445,18 +449,18 @@ defmodule SukhiFedi.Integration.JoinApplicationsTest do
 
     test "declining writes it too, and the application is gone", %{email: email} do
       app = confirmed(email)
-      :ok = JoinApplications.decline(app.receipt, nil, 42)
+      :ok = JoinApplications.decline(app.receipt, nil, @by42)
 
       assert [row] = audits("join_declined", app.receipt)
-      assert row.admin_account_id == 42
+      assert row.admin_account_id == @by42
       refute inspect(row) =~ email
     end
 
     test "a mail that did not go leaves no trail", %{email: email} do
       app = confirmed(email)
       break_mail()
-      {:error, :send_failed} = JoinApplications.welcome(app.receipt, nil, 42)
-      {:error, :send_failed} = JoinApplications.decline(app.receipt, nil, 42)
+      {:error, :send_failed} = JoinApplications.welcome(app.receipt, nil, @by42)
+      {:error, :send_failed} = JoinApplications.decline(app.receipt, nil, @by42)
 
       assert audits("join_welcomed", app.receipt) == []
       assert audits("join_declined", app.receipt) == []
@@ -467,20 +471,20 @@ defmodule SukhiFedi.Integration.JoinApplicationsTest do
       Mailer.Capture.clear()
 
       assert {:error, :too_long} =
-               JoinApplications.welcome(app.receipt, String.duplicate("あ", 501), 1)
+               JoinApplications.welcome(app.receipt, String.duplicate("あ", 501), @by)
 
       assert {:error, :too_long} =
-               JoinApplications.decline(app.receipt, String.duplicate("あ", 501), 1)
+               JoinApplications.decline(app.receipt, String.duplicate("あ", 501), @by)
 
       assert Mailer.Capture.last_to(email) == nil
       assert {:ok, _} = JoinApplications.fetch_waiting(app.receipt)
 
-      assert {:ok, _} = JoinApplications.welcome(app.receipt, String.duplicate("あ", 500), 1)
+      assert {:ok, _} = JoinApplications.welcome(app.receipt, String.duplicate("あ", 500), @by)
     end
 
     test "a blank line is no line", %{email: email} do
       app = confirmed(email)
-      assert {:ok, _} = JoinApplications.welcome(app.receipt, "   \n ", 1)
+      assert {:ok, _} = JoinApplications.welcome(app.receipt, "   \n ", @by)
       refute Mailer.Capture.last_to(email).body =~ "ひとこと"
     end
   end

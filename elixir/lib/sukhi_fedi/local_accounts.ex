@@ -17,6 +17,8 @@ defmodule SukhiFedi.LocalAccounts do
   `SukhiFedi.Keys.new_attrs/0`, the one place a local actor's keys are made.
   """
 
+  import SukhiShared.Uuid, only: [is_uuid: 1]
+
   import Ecto.Query, only: [from: 2]
 
   alias SukhiFedi.Accounts
@@ -154,11 +156,11 @@ defmodule SukhiFedi.LocalAccounts do
   app owned by the bot itself — that app is how `rotate_bot_token/2`
   finds its way back. The plaintext token is returned exactly once.
   """
-  @spec create_bot(integer(), map()) ::
+  @spec create_bot(String.t(), map()) ::
           {:ok, %{account: Account.t(), token: String.t()}}
           | {:error, {:validation, map()}}
           | {:error, term()}
-  def create_bot(admin_id, attrs) when is_integer(admin_id) and is_map(attrs) do
+  def create_bot(admin_id, attrs) when is_uuid(admin_id) and is_map(attrs) do
     username =
       (attrs["username"] || attrs[:username] || "") |> String.trim() |> String.downcase()
 
@@ -216,9 +218,9 @@ defmodule SukhiFedi.LocalAccounts do
   actors have `is_bot` too, but no app of their own, and answer
   `:not_found` here.
   """
-  @spec rotate_bot_token(integer(), integer()) ::
+  @spec rotate_bot_token(String.t(), String.t()) ::
           {:ok, %{account: Account.t(), token: String.t()}} | {:error, :not_found | term()}
-  def rotate_bot_token(admin_id, bot_id) when is_integer(admin_id) and is_integer(bot_id) do
+  def rotate_bot_token(admin_id, bot_id) when is_uuid(admin_id) and is_uuid(bot_id) do
     with %Account{is_bot: true, domain: nil} = bot <- Accounts.get(bot_id),
          %OauthApp{} = app <- AccountRepo.get_by(OauthApp, owner_account_id: bot.id) do
       Multi.new()
@@ -255,10 +257,10 @@ defmodule SukhiFedi.LocalAccounts do
   chars) and `"expires_in_days"` (integer, 1..#{@personal_token_max_days}). Both are
   required — there is no never-expires personal token.
   """
-  @spec issue_personal_token(integer(), map()) ::
+  @spec issue_personal_token(String.t(), map()) ::
           {:ok, %{name: String.t(), token: String.t(), expires_in_days: pos_integer()}}
           | {:error, term()}
-  def issue_personal_token(account_id, attrs) when is_integer(account_id) and is_map(attrs) do
+  def issue_personal_token(account_id, attrs) when is_uuid(account_id) and is_map(attrs) do
     with {:ok, name} <- personal_token_name(trim_or_nil(attrs["name"])),
          {:ok, days} <- personal_token_days(attrs["expires_in_days"]) do
       Multi.new()
@@ -519,7 +521,7 @@ defmodule SukhiFedi.LocalAccounts do
 
   def create_session(%Account{id: id}, context), do: create_session(id, context)
 
-  def create_session(account_id, context) when is_integer(account_id) do
+  def create_session(account_id, context) when is_uuid(account_id) do
     token = :crypto.strong_rand_bytes(32) |> Base.url_encode64(padding: false)
     hash = :crypto.hash(:sha256, token) |> Base.encode16(case: :lower)
     now = DateTime.utc_now() |> DateTime.truncate(:second)
@@ -559,7 +561,7 @@ defmodule SukhiFedi.LocalAccounts do
   @spec list_sessions(Account.t() | integer()) :: [Session.t()]
   def list_sessions(%Account{id: id}), do: list_sessions(id)
 
-  def list_sessions(account_id) when is_integer(account_id) do
+  def list_sessions(account_id) when is_uuid(account_id) do
     now = DateTime.utc_now() |> DateTime.truncate(:second)
 
     from(s in Session,
@@ -574,11 +576,11 @@ defmodule SukhiFedi.LocalAccounts do
   so the id alone can't reach across owners. `{:error, :not_found}` when
   no such row belongs to this account.
   """
-  @spec revoke_session(Account.t() | integer(), integer()) :: :ok | {:error, :not_found}
+  @spec revoke_session(Account.t() | integer(), String.t()) :: :ok | {:error, :not_found}
   def revoke_session(%Account{id: id}, session_id), do: revoke_session(id, session_id)
 
   def revoke_session(account_id, session_id)
-      when is_integer(account_id) and is_integer(session_id) do
+      when is_uuid(account_id) and is_uuid(session_id) do
     {count, _} =
       from(s in Session, where: s.id == ^session_id and s.account_id == ^account_id)
       |> AccountRepo.delete_all()
@@ -688,7 +690,7 @@ defmodule SukhiFedi.LocalAccounts do
   defp follow_inviter(%Account{} = newcomer, invite) do
     inviter_id = Map.get(invite, :on_behalf_of_id) || Map.get(invite, :issued_by_id)
 
-    if is_integer(inviter_id) and inviter_id != newcomer.id do
+    if is_uuid(inviter_id) and inviter_id != newcomer.id do
       # 鍵つきの相手なら pending で止まる ── request_follow がその判断を
       # 持っているので、こちらで follow 行を作らない。冪等でもある。
       case SukhiFedi.Social.request_follow(newcomer, inviter_id) do

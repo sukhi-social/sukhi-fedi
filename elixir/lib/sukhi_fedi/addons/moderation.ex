@@ -11,6 +11,8 @@ defmodule SukhiFedi.Addons.Moderation do
   table is introduced.
   """
 
+  import SukhiShared.Uuid, only: [is_uuid: 1]
+
   use SukhiFedi.Addon, id: :moderation
 
   import Ecto.Query
@@ -53,12 +55,12 @@ defmodule SukhiFedi.Addons.Moderation do
   end
 
   @doc "Account ids that `account_id` has blocked."
-  def blocked_target_ids(account_id) when is_integer(account_id) do
+  def blocked_target_ids(account_id) when is_uuid(account_id) do
     Repo.all(from b in Block, where: b.account_id == ^account_id, select: b.target_id)
   end
 
   @doc "Account ids that `account_id` is currently muting (skips expired)."
-  def muted_target_ids(account_id) when is_integer(account_id) do
+  def muted_target_ids(account_id) when is_uuid(account_id) do
     now = DateTime.utc_now()
 
     Repo.all(
@@ -77,7 +79,7 @@ defmodule SukhiFedi.Addons.Moderation do
   """
   def hidden_author_ids(nil), do: []
 
-  def hidden_author_ids(account_id) when is_integer(account_id) do
+  def hidden_author_ids(account_id) when is_uuid(account_id) do
     # Blocks and live mutes: two reads merged here. The store has no UNION.
     now = DateTime.utc_now()
 
@@ -94,7 +96,7 @@ defmodule SukhiFedi.Addons.Moderation do
   end
 
   @doc "Subset of `target_ids` that have blocked `account_id` (reverse blocks)."
-  def blocked_by_ids(account_id, target_ids) when is_integer(account_id) and is_list(target_ids) do
+  def blocked_by_ids(account_id, target_ids) when is_uuid(account_id) and is_list(target_ids) do
     Repo.all(
       from b in Block,
         where: b.target_id == ^account_id and b.account_id in ^target_ids,
@@ -106,13 +108,13 @@ defmodule SukhiFedi.Addons.Moderation do
   @listed_fields ~w(id username display_name summary domain actor_uri avatar_url banner_url)a
 
   @doc "Hydrated list of accounts the viewer has blocked. Public-safe fields only."
-  def list_blocks(account_id) when is_integer(account_id) do
+  def list_blocks(account_id) when is_uuid(account_id) do
     Repo.all(from b in Block, where: b.account_id == ^account_id, select: b.target_id)
     |> listed()
   end
 
   @doc "Hydrated list of accounts the viewer has muted (skips expired entries)."
-  def list_mutes(account_id) when is_integer(account_id) do
+  def list_mutes(account_id) when is_uuid(account_id) do
     now = DateTime.utc_now()
 
     Repo.all(
@@ -185,9 +187,9 @@ defmodule SukhiFedi.Addons.Moderation do
     {:ok, {reports, total}}
   end
 
-  @spec resolve_report(integer() | binary(), integer()) ::
+  @spec resolve_report(integer() | binary(), String.t()) ::
           {:ok, Report.t()} | {:error, :not_found}
-  def resolve_report(report_id, resolved_by_id) when is_integer(resolved_by_id) do
+  def resolve_report(report_id, resolved_by_id) when is_uuid(resolved_by_id) do
     case coerce_id(report_id) && Repo.get(Report, coerce_id(report_id)) do
       nil ->
         {:error, :not_found}
@@ -229,10 +231,10 @@ defmodule SukhiFedi.Addons.Moderation do
 
   # ── instance blocks ──────────────────────────────────────────────────────
 
-  @spec block_instance(String.t(), String.t(), String.t() | nil, integer()) ::
+  @spec block_instance(String.t(), String.t(), String.t() | nil, String.t()) ::
           {:ok, InstanceBlock.t()} | {:error, term()}
   def block_instance(domain, severity, reason, created_by_id)
-      when is_binary(domain) and is_binary(severity) and is_integer(created_by_id) do
+      when is_binary(domain) and is_binary(severity) and is_uuid(created_by_id) do
     changeset =
       Ecto.Changeset.cast(
         %InstanceBlock{},
@@ -273,9 +275,9 @@ defmodule SukhiFedi.Addons.Moderation do
     end
   end
 
-  @spec unblock_instance(String.t(), integer()) ::
+  @spec unblock_instance(String.t(), String.t()) ::
           {:ok, %{domain: String.t()}} | {:error, :not_found}
-  def unblock_instance(domain, by_id) when is_binary(domain) and is_integer(by_id) do
+  def unblock_instance(domain, by_id) when is_binary(domain) and is_uuid(by_id) do
     case Repo.get_by(InstanceBlock, domain: domain) do
       nil ->
         {:error, :not_found}
@@ -389,10 +391,10 @@ defmodule SukhiFedi.Addons.Moderation do
     end)
   end
 
-  @spec add_bubble_instance(String.t(), integer()) ::
+  @spec add_bubble_instance(String.t(), String.t()) ::
           {:ok, BubbleInstance.t()} | {:error, term()}
   def add_bubble_instance(domain, created_by_id)
-      when is_binary(domain) and is_integer(created_by_id) do
+      when is_binary(domain) and is_uuid(created_by_id) do
     changeset =
       Ecto.Changeset.cast(%BubbleInstance{}, %{domain: domain, created_by_id: created_by_id}, [
         :domain,
@@ -423,9 +425,9 @@ defmodule SukhiFedi.Addons.Moderation do
     end
   end
 
-  @spec remove_bubble_instance(String.t(), integer()) ::
+  @spec remove_bubble_instance(String.t(), String.t()) ::
           {:ok, %{domain: String.t()}} | {:error, :not_found}
-  def remove_bubble_instance(domain, by_id) when is_binary(domain) and is_integer(by_id) do
+  def remove_bubble_instance(domain, by_id) when is_binary(domain) and is_uuid(by_id) do
     case Repo.get_by(BubbleInstance, domain: domain) do
       nil ->
         {:error, :not_found}
@@ -515,10 +517,10 @@ defmodule SukhiFedi.Addons.Moderation do
 
   # ── account suspension ───────────────────────────────────────────────────
 
-  @spec suspend_account(integer() | binary(), integer(), String.t() | nil) ::
+  @spec suspend_account(binary(), String.t(), String.t() | nil) ::
           {:ok, Account.t()} | {:error, :not_found}
-  def suspend_account(account_id, suspended_by_id, reason) when is_integer(suspended_by_id) do
-    case coerce_id(account_id) && Accounts.get(coerce_id(account_id)) do
+  def suspend_account(account_id, suspended_by_id, reason) when is_uuid(suspended_by_id) do
+    case SukhiFedi.Coercion.parse_uuid(account_id) && Accounts.get(SukhiFedi.Coercion.parse_uuid(account_id)) do
       nil ->
         {:error, :not_found}
 
@@ -560,10 +562,10 @@ defmodule SukhiFedi.Addons.Moderation do
     end
   end
 
-  @spec unsuspend_account(integer() | binary(), integer()) ::
+  @spec unsuspend_account(binary(), String.t()) ::
           {:ok, Account.t()} | {:error, :not_found}
-  def unsuspend_account(account_id, by_id) when is_integer(by_id) do
-    case coerce_id(account_id) && Accounts.get(coerce_id(account_id)) do
+  def unsuspend_account(account_id, by_id) when is_uuid(by_id) do
+    case SukhiFedi.Coercion.parse_uuid(account_id) && Accounts.get(SukhiFedi.Coercion.parse_uuid(account_id)) do
       nil ->
         {:error, :not_found}
 

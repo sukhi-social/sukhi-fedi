@@ -8,6 +8,8 @@ defmodule SukhiFedi.Schema.FeedbackItem do
   have their own small caps. `account_id` is never cast from the request;
   the context sets it from the verified viewer.
   """
+
+  import SukhiShared.Uuid, only: [is_uuid: 1]
   use Ecto.Schema
   import Ecto.Changeset
 
@@ -18,15 +20,15 @@ defmodule SukhiFedi.Schema.FeedbackItem do
     field(:screen, :string)
     field(:lang, :string)
     field(:version, :string)
-    field(:account_id, :integer)
+    field(:account_id, :string)
     field(:handled_at, :utc_datetime)
-    field(:handled_by_id, :integer)
+    field(:handled_by_id, :string)
 
     timestamps(type: :utc_datetime, inserted_at: :created_at, updated_at: false)
   end
 
   @spec changeset(map(), integer() | nil) :: Ecto.Changeset.t()
-  def changeset(attrs, account_id) when is_nil(account_id) or is_integer(account_id) do
+  def changeset(attrs, account_id) when is_nil(account_id) or is_uuid(account_id) do
     %__MODULE__{account_id: account_id}
     |> cast(attrs, [:body, :screen, :lang, :version])
     |> update_change(:body, &String.trim/1)
@@ -38,8 +40,8 @@ defmodule SukhiFedi.Schema.FeedbackItem do
   end
 
   @doc "The handled-mark: who, and when."
-  @spec handled_changeset(%__MODULE__{}, integer()) :: Ecto.Changeset.t()
-  def handled_changeset(%__MODULE__{} = item, admin_id) when is_integer(admin_id) do
+  @spec handled_changeset(%__MODULE__{}, String.t()) :: Ecto.Changeset.t()
+  def handled_changeset(%__MODULE__{} = item, admin_id) when is_uuid(admin_id) do
     change(item,
       handled_at: DateTime.utc_now() |> DateTime.truncate(:second),
       handled_by_id: admin_id

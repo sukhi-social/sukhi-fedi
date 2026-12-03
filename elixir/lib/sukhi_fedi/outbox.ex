@@ -37,18 +37,23 @@ defmodule SukhiFedi.Outbox do
   alias Ecto.Multi
 
   @doc """
-  The rows after `cursor` (an outbox id), oldest first, at most `limit` of
-  them — for a reader that follows the outbox by id.
+  The rows after `cursor` (an outbox id, or `nil` for the start), oldest
+  first, at most `limit` of them — for a reader that follows the outbox by
+  id. Ids are UUIDv7, made monotonic, so their order is the order of writing.
   """
-  @spec after_id(integer(), pos_integer()) :: [OutboxEvent.t()]
-  def after_id(cursor, limit) when is_integer(cursor) and is_integer(limit) do
+  @spec after_id(Ecto.UUID.t() | nil, pos_integer()) :: [OutboxEvent.t()]
+  def after_id(nil, limit) when is_integer(limit) do
+    AccountRepo.all(from(o in OutboxEvent, order_by: o.id, limit: ^limit))
+  end
+
+  def after_id(cursor, limit) when is_binary(cursor) and is_integer(limit) do
     AccountRepo.all(from(o in OutboxEvent, where: o.id > ^cursor, order_by: o.id, limit: ^limit))
   end
 
-  @doc "The newest outbox id, or `0` when there is none."
-  @spec last_id() :: non_neg_integer()
-  def last_id do
-    AccountRepo.one(from(o in OutboxEvent, select: max(o.id))) || 0
+  @doc "How many rows the outbox has had (rows are never deleted)."
+  @spec count() :: non_neg_integer()
+  def count do
+    AccountRepo.aggregate(OutboxEvent, :count)
   end
 
   @doc "How many rows are still `pending` (not yet handed to a dispatch job)."

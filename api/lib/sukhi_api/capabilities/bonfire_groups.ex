@@ -38,13 +38,13 @@ defmodule SukhiApi.Capabilities.BonfireGroups do
     id = req[:path_params]["id"]
 
     with %{} = v <- viewer,
-         {:ok, group_id} <- parse_int(id),
+         {:ok, group_id} <- parse_uuid(id),
          :ok <- change(fun, v, group_id),
          {:ok, [rel | _]} <- GatewayRpc.run(SukhiFedi.Social, :list_relationships, [v, [group_id]]) do
       ok(200, MastodonRelationship.render(rel))
     else
       nil -> ok(403, %{error: "this endpoint requires a user-bound token"})
-      {:error, :bad_int} -> ok(400, %{error: "invalid_id"})
+      {:error, :bad_id} -> ok(400, %{error: "invalid_id"})
       {:error, :not_found} -> ok(404, %{error: "group_not_found"})
       {:error, :not_remote} -> ok(422, %{error: "not a remote group"})
       {:error, reason} -> ok(422, %{error: inspect(reason)})
@@ -70,15 +70,12 @@ defmodule SukhiApi.Capabilities.BonfireGroups do
     end
   end
 
-  defp parse_int(s) when is_binary(s) do
-    case Integer.parse(s) do
-      {n, ""} -> {:ok, n}
-      _ -> {:error, :bad_int}
+  defp parse_uuid(s) do
+    case SukhiShared.Uuid.cast(s) do
+      {:ok, id} -> {:ok, id}
+      :error -> {:error, :bad_id}
     end
   end
-
-  defp parse_int(n) when is_integer(n), do: {:ok, n}
-  defp parse_int(_), do: {:error, :bad_int}
 
   defp ok(status, body) do
     {:ok,

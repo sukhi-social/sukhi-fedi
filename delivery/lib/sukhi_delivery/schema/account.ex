@@ -8,6 +8,8 @@ defmodule SukhiDelivery.Schema.Account do
 
   use Ecto.Schema
 
+  @primary_key {:id, Ecto.UUID, autogenerate: false}
+
   schema "accounts" do
     field :username, :string
     field :display_name, :string

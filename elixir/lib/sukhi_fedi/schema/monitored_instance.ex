@@ -15,7 +15,7 @@ defmodule SukhiFedi.Schema.MonitoredInstance do
     field(:consecutive_failures, :integer, default: 0)
     field(:inactive, :boolean, default: false)
 
-    belongs_to(:actor, SukhiFedi.Schema.Account, foreign_key: :actor_id)
+    belongs_to(:actor, SukhiFedi.Schema.Account, foreign_key: :actor_id, type: :string)
 
     timestamps(type: :utc_datetime_usec)
   end

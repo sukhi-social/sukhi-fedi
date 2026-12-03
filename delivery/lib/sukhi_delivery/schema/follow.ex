@@ -4,7 +4,7 @@ defmodule SukhiDelivery.Schema.Follow do
 
   schema "follows" do
     field :follower_uri, :string
-    field :followee_id, :integer
+    field :followee_id, :string
     field :state, :string, default: "pending"
 
     timestamps(type: :utc_datetime, inserted_at: :created_at, updated_at: false)

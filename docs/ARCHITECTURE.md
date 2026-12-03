@@ -256,7 +256,7 @@ Migration `core/20260420000001_create_outbox.exs`:
 
 ```
 outbox(
-  id bigserial PRIMARY KEY,
+  id uuid PRIMARY KEY,             -- UUIDv7, made by the application (monotonic)
   aggregate_type text NOT NULL,    -- "note", "follow", …
   aggregate_id   text NOT NULL,
   subject        text NOT NULL,    -- e.g. "sns.outbox.note.created"

@@ -37,6 +37,8 @@ defmodule SukhiApi.Capabilities.FeedbackTest do
     end)
   end
 
+  @u42 "019a0000-0000-7000-8000-000000000042"
+
   defp account(id, admin?), do: %{id: id, username: "u#{id}", is_admin: admin?}
 
   defp as(account, scopes) do
@@ -81,12 +83,12 @@ defmodule SukhiApi.Capabilities.FeedbackTest do
 
     test "valid token: the account id is recorded" do
       Application.put_env(:sukhi_api, :fake_feedback, %{submit: {:ok, item(%{id: 1})}})
-      headers = as(account(42, false), ["read"])
+      headers = as(account(@u42, false), ["read"])
 
       {:ok, resp} = post_feedback(%{"body" => "hi"}, headers)
 
       assert resp.status == 202
-      assert_received {:rpc, :submit, [_attrs, 42]}
+      assert_received {:rpc, :submit, [_attrs, @u42]}
     end
 
     test "validation failure from the changeset is a 422 with an error" do

@@ -13,6 +13,8 @@ defmodule SukhiFedi.OAuth do
   `SukhiApi.GatewayRpc.call(SukhiFedi.OAuth, :fun, [args])`.
   """
 
+  import SukhiShared.Uuid, only: [is_uuid: 1]
+
   import Ecto.Query
 
   alias SukhiFedi.Accounts
@@ -222,7 +224,7 @@ defmodule SukhiFedi.OAuth do
     end
   end
 
-  defp admin?(id) when is_integer(id) do
+  defp admin?(id) when is_uuid(id) do
     case Accounts.get(id) do
       %{is_admin: true} -> true
       _ -> false
@@ -345,10 +347,10 @@ defmodule SukhiFedi.OAuth do
   the user into the timeline without a second redirect through
   `/oauth/authorize`.
   """
-  @spec issue_initial_token(integer(), integer(), String.t()) ::
+  @spec issue_initial_token(String.t(), String.t(), String.t()) ::
           {:ok, map()} | {:error, term()}
   def issue_initial_token(app_id, account_id, scopes)
-      when is_integer(app_id) and is_integer(account_id) and is_binary(scopes) do
+      when is_uuid(app_id) and is_uuid(account_id) and is_binary(scopes) do
     # Enforce the app's scope ceiling here too (the other grants already
     # do), so signup can't mint a token with scopes beyond what the app
     # registered.
@@ -372,8 +374,8 @@ defmodule SukhiFedi.OAuth do
   that an admin holds the ring — `revoke_account_tokens/1` plus a new
   mint is how the key turns (`LocalAccounts.rotate_bot_token/2`).
   """
-  @spec issue_bot_token(integer(), integer()) :: {:ok, map()}
-  def issue_bot_token(app_id, account_id) when is_integer(app_id) and is_integer(account_id) do
+  @spec issue_bot_token(String.t(), String.t()) :: {:ok, map()}
+  def issue_bot_token(app_id, account_id) when is_uuid(app_id) and is_uuid(account_id) do
     mint_token(app_id, account_id, "read write", refresh: false, expires: false)
   end
 
@@ -384,7 +386,7 @@ defmodule SukhiFedi.OAuth do
   """
   @spec issue_personal_token(integer(), integer(), pos_integer()) :: {:ok, map()}
   def issue_personal_token(app_id, account_id, ttl_seconds)
-      when is_integer(app_id) and is_integer(account_id) and is_integer(ttl_seconds) and
+      when is_uuid(app_id) and is_uuid(account_id) and is_integer(ttl_seconds) and
              ttl_seconds > 0 do
     mint_token(app_id, account_id, "read write", refresh: false, ttl: ttl_seconds)
   end
@@ -392,8 +394,8 @@ defmodule SukhiFedi.OAuth do
   @doc """
   Revoke every live token bound to an account. Returns how many turned.
   """
-  @spec revoke_account_tokens(integer()) :: non_neg_integer()
-  def revoke_account_tokens(account_id) when is_integer(account_id) do
+  @spec revoke_account_tokens(String.t()) :: non_neg_integer()
+  def revoke_account_tokens(account_id) when is_uuid(account_id) do
     {n, _} =
       from(t in OauthAccessToken, where: t.account_id == ^account_id and is_nil(t.revoked_at))
       |> AccountRepo.update_all(set: [revoked_at: utc_now()])

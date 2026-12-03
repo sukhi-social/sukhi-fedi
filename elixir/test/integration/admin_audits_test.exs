@@ -41,12 +41,12 @@ defmodule SukhiFedi.Integration.AdminAuditsTest do
   end
 
   test "audit rows cannot be deleted (append-only)" do
-    row = AccountRepo.insert!(AdminAudit.changeset(%{action: "t_del", admin_account_id: 1}))
+    row = AccountRepo.insert!(AdminAudit.changeset(%{action: "t_del", admin_account_id: "019a0000-0000-7000-8000-0000ffffffff"}))
     assert_raise Postgrex.Error, ~r/keeps its rows/, fn -> AccountRepo.delete(row) end
   end
 
   test "audit rows cannot be updated (append-only)" do
-    row = AccountRepo.insert!(AdminAudit.changeset(%{action: "t_upd", admin_account_id: 1}))
+    row = AccountRepo.insert!(AdminAudit.changeset(%{action: "t_upd", admin_account_id: "019a0000-0000-7000-8000-0000ffffffff"}))
 
     assert_raise Postgrex.Error, ~r/keeps its rows/, fn ->
       row |> Ecto.Changeset.change(%{reason: "tampered"}) |> AccountRepo.update()

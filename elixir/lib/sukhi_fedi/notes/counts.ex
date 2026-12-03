@@ -7,6 +7,8 @@ defmodule SukhiFedi.Notes.Counts do
   bulk variants.
   """
 
+  import SukhiShared.Uuid, only: [is_uuid: 1]
+
   import Ecto.Query
 
   alias SukhiFedi.Repo
@@ -117,7 +119,7 @@ defmodule SukhiFedi.Notes.Counts do
   Excludes the favourite emoji — those still flow through
   `favourites_count`/`favourited` to stay Mastodon-compatible.
   """
-  @spec reactions_for_notes([integer()], integer() | nil) :: %{
+  @spec reactions_for_notes([integer()], Ecto.UUID.t() | nil) :: %{
           integer() => [%{name: String.t(), count: non_neg_integer(), me: boolean()}]
         }
   def reactions_for_notes(note_ids, viewer_id \\ nil)
@@ -137,7 +139,7 @@ defmodule SukhiFedi.Notes.Counts do
         nil ->
           MapSet.new()
 
-        id when is_integer(id) ->
+        id when is_uuid(id) ->
           from(r in Reaction,
             where:
               r.note_id in ^note_ids and r.account_id == ^id and r.emoji != ^@favourite_emoji,
@@ -184,7 +186,7 @@ defmodule SukhiFedi.Notes.Counts do
   def viewer_flags(nil, _note_id),
     do: %{favourited: false, reblogged: false, bookmarked: false, pinned: false}
 
-  def viewer_flags(account_id, note_id) when is_integer(account_id) and is_integer(note_id) do
+  def viewer_flags(account_id, note_id) when is_uuid(account_id) and is_integer(note_id) do
     %{
       favourited:
         Repo.exists?(
@@ -226,7 +228,7 @@ defmodule SukhiFedi.Notes.Counts do
     end)
   end
 
-  def viewer_flags_many(account_id, note_ids) when is_integer(account_id) and is_list(note_ids) do
+  def viewer_flags_many(account_id, note_ids) when is_uuid(account_id) and is_list(note_ids) do
     fav =
       from(r in Reaction,
         where:

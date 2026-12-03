@@ -12,10 +12,13 @@ defmodule SukhiFedi.Schema.AdminAudit do
   use Ecto.Schema
   import Ecto.Changeset
 
+  @primary_key {:id, Ecto.UUID, autogenerate: [version: 7, precision: :monotonic]}
+  @foreign_key_type Ecto.UUID
+
   schema "admin_audits" do
     field(:action, :string)
-    field(:admin_account_id, :integer)
-    field(:target_account_id, :integer)
+    field(:admin_account_id, Ecto.UUID)
+    field(:target_account_id, Ecto.UUID)
     field(:target_domain, :string)
     field(:reason, :string)
     field(:metadata, :map, default: %{})

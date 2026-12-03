@@ -7,7 +7,7 @@ defmodule SukhiDelivery.Schema.PushSubscription do
   use Ecto.Schema
 
   schema "push_subscriptions" do
-    field(:account_id, :integer)
+    field(:account_id, :string)
     field(:endpoint, :string)
     field(:p256dh_key, :string)
     field(:auth_key, :string)

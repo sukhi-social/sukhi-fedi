@@ -13,7 +13,7 @@ defmodule SukhiFedi.Schema.FollowInvite do
   hosi_unique(:code)
 
   schema "follow_invites" do
-    field(:account_id, :integer)
+    field(:account_id, :string)
     field(:code, :string)
 
     timestamps(type: :utc_datetime, inserted_at: :created_at, updated_at: false)

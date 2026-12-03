@@ -94,9 +94,9 @@ defmodule SukhiFedi.Web.Admin.UsersController do
   end
 
   defp find_local(id) do
-    case Integer.parse(to_string(id)) do
-      {n, ""} ->
-        case Accounts.get(n) do
+    case SukhiShared.Uuid.cast(id) do
+      {:ok, id} ->
+        case Accounts.get(id) do
           %Account{domain: nil} = a -> {:ok, a}
           _ -> :error
         end

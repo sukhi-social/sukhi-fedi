@@ -7,8 +7,8 @@ defmodule SukhiFedi.Schema.Mute do
   hosi_unique([:account_id, :target_id], name: "mutes_account_id_target_id_index")
 
   schema "mutes" do
-    belongs_to(:account, SukhiFedi.Schema.Account)
-    belongs_to(:target, SukhiFedi.Schema.Account)
+    belongs_to(:account, SukhiFedi.Schema.Account, type: :string)
+    belongs_to(:target, SukhiFedi.Schema.Account, type: :string)
     field(:expires_at, :utc_datetime)
     timestamps()
   end

@@ -22,6 +22,8 @@ defmodule SukhiFedi.Announcements do
   `published_at` is honest.
   """
 
+  import SukhiShared.Uuid, only: [is_uuid: 1]
+
   import Ecto.Query
 
   alias SukhiFedi.Repo
@@ -35,8 +37,8 @@ defmodule SukhiFedi.Announcements do
   it. "Active" = published and inside its optional `starts_at`..`ends_at`
   window.
   """
-  @spec active_for(integer()) :: [{Announcement.t(), boolean()}]
-  def active_for(viewer_id) when is_integer(viewer_id) do
+  @spec active_for(String.t()) :: [{Announcement.t(), boolean()}]
+  def active_for(viewer_id) when is_uuid(viewer_id) do
     now = DateTime.utc_now() |> DateTime.truncate(:second)
 
     announcements =
@@ -69,8 +71,8 @@ defmodule SukhiFedi.Announcements do
   `{:error, :not_found}` for an announcement that isn't active, so a
   reader can't probe drafts.
   """
-  @spec dismiss(integer(), integer() | String.t()) :: :ok | {:error, :not_found}
-  def dismiss(viewer_id, id) when is_integer(viewer_id) do
+  @spec dismiss(String.t(), integer() | String.t()) :: :ok | {:error, :not_found}
+  def dismiss(viewer_id, id) when is_uuid(viewer_id) do
     with {:ok, ann} <- fetch_active(viewer_id, id) do
       %AnnouncementDismissal{}
       |> AnnouncementDismissal.changeset(%{announcement_id: ann.id, account_id: viewer_id})

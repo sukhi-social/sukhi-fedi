@@ -7,6 +7,8 @@ defmodule SukhiFedi.Notes.Interactions do
   transaction as the row change.
   """
 
+  import SukhiShared.Uuid, only: [is_uuid: 1]
+
   import Ecto.Query
 
   alias Ecto.Multi
@@ -33,7 +35,7 @@ defmodule SukhiFedi.Notes.Interactions do
           {:ok, Note.t()} | {:error, :not_found}
   def favourite(%Account{id: aid}, note_id), do: favourite(aid, note_id)
 
-  def favourite(account_id, note_id) when is_integer(account_id) do
+  def favourite(account_id, note_id) when is_uuid(account_id) do
     with_visible_note(account_id, note_id, fn note ->
       case Repo.get_by(Reaction,
              account_id: account_id,
@@ -93,7 +95,7 @@ defmodule SukhiFedi.Notes.Interactions do
           {:ok, Note.t()} | {:error, :not_found}
   def unfavourite(%Account{id: aid}, note_id), do: unfavourite(aid, note_id)
 
-  def unfavourite(account_id, note_id) when is_integer(account_id) do
+  def unfavourite(account_id, note_id) when is_uuid(account_id) do
     with_loaded_note(note_id, fn note ->
       case Repo.get_by(Reaction,
              account_id: account_id,
@@ -146,7 +148,7 @@ defmodule SukhiFedi.Notes.Interactions do
   def react(%Account{id: aid}, note_id, emoji), do: react(aid, note_id, emoji)
 
   def react(account_id, note_id, emoji)
-      when is_integer(account_id) and is_binary(emoji) do
+      when is_uuid(account_id) and is_binary(emoji) do
     with_visible_note(account_id, note_id, fn note ->
       case Repo.get_by(Reaction, account_id: account_id, note_id: note.id, emoji: emoji) do
         %Reaction{} ->
@@ -203,7 +205,7 @@ defmodule SukhiFedi.Notes.Interactions do
   def unreact(account, note_id, emoji \\ nil)
   def unreact(%Account{id: aid}, note_id, emoji), do: unreact(aid, note_id, emoji)
 
-  def unreact(account_id, note_id, emoji) when is_integer(account_id) do
+  def unreact(account_id, note_id, emoji) when is_uuid(account_id) do
     with_loaded_note(note_id, fn note ->
       reaction =
         if is_binary(emoji) and emoji != "" do
@@ -254,7 +256,7 @@ defmodule SukhiFedi.Notes.Interactions do
           {:ok, Note.t()} | {:error, :not_found}
   def reblog(%Account{id: aid}, note_id), do: reblog(aid, note_id)
 
-  def reblog(account_id, note_id) when is_integer(account_id) do
+  def reblog(account_id, note_id) when is_uuid(account_id) do
     with_visible_note(account_id, note_id, fn note ->
       case Repo.get_by(Boost, account_id: account_id, note_id: note.id) do
         %Boost{} ->
@@ -305,7 +307,7 @@ defmodule SukhiFedi.Notes.Interactions do
           {:ok, Note.t()} | {:error, :not_found}
   def unreblog(%Account{id: aid}, note_id), do: unreblog(aid, note_id)
 
-  def unreblog(account_id, note_id) when is_integer(account_id) do
+  def unreblog(account_id, note_id) when is_uuid(account_id) do
     with_loaded_note(note_id, fn note ->
       case Repo.get_by(Boost, account_id: account_id, note_id: note.id) do
         nil ->
@@ -343,7 +345,7 @@ defmodule SukhiFedi.Notes.Interactions do
           {:ok, Note.t()} | {:error, :not_found}
   def bookmark(%Account{id: aid}, note_id), do: bookmark(aid, note_id)
 
-  def bookmark(account_id, note_id) when is_integer(account_id) do
+  def bookmark(account_id, note_id) when is_uuid(account_id) do
     with_visible_note(account_id, note_id, fn note ->
       _ =
         %Bookmark{account_id: account_id, note_id: note.id}
@@ -357,7 +359,7 @@ defmodule SukhiFedi.Notes.Interactions do
           {:ok, Note.t()} | {:error, :not_found}
   def unbookmark(%Account{id: aid}, note_id), do: unbookmark(aid, note_id)
 
-  def unbookmark(account_id, note_id) when is_integer(account_id) do
+  def unbookmark(account_id, note_id) when is_uuid(account_id) do
     with_loaded_note(note_id, fn note ->
       _ =
         Repo.delete_all(
@@ -377,7 +379,7 @@ defmodule SukhiFedi.Notes.Interactions do
           {:ok, Note.t()} | {:error, :not_found | :forbidden}
   def pin(%Account{id: aid}, note_id), do: pin(aid, note_id)
 
-  def pin(account_id, note_id) when is_integer(account_id) do
+  def pin(account_id, note_id) when is_uuid(account_id) do
     case load_owned_note(account_id, note_id) do
       {:error, e} ->
         {:error, e}
@@ -420,7 +422,7 @@ defmodule SukhiFedi.Notes.Interactions do
           {:ok, Note.t()} | {:error, :not_found | :forbidden}
   def unpin(%Account{id: aid}, note_id), do: unpin(aid, note_id)
 
-  def unpin(account_id, note_id) when is_integer(account_id) do
+  def unpin(account_id, note_id) when is_uuid(account_id) do
     case load_owned_note(account_id, note_id) do
       {:error, e} ->
         {:error, e}
@@ -463,7 +465,7 @@ defmodule SukhiFedi.Notes.Interactions do
   @spec list_bookmarks(Account.t() | integer(), keyword() | map()) :: [Note.t()]
   def list_bookmarks(%Account{id: aid}, opts), do: list_bookmarks(aid, opts)
 
-  def list_bookmarks(account_id, opts) when is_integer(account_id) do
+  def list_bookmarks(account_id, opts) when is_uuid(account_id) do
     opts = normalize_kv(opts)
     limit = clamp_limit(Map.get(opts, :limit, 20))
 
@@ -484,7 +486,7 @@ defmodule SukhiFedi.Notes.Interactions do
   @spec list_favourites(Account.t() | integer(), keyword() | map()) :: [Note.t()]
   def list_favourites(%Account{id: aid}, opts), do: list_favourites(aid, opts)
 
-  def list_favourites(account_id, opts) when is_integer(account_id) do
+  def list_favourites(account_id, opts) when is_uuid(account_id) do
     opts = normalize_kv(opts)
     limit = clamp_limit(Map.get(opts, :limit, 20))
 

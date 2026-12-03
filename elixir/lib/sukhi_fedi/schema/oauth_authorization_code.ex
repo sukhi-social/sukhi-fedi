@@ -3,6 +3,9 @@ defmodule SukhiFedi.Schema.OauthAuthorizationCode do
   use Ecto.Schema
   import Ecto.Changeset
 
+  @primary_key {:id, Ecto.UUID, autogenerate: [version: 7, precision: :monotonic]}
+  @foreign_key_type Ecto.UUID
+
   schema "oauth_authorization_codes" do
     field(:code_hash, :string)
     field(:redirect_uri, :string)

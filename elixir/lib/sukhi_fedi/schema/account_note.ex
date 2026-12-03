@@ -13,8 +13,8 @@ defmodule SukhiFedi.Schema.AccountNote do
   )
 
   schema "account_notes" do
-    field(:author_account_id, :integer)
-    field(:target_account_id, :integer)
+    field(:author_account_id, :string)
+    field(:target_account_id, :string)
     field(:comment, :string, default: "")
     timestamps()
   end

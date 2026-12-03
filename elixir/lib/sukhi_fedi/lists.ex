@@ -20,6 +20,8 @@ defmodule SukhiFedi.Lists do
   belongs to someone else" so we don't leak existence.
   """
 
+  import SukhiShared.Uuid, only: [is_uuid: 1]
+
   alias SukhiFedi.Schema.ListAccount
   import Ecto.Query
 
@@ -28,8 +30,8 @@ defmodule SukhiFedi.Lists do
 
   # ── lists CRUD ──────────────────────────────────────────────────────────
 
-  @spec list_for(integer()) :: [List.t()]
-  def list_for(viewer_id) when is_integer(viewer_id) do
+  @spec list_for(String.t()) :: [List.t()]
+  def list_for(viewer_id) when is_uuid(viewer_id) do
     Repo.all(from l in List, where: l.account_id == ^viewer_id, order_by: [asc: l.id])
   end
 
@@ -47,8 +49,8 @@ defmodule SukhiFedi.Lists do
     end
   end
 
-  @spec create(integer(), map()) :: {:ok, List.t()} | {:error, Ecto.Changeset.t()}
-  def create(viewer_id, attrs) when is_integer(viewer_id) do
+  @spec create(String.t(), map()) :: {:ok, List.t()} | {:error, Ecto.Changeset.t()}
+  def create(viewer_id, attrs) when is_uuid(viewer_id) do
     attrs =
       attrs
       |> Map.new(fn {k, v} -> {to_string(k), v} end)
@@ -107,11 +109,11 @@ defmodule SukhiFedi.Lists do
   violate the `list_accounts.account_id` FK otherwise. This never
   follows anyone; following stays a separate, explicit action.
   """
-  @spec add_accounts(integer(), integer() | String.t(), [integer() | String.t()]) ::
+  @spec add_accounts(String.t(), integer() | String.t(), [String.t()]) ::
           :ok | {:error, :not_found}
   def add_accounts(viewer_id, id, account_ids) do
     with {:ok, %List{id: lid}} <- get(viewer_id, id) do
-      ids = Enum.map(account_ids, &SukhiFedi.Coercion.parse_id/1) |> Enum.reject(&is_nil/1)
+      ids = Enum.map(account_ids, &SukhiFedi.Coercion.parse_uuid/1) |> Enum.reject(&is_nil/1)
       existing = AccountRepo.all(from a in Account, where: a.id in ^ids, select: a.id)
 
       rows = Enum.map(existing, fn aid -> %{list_id: lid, account_id: aid} end)
@@ -125,11 +127,11 @@ defmodule SukhiFedi.Lists do
     end
   end
 
-  @spec remove_accounts(integer(), integer() | String.t(), [integer() | String.t()]) ::
+  @spec remove_accounts(String.t(), integer() | String.t(), [String.t()]) ::
           :ok | {:error, :not_found}
   def remove_accounts(viewer_id, id, account_ids) do
     with {:ok, %List{id: lid}} <- get(viewer_id, id) do
-      ids = Enum.map(account_ids, &SukhiFedi.Coercion.parse_id/1) |> Enum.reject(&is_nil/1)
+      ids = Enum.map(account_ids, &SukhiFedi.Coercion.parse_uuid/1) |> Enum.reject(&is_nil/1)
 
       Repo.delete_all(
         from la in ListAccount,
@@ -185,8 +187,8 @@ defmodule SukhiFedi.Lists do
   id is never included, so home can subtract this set freely. See
   `Timelines.home/2`.
   """
-  @spec excluded_account_ids(integer()) :: [integer()]
-  def excluded_account_ids(viewer_id) when is_integer(viewer_id) do
+  @spec excluded_account_ids(String.t()) :: [integer()]
+  def excluded_account_ids(viewer_id) when is_uuid(viewer_id) do
     Repo.all(
       from la in ListAccount,
         join: l in List,
@@ -205,14 +207,14 @@ defmodule SukhiFedi.Lists do
   applied directly in SQL by `Timelines.home/2` (it varies per list), so it
   isn't returned here. Used by `Timelines.home/2`.
   """
-  @spec home_filter_members(integer()) :: %{
+  @spec home_filter_members(String.t()) :: %{
           only_media: [integer()],
           hide_boosts: [integer()],
           hide_sensitive: [integer()],
           hide_replies: [integer()],
           replies_to_me: [integer()]
         }
-  def home_filter_members(viewer_id) when is_integer(viewer_id) do
+  def home_filter_members(viewer_id) when is_uuid(viewer_id) do
     rows =
       Repo.all(
         from la in ListAccount,
@@ -241,8 +243,8 @@ defmodule SukhiFedi.Lists do
   keyword filter, `{member_account_ids, keyword}`. Home narrows those members'
   posts to ones that match. Most viewers have none, and then the result is `[]`.
   """
-  @spec keyword_gates(integer()) :: [{[integer()], String.t()}]
-  def keyword_gates(viewer_id) when is_integer(viewer_id) do
+  @spec keyword_gates(String.t()) :: [{[integer()], String.t()}]
+  def keyword_gates(viewer_id) when is_uuid(viewer_id) do
     lists =
       Repo.all(
         from l in List,

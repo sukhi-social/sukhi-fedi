@@ -1,10 +1,10 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 defmodule SukhiApi.Views.Id do
   @moduledoc """
-  Mastodon serializes ids as opaque strings. We use bigserial integers
-  internally and emit them as their decimal string. Wrapping the cast
-  in this single function lets a future snowflake migration land as a
-  one-line change here.
+  Mastodon serializes ids as opaque strings. A store record has an
+  integer id, emitted as its decimal string; an account (a PostgreSQL
+  row) has a UUIDv7, emitted as it is. Wrapping the cast in this single
+  function lets a future change of the shown form land here.
   """
 
   @spec encode(integer() | binary() | nil) :: String.t() | nil

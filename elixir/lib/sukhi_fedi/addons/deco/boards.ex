@@ -16,6 +16,8 @@ defmodule SukhiFedi.Addons.Deco.Boards do
   `get_actor_record/1` が `:not_found` を返す。
   """
 
+  import SukhiShared.Uuid, only: [is_uuid: 1]
+
   alias SukhiFedi.Schema.NoteTag
   import Ecto.Query
 
@@ -291,7 +293,7 @@ defmodule SukhiFedi.Addons.Deco.Boards do
           {:ok, map()} | {:error, {:validation, map()}}
   def create_deco(%Account{id: aid}, attrs), do: create_deco(aid, attrs)
 
-  def create_deco(account_id, attrs) when is_integer(account_id) do
+  def create_deco(account_id, attrs) when is_uuid(account_id) do
     attrs = stringify(attrs)
 
     # 鍵は表札のある板だけが持つ。表札を出さない板は actor として

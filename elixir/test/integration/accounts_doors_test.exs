@@ -22,10 +22,10 @@ defmodule SukhiFedi.Integration.AccountsDoorsTest do
 
     assert %Account{username: "alice"} = got = Accounts.get(a.id)
     assert got.id == a.id
-    assert Accounts.get(a.id + 1000) == nil
+    assert Accounts.get("019a0000-0000-7000-8000-0000ffffffff") == nil
 
     assert %Account{username: "alice"} = Accounts.get!(a.id)
-    assert_raise Ecto.NoResultsError, fn -> Accounts.get!(a.id + 1000) end
+    assert_raise Ecto.NoResultsError, fn -> Accounts.get!("019a0000-0000-7000-8000-0000ffffffff") end
   end
 
   test "by_actor_uri/1 finds the account that stores that actor URI" do

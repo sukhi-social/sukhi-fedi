@@ -25,7 +25,7 @@ defmodule SukhiFedi.Schema.List do
     # Replies handling: "all" (no constraint), "hide" (drop replies),
     # "to_me" (admit a reply only if it answers a post on this server).
     field(:filter_replies, :string, default: "all")
-    belongs_to(:account, SukhiFedi.Schema.Account)
+    belongs_to(:account, SukhiFedi.Schema.Account, type: :string)
 
     many_to_many(:accounts, SukhiFedi.Schema.Account, join_through: ListAccount)
 

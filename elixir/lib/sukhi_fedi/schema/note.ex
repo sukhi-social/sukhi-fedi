@@ -55,7 +55,7 @@ defmodule SukhiFedi.Schema.Note do
     # the reply parent resolved to a local row, and the quoted note (with
     # its account preloaded) for a nested-Status `quote` render.
     field(:in_reply_to_id, :integer, virtual: true)
-    field(:in_reply_to_account_id, :integer, virtual: true)
+    field(:in_reply_to_account_id, :string, virtual: true)
     field(:quoted_note, :map, virtual: true)
     # Virtual, populated by `Notes.with_refs/2` when the note owns a poll:
     # the `Polls.get_with_results/2` map, ready for `MastodonPoll.render/1`.
@@ -64,7 +64,7 @@ defmodule SukhiFedi.Schema.Note do
     # `audience`, when that group actor is known here.
     field(:group_account, :map, virtual: true)
 
-    belongs_to(:account, SukhiFedi.Schema.Account)
+    belongs_to(:account, SukhiFedi.Schema.Account, type: :string)
     many_to_many(:media, SukhiFedi.Schema.Media, join_through: NoteMedia)
     many_to_many(:tags, SukhiFedi.Schema.Tag, join_through: NoteTag)
     has_one(:poll, SukhiFedi.Schema.Poll)

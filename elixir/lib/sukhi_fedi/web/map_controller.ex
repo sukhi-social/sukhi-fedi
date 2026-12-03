@@ -77,11 +77,11 @@ defmodule SukhiFedi.Web.MapController do
     Enum.map(domains, fn d -> %{domain: d, notes_24h: Map.get(counts, d, 0)} end)
   end
 
-  # 連合線。`seq` は outbox 表の通し番号、`held` はまだ渡していない行
+  # 連合線。`seq` は outbox 表の行の数（行は消さないので通し番号と同じ）、`held` はまだ渡していない行
   # （ふだんは 0 ── Relay が NOTIFY で即つかむ）。数字が取れないときは
   # nil のまま返す＝ページ側はその線を「運転見合わせ」にする。
   defp outbox_state do
-    %{seq: Outbox.last_id(), held: Outbox.pending_count()}
+    %{seq: Outbox.count(), held: Outbox.pending_count()}
   rescue
     _ -> nil
   end
