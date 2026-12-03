@@ -15,7 +15,7 @@ defmodule SukhiFedi.Schema.Relay do
     # Follow's activity id — both needed to build the matching Undo.
     field(:follow_actor_uri, :string)
     field(:follow_activity_id, :string)
-    belongs_to(:created_by, SukhiFedi.Schema.Account)
+    belongs_to(:created_by, SukhiFedi.Schema.Account, type: :string)
 
     timestamps(type: :utc_datetime)
   end

@@ -5,6 +5,8 @@ defmodule SukhiFedi.Accounts do
   `SukhiApi.GatewayRpc.call(SukhiFedi.Accounts, :fun, [args])`.
   """
 
+  import SukhiShared.Uuid, only: [is_uuid: 1]
+
   import Ecto.Query
 
   alias Ecto.Multi
@@ -185,21 +187,12 @@ defmodule SukhiFedi.Accounts do
   @doc """
   Fetch by id. Returns `{:ok, account}` or `{:error, :not_found}`.
   """
-  @spec get_account(integer() | binary()) :: {:ok, Account.t()} | {:error, :not_found}
+  @spec get_account(binary()) :: {:ok, Account.t()} | {:error, :not_found}
   def get_account(id) do
     id =
-      cond do
-        is_integer(id) ->
-          id
-
-        is_binary(id) ->
-          case Integer.parse(id) do
-            {n, ""} -> n
-            _ -> nil
-          end
-
-        true ->
-          nil
+      case SukhiShared.Uuid.cast(id) do
+        {:ok, id} -> id
+        :error -> nil
       end
 
     case id && get(id) do
@@ -297,12 +290,12 @@ defmodule SukhiFedi.Accounts do
   Counters table or trigger-maintained aggregate becomes worth the
   complexity.
   """
-  @spec counts_for(integer()) :: %{
+  @spec counts_for(String.t()) :: %{
           followers: integer(),
           following: integer(),
           statuses: integer()
         }
-  def counts_for(account_id) when is_integer(account_id) do
+  def counts_for(account_id) when is_uuid(account_id) do
     HotCache.fetch({:counts, account_id}, HotCache.ttl(:account_counts), fn ->
         actor_uri = local_actor_uri(account_id)
 
@@ -360,7 +353,7 @@ defmodule SukhiFedi.Accounts do
     do_update(account, attrs)
   end
 
-  def update_credentials(account_id, attrs) when is_integer(account_id) do
+  def update_credentials(account_id, attrs) when is_uuid(account_id) do
     case get(account_id) do
       nil -> {:error, :not_found}
       a -> do_update(a, attrs)
@@ -457,8 +450,16 @@ defmodule SukhiFedi.Accounts do
   Returns `{:ok, %OutboxEvent{}}` on success, `{:error, :not_found}` if
   the username isn't local.
   """
-  @spec broadcast_actor_update(String.t() | integer()) ::
+  @spec broadcast_actor_update(String.t()) ::
           {:ok, SukhiFedi.Schema.OutboxEvent.t()} | {:error, :not_found | term()}
+  # an id first: a local username is at most 30 of [a-z0-9_], never a UUID
+  def broadcast_actor_update(account_id) when is_uuid(account_id) do
+    case get(account_id) do
+      nil -> {:error, :not_found}
+      %Account{} = a -> emit_actor_updated(a)
+    end
+  end
+
   def broadcast_actor_update(username) when is_binary(username) do
     case by_local_username(username) do
       nil -> {:error, :not_found}
@@ -466,12 +467,6 @@ defmodule SukhiFedi.Accounts do
     end
   end
 
-  def broadcast_actor_update(account_id) when is_integer(account_id) do
-    case get(account_id) do
-      nil -> {:error, :not_found}
-      %Account{} = a -> emit_actor_updated(a)
-    end
-  end
 
   defp emit_actor_updated(%Account{id: id, username: username}) do
     Outbox.enqueue(
@@ -544,10 +539,10 @@ defmodule SukhiFedi.Accounts do
   `sns.outbox.admin.role_changed` so operator tooling and caches can react.
   `by_id` is the admin performing the change (recorded in the event payload).
   """
-  @spec set_admin(integer(), integer(), boolean()) ::
+  @spec set_admin(String.t(), String.t(), boolean()) ::
           {:ok, Account.t()} | {:error, :not_found}
   def set_admin(account_id, by_id, flag)
-      when is_integer(account_id) and is_integer(by_id) and is_boolean(flag) do
+      when is_uuid(account_id) and is_uuid(by_id) and is_boolean(flag) do
     case get(account_id) do
       nil ->
         {:error, :not_found}
@@ -593,9 +588,9 @@ defmodule SukhiFedi.Accounts do
   cleaned by `Account.changeset_roles/2`). Recorded in the audit trail with the
   resulting names. Remote accounts are refused: their roles are not ours.
   """
-  @spec set_roles(integer(), integer(), list()) ::
+  @spec set_roles(String.t(), String.t(), list()) ::
           {:ok, Account.t()} | {:error, :not_found}
-  def set_roles(account_id, by_id, rows) when is_integer(account_id) and is_integer(by_id) do
+  def set_roles(account_id, by_id, rows) when is_uuid(account_id) and is_uuid(by_id) do
     case get(account_id) do
       %Account{domain: nil} = account ->
         Multi.new()

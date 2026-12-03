@@ -12,6 +12,8 @@ defmodule SukhiFedi.Polls do
   for single-choice polls callers must pass exactly one option index.
   """
 
+  import SukhiShared.Uuid, only: [is_uuid: 1]
+
   import Ecto.Query
 
   alias Ecto.Multi
@@ -58,7 +60,7 @@ defmodule SukhiFedi.Polls do
       )
 
     voted_option_ids =
-      if is_integer(viewer_id), do: voted_options(pid, viewer_id), else: []
+      if is_uuid(viewer_id), do: voted_options(pid, viewer_id), else: []
 
     # A remote poll's authoritative tallies ride on the cached option/poll
     # counts (the origin owns the count of votes cast on every server); a
@@ -209,9 +211,9 @@ defmodule SukhiFedi.Polls do
 
   defp parse_end_time(_), do: nil
 
-  @spec vote(integer(), integer() | String.t(), [integer() | String.t()]) ::
+  @spec vote(String.t(), integer() | String.t(), [integer() | String.t()]) ::
           :ok | {:error, :not_found | :expired | :too_many_choices}
-  def vote(account_id, poll_id, choices) when is_integer(account_id) do
+  def vote(account_id, poll_id, choices) when is_uuid(account_id) do
     with pid when not is_nil(pid) <- SukhiFedi.Coercion.parse_id(poll_id),
          %Poll{} = poll <- Repo.get(Poll, pid),
          poll = Repo.preload(poll, :note),

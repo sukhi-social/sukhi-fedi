@@ -37,6 +37,8 @@ defmodule SukhiFedi.Translate do
   `media_attachments`), so any Mastodon client can read it.
   """
 
+  import SukhiShared.Uuid, only: [is_uuid: 1]
+
   alias SukhiFedi.Accounts
   alias SukhiFedi.{HotCache, HTML, Notes}
   alias SukhiFedi.Schema.Account
@@ -71,7 +73,7 @@ defmodule SukhiFedi.Translate do
           {:ok, map()} | {:error, reason()}
   def status(viewer, note_id, target, opts \\ [])
 
-  def status(%{id: viewer_id}, note_id, target, opts) when is_integer(viewer_id) do
+  def status(%{id: viewer_id}, note_id, target, opts) when is_uuid(viewer_id) do
     auto? = Keyword.get(opts, :auto, false) == true
     account = Accounts.get(viewer_id)
 

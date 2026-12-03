@@ -3,6 +3,9 @@ defmodule SukhiFedi.Schema.OauthApp do
   use Ecto.Schema
   import Ecto.Changeset
 
+  @primary_key {:id, Ecto.UUID, autogenerate: [version: 7, precision: :monotonic]}
+  @foreign_key_type Ecto.UUID
+
   schema "oauth_apps" do
     field(:client_id, :string)
     field(:client_secret_hash, :string)

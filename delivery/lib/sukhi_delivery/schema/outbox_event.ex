@@ -10,6 +10,8 @@ defmodule SukhiDelivery.Schema.OutboxEvent do
   use Ecto.Schema
   import Ecto.Changeset
 
+  @primary_key {:id, Ecto.UUID, autogenerate: [version: 7, precision: :monotonic]}
+
   schema "outbox" do
     field :aggregate_type, :string
     field :aggregate_id, :string

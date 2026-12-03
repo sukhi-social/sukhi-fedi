@@ -22,8 +22,8 @@ defmodule SukhiFedi.Schema.Notification do
     # every member's from_account (newest first), and the oldest member's id.
     field(:group, {:array, :any}, virtual: true)
     field(:cursor_id, :integer, virtual: true)
-    belongs_to(:account, Account)
-    belongs_to(:from_account, Account)
+    belongs_to(:account, Account, type: :string)
+    belongs_to(:from_account, Account, type: :string)
     belongs_to(:note, Note)
 
     timestamps(type: :utc_datetime, inserted_at: :created_at, updated_at: false)

@@ -244,6 +244,10 @@ defmodule SukhiApi.Capabilities.OAuthTest do
   # 頁はここに無い(front の仕事)。ここが答えるのは「何を見せるか」の決定だけ。
   @decide "/api/v1/sukhi/oauth/authorize"
 
+  @u1 "019a0000-0000-7000-8000-000000000001"
+  @u2 "019a0000-0000-7000-8000-000000000002"
+  @u999 "019a0000-0000-7000-8000-000000000999"
+
   defp decide(query, headers \\ []),
     do: Router.handle(%{method: "GET", path: @decide, query: query, headers: headers})
 
@@ -449,8 +453,8 @@ defmodule SukhiApi.Capabilities.OAuthTest do
 
     test "two live duplicate session_token cookies and nothing else → pick" do
       Application.put_env(:sukhi_api, :fake_sessions, %{
-        "tok_alice" => %{id: 1, username: "alice"},
-        "tok_bob" => %{id: 2, username: "bob"}
+        "tok_alice" => %{id: @u1, username: "alice"},
+        "tok_bob" => %{id: @u2, username: "bob"}
       })
 
       Application.put_env(:sukhi_api, :fake_oauth, %{
@@ -465,15 +469,15 @@ defmodule SukhiApi.Capabilities.OAuthTest do
 
       assert resp.status == 200
       assert %{"decision" => "pick", "accounts" => accounts} = body(resp)
-      assert Enum.sort_by(accounts, & &1["id"]) == [%{"id" => 1, "username" => "alice"}, %{"id" => 2, "username" => "bob"}]
+      assert Enum.sort_by(accounts, & &1["id"]) == [%{"id" => @u1, "username" => "alice"}, %{"id" => @u2, "username" => "bob"}]
     end
   end
 
   describe "GET /api/v1/sukhi/oauth/authorize with multiple accounts" do
     setup do
       Application.put_env(:sukhi_api, :fake_sessions, %{
-        "tok_alice" => %{id: 1, username: "alice"},
-        "tok_bob" => %{id: 2, username: "bob"}
+        "tok_alice" => %{id: @u1, username: "alice"},
+        "tok_bob" => %{id: @u2, username: "bob"}
       })
 
       Application.put_env(:sukhi_api, :fake_extra_tokens, %{"extras_ab" => ["tok_bob"]})
@@ -499,7 +503,7 @@ defmodule SukhiApi.Capabilities.OAuthTest do
     end
 
     test "choosing an account promotes it and goes straight to consent, cookies swapped" do
-      {:ok, resp} = decide(@two <> "&choose=2", @two_cookie)
+      {:ok, resp} = decide(@two <> "&choose=#{@u2}", @two_cookie)
 
       assert resp.status == 200
       assert %{"decision" => "consent", "app" => %{"name" => "TwoApp"}} = body(resp)
@@ -510,13 +514,13 @@ defmodule SukhiApi.Capabilities.OAuthTest do
     end
 
     test "choosing an unknown/stale id falls back to pick" do
-      {:ok, resp} = decide(@two <> "&choose=999", @two_cookie)
+      {:ok, resp} = decide(@two <> "&choose=#{@u999}", @two_cookie)
 
       assert resp.status == 200
       assert %{"decision" => "pick"} = body(resp)
     end
 
-    test "choose that is not a number is the same as one that is not there (no crash)" do
+    test "choose that is not an id is the same as one that is not there (no crash)" do
       {:ok, resp} = decide(@two <> "&choose=abc", @two_cookie)
 
       assert resp.status == 200

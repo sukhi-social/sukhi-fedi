@@ -20,8 +20,10 @@ defmodule SukhiDelivery.Outbox.Recipients do
   end
 
   @doc false
-  def parse_id(id) when is_integer(id), do: id
-  def parse_id(id) when is_binary(id), do: String.to_integer(id)
+  def parse_id(id) do
+    {:ok, id} = SukhiShared.Uuid.cast(id)
+    id
+  end
 
   # ── DB helpers ───────────────────────────────────────────────────────────
 
@@ -33,7 +35,7 @@ defmodule SukhiDelivery.Outbox.Recipients do
   # blanket-rescue — a DB exception bubbles to handle_event/2's try, which
   # returns :crashed (transient → backoff + retry, never an instant ACK).
   @doc false
-  def actor_for(account_id) when is_integer(account_id) or is_binary(account_id) do
+  def actor_for(account_id) when is_binary(account_id) do
     case safe_account_id(account_id) do
       nil ->
         nil
@@ -50,12 +52,10 @@ defmodule SukhiDelivery.Outbox.Recipients do
     end
   end
 
-  defp safe_account_id(id) when is_integer(id), do: id
-
-  defp safe_account_id(id) when is_binary(id) do
-    case Integer.parse(id) do
-      {n, ""} -> n
-      _ -> nil
+  defp safe_account_id(id) do
+    case SukhiShared.Uuid.cast(id) do
+      {:ok, id} -> id
+      :error -> nil
     end
   end
 

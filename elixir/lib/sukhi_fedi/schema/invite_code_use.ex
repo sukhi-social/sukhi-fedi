@@ -8,6 +8,9 @@ defmodule SukhiFedi.Schema.InviteCodeUse do
 
   use Ecto.Schema
 
+  @primary_key {:id, Ecto.UUID, autogenerate: [version: 7, precision: :monotonic]}
+  @foreign_key_type Ecto.UUID
+
   schema "invite_code_uses" do
     field(:used_at, :utc_datetime)
 

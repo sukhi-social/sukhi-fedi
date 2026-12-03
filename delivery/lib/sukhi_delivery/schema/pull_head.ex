@@ -7,7 +7,7 @@ defmodule SukhiDelivery.Schema.PullHead do
   use Ecto.Schema
 
   schema "pull_heads" do
-    field(:account_id, :integer)
+    field(:account_id, :string)
     field(:seq, :integer, default: 0)
     field(:pruned_through, :integer, default: 0)
   end

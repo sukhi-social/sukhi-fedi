@@ -6,6 +6,8 @@ defmodule SukhiFedi.Notes.Read do
   Mastodon Status render goes through.
   """
 
+  import SukhiShared.Uuid, only: [is_uuid: 1]
+
   import Ecto.Query
 
   alias SukhiFedi.Accounts
@@ -62,7 +64,7 @@ defmodule SukhiFedi.Notes.Read do
   def visible_to?(%Note{visibility: v} = note, viewer_id) do
     cond do
       v in SukhiFedi.Visibility.public_only() -> true
-      not is_integer(viewer_id) -> false
+      not is_uuid(viewer_id) -> false
       note.account_id == viewer_id -> true
       v == "followers" -> local_follower?(viewer_id, note.account_id)
       v == "direct" -> dm_participant?(note, viewer_id)
@@ -88,7 +90,7 @@ defmodule SukhiFedi.Notes.Read do
   def scope_profile_statuses(query, account_id, viewer_id) do
     followers_visible? =
       viewer_id == account_id or
-        (is_integer(viewer_id) and local_follower?(viewer_id, account_id))
+        (is_uuid(viewer_id) and local_follower?(viewer_id, account_id))
 
     allowed =
       if followers_visible?,

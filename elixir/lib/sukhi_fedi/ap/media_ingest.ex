@@ -13,6 +13,8 @@ defmodule SukhiFedi.AP.MediaIngest do
   media, so re-delivery and a re-run of the backfill won't duplicate.
   """
 
+  import SukhiShared.Uuid, only: [is_uuid: 1]
+
   alias SukhiFedi.Schema.NoteMedia
   import Ecto.Query
 
@@ -27,11 +29,11 @@ defmodule SukhiFedi.AP.MediaIngest do
   note already has media. Best-effort: a malformed item is skipped, not
   fatal. Returns `:ok`.
   """
-  @spec attach(integer(), integer(), term()) :: :ok
+  @spec attach(integer(), String.t(), term()) :: :ok
   def attach(note_id, account_id, %{} = one), do: attach(note_id, account_id, [one])
 
   def attach(note_id, account_id, attachments)
-      when is_list(attachments) and is_integer(note_id) and is_integer(account_id) do
+      when is_list(attachments) and is_integer(note_id) and is_uuid(account_id) do
     if attachments != [] and not has_media?(note_id) do
       media_ids =
         attachments

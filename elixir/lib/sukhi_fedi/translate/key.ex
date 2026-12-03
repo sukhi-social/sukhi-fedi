@@ -19,11 +19,13 @@ defmodule SukhiFedi.Translate.Key do
   never becomes a stored "key".
   """
 
+  import SukhiShared.Uuid, only: [is_uuid: 1]
+
   @aad "sukhi.translate.deepl_key.v1"
   @shape ~r/\A[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}(:fx)?\z/
 
-  @spec seal(String.t(), integer()) :: {:ok, binary(), String.t()} | :error
-  def seal(key, account_id) when is_binary(key) and is_integer(account_id) do
+  @spec seal(String.t(), String.t()) :: {:ok, binary(), String.t()} | :error
+  def seal(key, account_id) when is_binary(key) and is_uuid(account_id) do
     key = String.trim(key)
 
     if Regex.match?(@shape, key) do
@@ -37,8 +39,8 @@ defmodule SukhiFedi.Translate.Key do
 
   def seal(_key, _account_id), do: :error
 
-  @spec open(binary() | nil, integer()) :: {:ok, String.t()} | :error
-  def open(sealed, account_id) when is_binary(sealed) and is_integer(account_id) do
+  @spec open(binary() | nil, String.t()) :: {:ok, String.t()} | :error
+  def open(sealed, account_id) when is_binary(sealed) and is_uuid(account_id) do
     {secret, sign} = secrets()
 
     case Plug.Crypto.MessageEncryptor.decrypt(sealed, aad(account_id), secret, sign) do
@@ -52,7 +54,7 @@ defmodule SukhiFedi.Translate.Key do
   # The last four characters of the key proper (the Free plan's `:fx` is a suffix, not part of it).
   defp hint(key), do: key |> String.replace_suffix(":fx", "") |> String.slice(-4, 4)
 
-  defp aad(account_id), do: @aad <> ":" <> Integer.to_string(account_id)
+  defp aad(account_id), do: @aad <> ":" <> account_id
 
   defp secrets do
     base = Application.fetch_env!(:sukhi_fedi, :secret_key_base)

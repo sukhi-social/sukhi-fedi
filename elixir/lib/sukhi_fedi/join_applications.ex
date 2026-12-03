@@ -22,6 +22,8 @@ defmodule SukhiFedi.JoinApplications do
   table opens nothing.
   """
 
+  import SukhiShared.Uuid, only: [is_uuid: 1]
+
   import Ecto.Query
   require Logger
 
@@ -201,9 +203,9 @@ defmodule SukhiFedi.JoinApplications do
   wrote and their address are erased. If the mail does not go, nothing
   changes.
   """
-  @spec welcome(String.t(), String.t() | nil, integer(), DateTime.t()) ::
+  @spec welcome(String.t(), String.t() | nil, String.t(), DateTime.t()) ::
           {:ok, JoinApplication.t()} | {:error, :not_found | :send_failed | :too_long}
-  def welcome(receipt, note, by_id, now \\ DateTime.utc_now()) when is_integer(by_id) do
+  def welcome(receipt, note, by_id, now \\ DateTime.utc_now()) when is_uuid(by_id) do
     with {:ok, note} <- clean_line(note),
          {:ok, app} <- fetch_waiting(receipt) do
       key = secret()
@@ -228,9 +230,9 @@ defmodule SukhiFedi.JoinApplications do
   written), and then the application is deleted. If the mail does not go,
   the application stays.
   """
-  @spec decline(String.t(), String.t() | nil, integer()) ::
+  @spec decline(String.t(), String.t() | nil, String.t()) ::
           :ok | {:error, :not_found | :send_failed | :too_long}
-  def decline(receipt, reason, by_id) when is_integer(by_id) do
+  def decline(receipt, reason, by_id) when is_uuid(by_id) do
     with {:ok, reason} <- clean_line(reason),
          {:ok, app} <- fetch_waiting(receipt) do
       case Mail.decline(app.email, app.call_name, reason, app.lang) do

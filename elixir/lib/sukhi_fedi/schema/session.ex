@@ -2,6 +2,9 @@
 defmodule SukhiFedi.Schema.Session do
   use Ecto.Schema
 
+  @primary_key {:id, Ecto.UUID, autogenerate: [version: 7, precision: :monotonic]}
+  @foreign_key_type Ecto.UUID
+
   schema "sessions" do
     field(:token_hash, :string)
     field(:expires_at, :utc_datetime)

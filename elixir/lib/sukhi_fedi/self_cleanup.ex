@@ -27,6 +27,8 @@ defmodule SukhiFedi.SelfCleanup do
     * `:reason` — recorded on each ledger row.
   """
 
+  import SukhiShared.Uuid, only: [is_uuid: 1]
+
   import Ecto.Query
   require Logger
 
@@ -42,8 +44,8 @@ defmodule SukhiFedi.SelfCleanup do
   # holds, so a 768MB box never loads a whole history at once.
   @batch 50
 
-  @spec run(integer(), :dry_run | :execute, keyword()) :: map()
-  def run(account_id, mode \\ :dry_run, opts \\ []) when is_integer(account_id) do
+  @spec run(String.t(), :dry_run | :execute, keyword()) :: map()
+  def run(account_id, mode \\ :dry_run, opts \\ []) when is_uuid(account_id) do
     reason = opts[:reason]
     older_than_days = opts[:older_than_days] || 0
 

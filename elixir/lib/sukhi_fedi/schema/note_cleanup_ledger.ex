@@ -15,7 +15,7 @@ defmodule SukhiFedi.Schema.NoteCleanupLedger do
   hosi_unique(:note_id)
 
   schema "note_cleanup_ledger" do
-    field(:account_id, :integer)
+    field(:account_id, :string)
     field(:note_id, :integer)
     field(:note_created_at, :utc_datetime)
     field(:deleted_at, :utc_datetime)

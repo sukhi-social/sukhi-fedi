@@ -9,6 +9,8 @@ defmodule SukhiFedi.MapPeers do
   載せたくない、はあり得るし、その逆もある。
   """
 
+  import SukhiShared.Uuid, only: [is_uuid: 1]
+
   import Ecto.Query
 
   alias SukhiFedi.Repo
@@ -24,8 +26,8 @@ defmodule SukhiFedi.MapPeers do
     Repo.all(from(p in MapPeer, order_by: p.domain, select: p.domain))
   end
 
-  @spec add(String.t(), integer()) :: {:ok, %MapPeer{}} | {:error, term()}
-  def add(domain, created_by_id) when is_binary(domain) and is_integer(created_by_id) do
+  @spec add(String.t(), String.t()) :: {:ok, %MapPeer{}} | {:error, term()}
+  def add(domain, created_by_id) when is_binary(domain) and is_uuid(created_by_id) do
     %MapPeer{domain: domain, created_by_id: created_by_id}
     |> Repo.insert(on_conflict: :nothing, conflict_target: :domain)
   end

@@ -13,7 +13,7 @@ defmodule SukhiFedi.Schema.Bookmark do
   hosi_ref(:note_id, to: "notes", on_delete: :cascade, name: "bookmarks_note_id_fkey")
 
   schema "bookmarks" do
-    belongs_to(:account, SukhiFedi.Schema.Account)
+    belongs_to(:account, SukhiFedi.Schema.Account, type: :string)
     belongs_to(:note, SukhiFedi.Schema.Note)
     timestamps()
   end

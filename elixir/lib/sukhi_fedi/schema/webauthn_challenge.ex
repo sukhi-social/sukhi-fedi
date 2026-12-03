@@ -10,6 +10,9 @@ defmodule SukhiFedi.Schema.WebauthnChallenge do
   Rows are one-shot — consumed on use, swept by expiry.
   """
 
+  @primary_key {:id, Ecto.UUID, autogenerate: [version: 7, precision: :monotonic]}
+  @foreign_key_type Ecto.UUID
+
   schema "webauthn_challenges" do
     field(:ref, :string)
     field(:purpose, :string)

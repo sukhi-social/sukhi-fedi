@@ -37,6 +37,8 @@ defmodule SukhiFedi.DeliveryStatus do
   it is read from are pruned and an old post has nothing to say.
   """
 
+  import SukhiShared.Uuid, only: [is_uuid: 1]
+
   alias SukhiFedi.Schema.Note
   import Ecto.Query
 
@@ -73,7 +75,7 @@ defmodule SukhiFedi.DeliveryStatus do
   def for_own_notes(nil, _note_ids, _now), do: %{}
   def for_own_notes(_account_id, [], _now), do: %{}
 
-  def for_own_notes(account_id, note_ids, now) when is_integer(account_id) do
+  def for_own_notes(account_id, note_ids, now) when is_uuid(account_id) do
     since = DateTime.add(now, -@window_days * 86_400, :second)
 
     notes =

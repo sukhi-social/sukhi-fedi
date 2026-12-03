@@ -11,7 +11,7 @@ defmodule SukhiFedi.Schema.ScheduledStatus do
   # only guards the envelope.
 
   schema "scheduled_statuses" do
-    field(:account_id, :integer)
+    field(:account_id, :string)
     field(:params, :map, default: %{})
     field(:scheduled_at, :utc_datetime)
     field(:oban_job_id, :integer)

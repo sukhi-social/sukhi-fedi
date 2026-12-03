@@ -41,6 +41,8 @@ defmodule SukhiFedi.Notifications do
   read after its hour. The row itself is always stored in full.
   """
 
+  import SukhiShared.Uuid, only: [is_uuid: 1]
+
   import Ecto.Query
 
   alias SukhiFedi.{Accounts, AccountRepo, Repo}
@@ -67,7 +69,7 @@ defmodule SukhiFedi.Notifications do
 
     # Don't notify the recipient about an account they've blocked or muted.
     # (Mastodon's mute hides notifications by default.)
-    if is_integer(rid) and is_integer(aid) and
+    if is_uuid(rid) and is_uuid(aid) and
          (Moderation.blocked?(rid, aid) or Moderation.muted?(rid, aid)) do
       {:ok, :blocked_skip}
     else
@@ -104,8 +106,8 @@ defmodule SukhiFedi.Notifications do
   `%{hold_minutes: non_neg_integer(), grouping: boolean()}`. Never chosen
   (NULL) and unknown accounts are `0` / `false`: nothing is held.
   """
-  @spec pace(integer(), keyword() | map()) :: %{hold_minutes: non_neg_integer(), grouping: boolean()}
-  def pace(account_id, ask \\ []) when is_integer(account_id) do
+  @spec pace(String.t(), keyword() | map()) :: %{hold_minutes: non_neg_integer(), grouping: boolean()}
+  def pace(account_id, ask \\ []) when is_uuid(account_id) do
     ask = normalize(ask)
 
     from(a in Account,
@@ -165,7 +167,7 @@ defmodule SukhiFedi.Notifications do
   @spec list(Account.t() | integer(), keyword() | map()) :: [Notification.t()]
   def list(%Account{id: id}, opts), do: list(id, opts)
 
-  def list(account_id, opts) when is_integer(account_id) do
+  def list(account_id, opts) when is_uuid(account_id) do
     opts = normalize(opts)
     pace = pace(account_id, opts)
 
@@ -218,7 +220,7 @@ defmodule SukhiFedi.Notifications do
   def get(account, notif_id, ask \\ [])
   def get(%Account{id: id}, notif_id, ask), do: get(id, notif_id, ask)
 
-  def get(account_id, notif_id, ask) when is_integer(account_id) do
+  def get(account_id, notif_id, ask) when is_uuid(account_id) do
     nid = SukhiFedi.Coercion.parse_id(notif_id)
 
     if is_nil(nid) do
@@ -243,7 +245,7 @@ defmodule SukhiFedi.Notifications do
   def clear(account, ask \\ [])
   def clear(%Account{id: id}, ask), do: clear(id, ask)
 
-  def clear(account_id, ask) when is_integer(account_id) do
+  def clear(account_id, ask) when is_uuid(account_id) do
     now = now()
 
     account_id
@@ -258,7 +260,7 @@ defmodule SukhiFedi.Notifications do
   def dismiss(account, notif_id, ask \\ [])
   def dismiss(%Account{id: id}, notif_id, ask), do: dismiss(id, notif_id, ask)
 
-  def dismiss(account_id, notif_id, ask) when is_integer(account_id) do
+  def dismiss(account_id, notif_id, ask) when is_uuid(account_id) do
     nid = SukhiFedi.Coercion.parse_id(notif_id)
     now = now()
 

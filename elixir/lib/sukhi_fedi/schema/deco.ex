@@ -15,7 +15,7 @@ defmodule SukhiFedi.Schema.Deco do
     field(:slug, :string)
     field(:name, :string)
     field(:description, :string)
-    field(:created_by_id, :integer)
+    field(:created_by_id, :string)
 
     # Group actor の鍵。個人アカウントと同じ形(RSA + Ed25519)。
     # ユーザー入力からは触れない ── cast はするが、API 層(deco.ex の
@@ -44,7 +44,7 @@ defmodule SukhiFedi.Schema.Deco do
 
     # いま話していること。板が持つ、書き換えられる一行（IRC の /topic）。
     field(:topic, :string)
-    field(:topic_by_id, :integer)
+    field(:topic_by_id, :string)
     field(:topic_at, :utc_datetime)
 
     field(:name_i18n, :map)

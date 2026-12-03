@@ -8,7 +8,7 @@ defmodule SukhiFedi.Schema.MapPeer do
 
   schema "map_peers" do
     field(:domain, :string)
-    belongs_to(:created_by, SukhiFedi.Schema.Account)
+    belongs_to(:created_by, SukhiFedi.Schema.Account, type: :string)
     timestamps()
   end
 end

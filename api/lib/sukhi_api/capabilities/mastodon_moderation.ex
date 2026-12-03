@@ -47,7 +47,7 @@ defmodule SukhiApi.Capabilities.MastodonModeration do
 
   defp rel_action(req, op) do
     with_viewer(req, fn v ->
-      id = parse_id(req[:path_params]["id"])
+      id = parse_account_id(req[:path_params]["id"])
 
       if is_nil(id) do
         ok(404, %{error: "not_found"})
@@ -104,7 +104,7 @@ defmodule SukhiApi.Capabilities.MastodonModeration do
   def create_report(req) do
     with_viewer(req, fn v ->
       body = decode_body(req)
-      target_id = parse_id(body["account_id"])
+      target_id = parse_account_id(body["account_id"])
       note_id = parse_id(body["status_ids"] && List.wrap(body["status_ids"]) |> List.first())
       comment = body["comment"] || ""
 
@@ -215,6 +215,13 @@ defmodule SukhiApi.Capabilities.MastodonModeration do
 
       body when is_map(body) ->
         body
+    end
+  end
+
+  defp parse_account_id(id) do
+    case SukhiShared.Uuid.cast(id) do
+      {:ok, id} -> id
+      :error -> nil
     end
   end
 

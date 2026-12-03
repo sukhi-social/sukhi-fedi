@@ -7,10 +7,10 @@ defmodule SukhiFedi.Schema.Report do
   hosi_ref(:note_id, to: "notes", on_delete: :nilify, name: "reports_note_id_fkey")
 
   schema "reports" do
-    belongs_to(:account, SukhiFedi.Schema.Account)
-    belongs_to(:target, SukhiFedi.Schema.Account)
+    belongs_to(:account, SukhiFedi.Schema.Account, type: :string)
+    belongs_to(:target, SukhiFedi.Schema.Account, type: :string)
     belongs_to(:note, SukhiFedi.Schema.Note)
-    belongs_to(:resolved_by, SukhiFedi.Schema.Account)
+    belongs_to(:resolved_by, SukhiFedi.Schema.Account, type: :string)
     field(:comment, :string)
     field(:status, :string)
     field(:resolved_at, :utc_datetime)

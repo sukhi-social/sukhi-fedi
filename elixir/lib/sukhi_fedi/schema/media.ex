@@ -16,7 +16,7 @@ defmodule SukhiFedi.Schema.Media do
     field(:size, :integer)
     field(:tags, {:array, :string}, default: [])
     field(:attached_at, :utc_datetime)
-    belongs_to(:account, SukhiFedi.Schema.Account)
+    belongs_to(:account, SukhiFedi.Schema.Account, type: :string)
     many_to_many(:notes, SukhiFedi.Schema.Note, join_through: NoteMedia)
 
     timestamps(type: :utc_datetime, inserted_at: :created_at, updated_at: false)

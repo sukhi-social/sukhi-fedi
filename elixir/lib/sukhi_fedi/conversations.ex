@@ -17,6 +17,8 @@ defmodule SukhiFedi.Conversations do
   participant of one conversation — the streaming `direct` producer.
   """
 
+  import SukhiShared.Uuid, only: [is_uuid: 1]
+
   import Ecto.Query
 
   alias SukhiFedi.Notes.Read
@@ -26,8 +28,8 @@ defmodule SukhiFedi.Conversations do
   @default_limit 20
   @max_limit 40
 
-  @spec list(integer(), keyword() | map()) :: [map()]
-  def list(viewer_id, opts \\ []) when is_integer(viewer_id) do
+  @spec list(String.t(), keyword() | map()) :: [map()]
+  def list(viewer_id, opts \\ []) when is_uuid(viewer_id) do
     opts = normalize(opts)
     limit = clamp(opts[:limit])
 
@@ -64,9 +66,9 @@ defmodule SukhiFedi.Conversations do
   composed outside the thread, a root whose parent is gone) still belong to
   the conversation, so they still come back.
   """
-  @spec statuses(integer(), integer() | String.t(), keyword() | map()) ::
+  @spec statuses(String.t(), integer() | String.t(), keyword() | map()) ::
           {:ok, [Note.t()]} | {:error, :not_found}
-  def statuses(viewer_id, conversation_id, opts \\ []) when is_integer(viewer_id) do
+  def statuses(viewer_id, conversation_id, opts \\ []) when is_uuid(viewer_id) do
     opts = normalize(opts)
     limit = clamp(opts[:limit])
 
@@ -96,8 +98,8 @@ defmodule SukhiFedi.Conversations do
   client can't mark someone else's row read. Returns the refreshed entry
   (for the `200` body), or `{:error, :not_found}`.
   """
-  @spec mark_read(integer(), integer() | String.t()) :: {:ok, map()} | {:error, :not_found}
-  def mark_read(viewer_id, conversation_id) when is_integer(viewer_id) do
+  @spec mark_read(String.t(), integer() | String.t()) :: {:ok, map()} | {:error, :not_found}
+  def mark_read(viewer_id, conversation_id) when is_uuid(viewer_id) do
     id = to_int(conversation_id)
 
     {n, _} =

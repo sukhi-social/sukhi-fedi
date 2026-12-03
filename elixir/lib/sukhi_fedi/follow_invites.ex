@@ -10,22 +10,24 @@ defmodule SukhiFedi.FollowInvites do
   and echo it back.
   """
 
+  import SukhiShared.Uuid, only: [is_uuid: 1]
+
   import Ecto.Query
 
   alias SukhiFedi.AP.ActorJson
   alias SukhiFedi.Repo
   alias SukhiFedi.Schema.{Account, FollowInvite}
 
-  @spec mint(integer()) :: {:ok, FollowInvite.t()} | {:error, term()}
-  def mint(account_id) when is_integer(account_id) do
+  @spec mint(String.t()) :: {:ok, FollowInvite.t()} | {:error, term()}
+  def mint(account_id) when is_uuid(account_id) do
     code = :crypto.strong_rand_bytes(12) |> Base.url_encode64(padding: false)
 
     %FollowInvite{account_id: account_id, code: code}
     |> Repo.insert()
   end
 
-  @spec list(integer()) :: [FollowInvite.t()]
-  def list(account_id) when is_integer(account_id) do
+  @spec list(String.t()) :: [FollowInvite.t()]
+  def list(account_id) when is_uuid(account_id) do
     Repo.all(
       from(i in FollowInvite,
         where: i.account_id == ^account_id,
@@ -34,8 +36,8 @@ defmodule SukhiFedi.FollowInvites do
     )
   end
 
-  @spec revoke(integer(), String.t()) :: {:ok, FollowInvite.t()} | {:error, :not_found}
-  def revoke(account_id, code) when is_integer(account_id) do
+  @spec revoke(String.t(), String.t()) :: {:ok, FollowInvite.t()} | {:error, :not_found}
+  def revoke(account_id, code) when is_uuid(account_id) do
     case Repo.get_by(FollowInvite, account_id: account_id, code: code) do
       nil -> {:error, :not_found}
       %FollowInvite{} = invite -> Repo.delete(invite)
@@ -57,8 +59,8 @@ defmodule SukhiFedi.FollowInvites do
   FEP-bebd check: does the Follow's `instrument` name a live invite that
   belongs to `followee_id`? Only invites hosted on our own domain count.
   """
-  @spec invited?(integer(), term()) :: boolean()
-  def invited?(followee_id, instrument) when is_integer(followee_id) do
+  @spec invited?(String.t(), term()) :: boolean()
+  def invited?(followee_id, instrument) when is_uuid(followee_id) do
     case invite_code_from(instrument) do
       nil ->
         false

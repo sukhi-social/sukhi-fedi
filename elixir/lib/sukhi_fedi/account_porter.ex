@@ -26,6 +26,8 @@ defmodule SukhiFedi.AccountPorter do
   is removed.
   """
 
+  import SukhiShared.Uuid, only: [is_uuid: 1]
+
   import Ecto.Query
 
   alias SukhiFedi.{Accounts, AccountRepo, Repo}
@@ -48,8 +50,8 @@ defmodule SukhiFedi.AccountPorter do
 
   # ── export ──────────────────────────────────────────────────────────────
 
-  @spec export(integer(), kind()) :: {:ok, binary()} | {:error, :not_found}
-  def export(account_id, kind) when is_integer(account_id) and kind in @kinds do
+  @spec export(String.t(), kind()) :: {:ok, binary()} | {:error, :not_found}
+  def export(account_id, kind) when is_uuid(account_id) and kind in @kinds do
     case Accounts.get(account_id) do
       nil ->
         {:error, :not_found}
@@ -113,7 +115,7 @@ defmodule SukhiFedi.AccountPorter do
   crawl. This returns at once with `queued` set to how many were accepted;
   the jobs survive a restart and retry on their own.
   """
-  @spec import_csv(integer(), kind(), binary()) ::
+  @spec import_csv(String.t(), kind(), binary()) ::
           {:ok,
            %{
              imported: non_neg_integer(),
@@ -123,7 +125,7 @@ defmodule SukhiFedi.AccountPorter do
            }}
           | {:error, :not_found | :too_large | :too_many}
   def import_csv(account_id, kind, csv)
-      when is_integer(account_id) and kind in @kinds and is_binary(csv) do
+      when is_uuid(account_id) and kind in @kinds and is_binary(csv) do
     with %Account{} = account <- Accounts.get(account_id),
          {:ok, addresses, invalid} <- parse(csv) do
       run_import(account, kind, addresses, invalid)

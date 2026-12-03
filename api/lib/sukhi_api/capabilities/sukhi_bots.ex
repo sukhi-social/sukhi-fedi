@@ -50,7 +50,7 @@ defmodule SukhiApi.Capabilities.SukhiBots do
 
   def rotate_token(req) do
     with {:ok, admin} <- AdminAuth.require_admin(req),
-         {id, ""} <- Integer.parse(req[:path_params]["id"] || "") do
+         {:ok, id} <- SukhiShared.Uuid.cast(req[:path_params]["id"]) do
       call(:rotate_bot_token, [admin.id, id], &ok(200, render(&1)))
     else
       {:error, :forbidden} -> ok(403, %{error: "admin_required"})

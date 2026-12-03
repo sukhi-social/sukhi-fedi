@@ -10,6 +10,9 @@ defmodule SukhiFedi.Schema.Account do
   @translate_engines ~w(libre deepl)
   @max_langs 8
 
+  @primary_key {:id, Ecto.UUID, autogenerate: [version: 7, precision: :monotonic]}
+  @foreign_key_type Ecto.UUID
+
   schema "accounts" do
     field(:username, :string)
     field(:display_name, :string)
@@ -95,7 +98,7 @@ defmodule SukhiFedi.Schema.Account do
     field(:translate_deepl_key_input, :string, virtual: true, redact: true)
     field(:translate_deepl_key_clear, :boolean, virtual: true)
     field(:suspended_at, :utc_datetime)
-    field(:suspended_by_id, :id)
+    field(:suspended_by_id, Ecto.UUID)
     field(:suspension_reason, :string)
 
     # Account migration (Mastodon Move + AP `alsoKnownAs` / `movedTo`).

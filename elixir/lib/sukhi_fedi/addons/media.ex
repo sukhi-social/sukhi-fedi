@@ -33,6 +33,8 @@ defmodule SukhiFedi.Addons.Media do
   location and credentials stay one instance's business.
   """
 
+  import SukhiShared.Uuid, only: [is_uuid: 1]
+
   use SukhiFedi.Addon, id: :media
 
   alias SukhiFedi.Schema.NoteMedia
@@ -53,10 +55,10 @@ defmodule SukhiFedi.Addons.Media do
 
   Attrs map can carry `description`, `filename`, `content_type`.
   """
-  @spec create_from_upload(integer(), binary(), map()) ::
+  @spec create_from_upload(String.t(), binary(), map()) ::
           {:ok, Media.t()} | {:error, atom() | {:validation, map()}}
   def create_from_upload(account_id, file_bytes, attrs)
-      when is_integer(account_id) and is_binary(file_bytes) and is_map(attrs) do
+      when is_uuid(account_id) and is_binary(file_bytes) and is_map(attrs) do
     cond do
       byte_size(file_bytes) == 0 ->
         {:error, :empty_upload}
@@ -165,9 +167,9 @@ defmodule SukhiFedi.Addons.Media do
   # ── reads ────────────────────────────────────────────────────────────────
 
   @doc "Owner-scoped read. `:not_found` if the media doesn't exist OR isn't owned by the caller."
-  @spec get_media(integer(), integer() | binary()) ::
+  @spec get_media(String.t(), integer() | binary()) ::
           {:ok, Media.t()} | {:error, :not_found | :forbidden}
-  def get_media(account_id, media_id) when is_integer(account_id) do
+  def get_media(account_id, media_id) when is_uuid(account_id) do
     case parse_int(media_id) do
       nil ->
         {:error, :not_found}
@@ -188,10 +190,10 @@ defmodule SukhiFedi.Addons.Media do
   unattached (i.e. `attached_at IS NULL`). Returns
   `{:error, :already_attached}` once a Note has incorporated it.
   """
-  @spec update_media(integer(), integer() | binary(), map()) ::
+  @spec update_media(String.t(), integer() | binary(), map()) ::
           {:ok, Media.t()}
           | {:error, :not_found | :forbidden | :already_attached | {:validation, map()}}
-  def update_media(account_id, media_id, attrs) when is_integer(account_id) do
+  def update_media(account_id, media_id, attrs) when is_uuid(account_id) do
     case get_media(account_id, media_id) do
       {:error, e} ->
         {:error, e}

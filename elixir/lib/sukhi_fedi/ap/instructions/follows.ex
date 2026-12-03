@@ -8,6 +8,8 @@ defmodule SukhiFedi.AP.Instructions.Follows do
   `Undo(Follow)`.
   """
 
+  import SukhiShared.Uuid, only: [is_uuid: 1]
+
   import Ecto.Query
 
   alias SukhiFedi.Accounts
@@ -216,7 +218,7 @@ defmodule SukhiFedi.AP.Instructions.Follows do
   follower (nil for an un-ingested or local-only follower, which the
   caller renders minimally from `follower_uri`).
   """
-  def list_requests(followee_id) when is_integer(followee_id) do
+  def list_requests(followee_id) when is_uuid(followee_id) do
     requests =
       from(r in FollowRequest,
         where: r.followee_id == ^followee_id,
@@ -235,7 +237,7 @@ defmodule SukhiFedi.AP.Instructions.Follows do
   and warm the follower up. Keyed by the follower's account id to match
   Mastodon's `POST /follow_requests/:account_id/authorize`.
   """
-  def authorize(followee_id, follower_account_id) when is_integer(followee_id) do
+  def authorize(followee_id, follower_account_id) when is_uuid(followee_id) do
     with uri when is_binary(uri) <- follower_uri_for(follower_account_id),
          %FollowRequest{} = req <- get_request_by_uri(followee_id, uri),
          %Account{} = followee <- Accounts.get(followee_id) do
@@ -260,7 +262,7 @@ defmodule SukhiFedi.AP.Instructions.Follows do
   end
 
   @doc "Owner rejects the pending request from `follower_account_id`."
-  def reject(followee_id, follower_account_id) when is_integer(followee_id) do
+  def reject(followee_id, follower_account_id) when is_uuid(followee_id) do
     with uri when is_binary(uri) <- follower_uri_for(follower_account_id),
          %FollowRequest{} = req <- get_request_by_uri(followee_id, uri),
          %Account{} = followee <- Accounts.get(followee_id) do

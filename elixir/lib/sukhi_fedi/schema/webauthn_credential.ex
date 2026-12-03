@@ -10,6 +10,9 @@ defmodule SukhiFedi.Schema.WebauthnCredential do
   decode with `Plug.Crypto.non_executable_binary_to_term/2`.
   """
 
+  @primary_key {:id, Ecto.UUID, autogenerate: [version: 7, precision: :monotonic]}
+  @foreign_key_type Ecto.UUID
+
   schema "webauthn_credentials" do
     field(:credential_id, :string)
     field(:cose_key, :binary)

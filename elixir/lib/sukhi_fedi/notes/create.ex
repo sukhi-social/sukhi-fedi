@@ -7,6 +7,8 @@ defmodule SukhiFedi.Notes.Create do
   is about (`SukhiFedi.Outbox` says what that holds).
   """
 
+  import SukhiShared.Uuid, only: [is_uuid: 1]
+
   alias SukhiFedi.Schema.{NoteMedia, PollOption}
   import Ecto.Query
 
@@ -85,7 +87,7 @@ defmodule SukhiFedi.Notes.Create do
           {:ok, Note.t()} | {:error, atom() | {:validation, map()}}
   def create_status(%Account{id: aid}, params), do: create_status(aid, params)
 
-  def create_status(account_id, params) when is_integer(account_id) do
+  def create_status(account_id, params) when is_uuid(account_id) do
     # 題の長さを見るのは、書く口のここ一か所。取り込む側(リモートの
     # Article)には掛けない ── よその題が長いからと、その投稿ごと
     # 落とすわけにはいかない。
@@ -267,7 +269,7 @@ defmodule SukhiFedi.Notes.Create do
         {:error, :group_visibility_mismatch}
 
       present?(group_ref) ->
-        case group_ref |> Ids.parse_int() |> then(&(&1 && Accounts.get(&1))) do
+        case with({:ok, gid} <- SukhiShared.Uuid.cast(group_ref), do: Accounts.get(gid)) do
           %Account{} = group -> validate_group_post(account_id, group, visibility)
           _ -> {:error, :group_not_found}
         end
@@ -958,7 +960,7 @@ defmodule SukhiFedi.Notes.Create do
           {:ok, Note.t()} | {:error, :not_found | :forbidden}
   def delete_note(%Account{id: aid}, note_id), do: delete_note(aid, note_id)
 
-  def delete_note(account_id, note_id) when is_integer(account_id) do
+  def delete_note(account_id, note_id) when is_uuid(account_id) do
     case Ids.parse_int(note_id) do
       nil ->
         {:error, :not_found}

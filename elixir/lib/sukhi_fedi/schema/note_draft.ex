@@ -15,7 +15,7 @@ defmodule SukhiFedi.Schema.NoteDraft do
   hosi_unique(:account_id)
 
   schema "notes_drafts" do
-    field(:account_id, :integer)
+    field(:account_id, :string)
     field(:text, :string, default: "")
     field(:spoiler, :string, default: "")
     field(:sensitive, :boolean, default: false)

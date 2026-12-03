@@ -81,7 +81,7 @@ defmodule SukhiApi.Capabilities.Admin do
 
   def show_account(req) do
     with {:ok, _admin} <- AdminAuth.require_admin(req),
-         {:ok, id} <- parse_int(req[:path_params]["id"]) do
+         {:ok, id} <- parse_uuid(req[:path_params]["id"]) do
       case GatewayRpc.run(SukhiFedi.Accounts, :get_account, [id]) do
         {:ok, account} -> ok(200, AdminAccount.render(account))
         {:error, :not_found} -> ok(404, %{error: "account_not_found"})
@@ -89,13 +89,13 @@ defmodule SukhiApi.Capabilities.Admin do
       end
     else
       {:error, :forbidden} -> ok(403, %{error: "admin_required"})
-      {:error, :bad_int} -> ok(400, %{error: "invalid_id"})
+      {:error, :bad_id} -> ok(400, %{error: "invalid_id"})
     end
   end
 
   def suspend_account(req) do
     with {:ok, admin} <- AdminAuth.require_admin(req),
-         {:ok, id} <- parse_int(req[:path_params]["id"]) do
+         {:ok, id} <- parse_uuid(req[:path_params]["id"]) do
       body = decode_body(req)
       reason = Map.get(body, "reason")
 
@@ -106,13 +106,13 @@ defmodule SukhiApi.Capabilities.Admin do
       end
     else
       {:error, :forbidden} -> ok(403, %{error: "admin_required"})
-      {:error, :bad_int} -> ok(400, %{error: "invalid_id"})
+      {:error, :bad_id} -> ok(400, %{error: "invalid_id"})
     end
   end
 
   def unsuspend_account(req) do
     with {:ok, admin} <- AdminAuth.require_admin(req),
-         {:ok, id} <- parse_int(req[:path_params]["id"]) do
+         {:ok, id} <- parse_uuid(req[:path_params]["id"]) do
       case GatewayRpc.run(SukhiFedi.Addons.Moderation, :unsuspend_account, [id, admin.id]) do
         {:ok, account} -> ok(200, AdminAccount.render(account))
         {:error, :not_found} -> ok(404, %{error: "account_not_found"})
@@ -120,7 +120,7 @@ defmodule SukhiApi.Capabilities.Admin do
       end
     else
       {:error, :forbidden} -> ok(403, %{error: "admin_required"})
-      {:error, :bad_int} -> ok(400, %{error: "invalid_id"})
+      {:error, :bad_id} -> ok(400, %{error: "invalid_id"})
     end
   end
 
@@ -129,7 +129,7 @@ defmodule SukhiApi.Capabilities.Admin do
 
   defp set_admin_flag(req, flag) do
     with {:ok, admin} <- AdminAuth.require_admin(req),
-         {:ok, id} <- parse_int(req[:path_params]["id"]) do
+         {:ok, id} <- parse_uuid(req[:path_params]["id"]) do
       case GatewayRpc.run(SukhiFedi.Accounts, :set_admin, [id, admin.id, flag]) do
         {:ok, account} -> ok(200, AdminAccount.render(account))
         {:error, :not_found} -> ok(404, %{error: "account_not_found"})
@@ -137,7 +137,7 @@ defmodule SukhiApi.Capabilities.Admin do
       end
     else
       {:error, :forbidden} -> ok(403, %{error: "admin_required"})
-      {:error, :bad_int} -> ok(400, %{error: "invalid_id"})
+      {:error, :bad_id} -> ok(400, %{error: "invalid_id"})
     end
   end
 
@@ -145,7 +145,7 @@ defmodule SukhiApi.Capabilities.Admin do
   # list replaces what the account wears; the gate trims and caps it.
   def set_roles(req) do
     with {:ok, admin} <- AdminAuth.require_admin(req),
-         {:ok, id} <- parse_int(req[:path_params]["id"]) do
+         {:ok, id} <- parse_uuid(req[:path_params]["id"]) do
       rows = Map.get(decode_body(req), "roles")
 
       case GatewayRpc.run(SukhiFedi.Accounts, :set_roles, [id, admin.id, rows]) do
@@ -155,7 +155,7 @@ defmodule SukhiApi.Capabilities.Admin do
       end
     else
       {:error, :forbidden} -> ok(403, %{error: "admin_required"})
-      {:error, :bad_int} -> ok(400, %{error: "invalid_id"})
+      {:error, :bad_id} -> ok(400, %{error: "invalid_id"})
     end
   end
 
@@ -409,6 +409,13 @@ defmodule SukhiApi.Capabilities.Admin do
 
   defp parse_int(n) when is_integer(n), do: {:ok, n}
   defp parse_int(_), do: {:error, :bad_int}
+
+  defp parse_uuid(s) do
+    case SukhiShared.Uuid.cast(s) do
+      {:ok, id} -> {:ok, id}
+      :error -> {:error, :bad_id}
+    end
+  end
 
   defp parse_bool(v) when v in ["true", "1"], do: true
   defp parse_bool(v) when v in ["false", "0"], do: false

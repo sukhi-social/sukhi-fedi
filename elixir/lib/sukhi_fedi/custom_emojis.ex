@@ -24,6 +24,8 @@ defmodule SukhiFedi.CustomEmojis do
   The TTLs are only a backstop for writers in another VM (mix tasks).
   """
 
+  import SukhiShared.Uuid, only: [is_uuid: 1]
+
   import Ecto.Query
 
   alias Ecto.Multi
@@ -202,7 +204,7 @@ defmodule SukhiFedi.CustomEmojis do
   Returns `{:ok, %{imported, failed, dry_run, results}}`, `results` in input
   order, each `%{index, shortcode, status: :ok | :error, error}`.
   """
-  @spec import_many([term()], integer(), keyword()) ::
+  @spec import_many([term()], String.t(), keyword()) ::
           {:ok, map()} | {:error, :too_many | :empty | term()}
   def import_many(items, admin_id, opts \\ [])
 
@@ -211,7 +213,7 @@ defmodule SukhiFedi.CustomEmojis do
 
   def import_many([], _admin_id, _opts), do: {:error, :empty}
 
-  def import_many(items, admin_id, opts) when is_list(items) and is_integer(admin_id) do
+  def import_many(items, admin_id, opts) when is_list(items) and is_uuid(admin_id) do
     dry_run? = Keyword.get(opts, :dry_run, false)
     checked = items |> Enum.with_index() |> Enum.map(&check_item/1)
     valid = for {:ok, index, changes} <- checked, do: {index, changes}

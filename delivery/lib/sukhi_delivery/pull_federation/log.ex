@@ -10,6 +10,8 @@ defmodule SukhiDelivery.PullFederation.Log do
   id — an Oban retry of the fan-out appends once.
   """
 
+  import SukhiShared.Uuid, only: [is_uuid: 1]
+
   alias SukhiDelivery.Schema.{PullHead, PullLog}
   import Ecto.Query
 
@@ -28,9 +30,9 @@ defmodule SukhiDelivery.PullFederation.Log do
   Append `body` to `account_id`'s log. Returns `{:ok, %{id, seq}}`; the
   existing row's numbers when `activity_id` is already there.
   """
-  @spec append(integer(), String.t(), map()) :: {:ok, %{id: integer(), seq: integer()}}
+  @spec append(String.t(), String.t(), map()) :: {:ok, %{id: integer(), seq: integer()}}
   def append(account_id, activity_id, body)
-      when is_integer(account_id) and is_binary(activity_id) do
+      when is_uuid(account_id) and is_binary(activity_id) do
     Repo.transaction(fn ->
       case existing(activity_id) do
         %{} = row ->

@@ -10,6 +10,8 @@ defmodule SukhiFedi.Feedback do
   lives at the gateway route.
   """
 
+  import SukhiShared.Uuid, only: [is_uuid: 1]
+
   import Ecto.Query
 
   alias SukhiFedi.Coercion
@@ -41,9 +43,9 @@ defmodule SukhiFedi.Feedback do
   defp filter(q, false), do: from(f in q, where: is_nil(f.handled_at))
 
   @doc "Mark one item handled by `admin_id`. Idempotent."
-  @spec mark_handled(integer() | String.t(), integer()) ::
+  @spec mark_handled(integer() | String.t(), String.t()) ::
           {:ok, FeedbackItem.t()} | {:error, :not_found}
-  def mark_handled(id, admin_id) when is_integer(admin_id) do
+  def mark_handled(id, admin_id) when is_uuid(admin_id) do
     case Coercion.parse_id(id) do
       nil -> {:error, :not_found}
       n -> FeedbackItem |> Repo.get(n) |> do_mark(admin_id)

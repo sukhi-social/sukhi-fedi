@@ -16,7 +16,7 @@ defmodule SukhiFedi.Schema.DecoPref do
   hosi_ref(:deco_id, to: "decos", on_delete: :cascade, name: "deco_reads_deco_id_fkey")
 
   schema "deco_prefs" do
-    field(:account_id, :integer)
+    field(:account_id, :string)
     field(:deco_id, :integer)
     field(:seen_at, :utc_datetime)
 

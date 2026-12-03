@@ -16,6 +16,8 @@ defmodule SukhiFedi.InviteCodes do
   carries that someone's authority.
   """
 
+  import SukhiShared.Uuid, only: [is_uuid: 1]
+
   import Ecto.Query
 
   alias SukhiFedi.AccountRepo
@@ -35,7 +37,7 @@ defmodule SukhiFedi.InviteCodes do
   def issue(issued_by, opts \\ [])
   def issue(%Account{id: id}, opts), do: issue(id, opts)
 
-  def issue(issued_by_id, opts) when is_integer(issued_by_id) do
+  def issue(issued_by_id, opts) when is_uuid(issued_by_id) do
     attrs = %{
       code: generate_code(),
       issued_by_id: issued_by_id,
@@ -83,9 +85,9 @@ defmodule SukhiFedi.InviteCodes do
   Intended to be called inside the signup `AccountRepo.transaction/1` so a
   failed account insert rolls the claim back.
   """
-  @spec consume(String.t(), integer()) ::
+  @spec consume(String.t(), String.t()) ::
           {:ok, InviteCode.t()} | {:error, :invalid | :already_used | :expired}
-  def consume(code, consumer_id) when is_binary(code) and is_integer(consumer_id) do
+  def consume(code, consumer_id) when is_binary(code) and is_uuid(consumer_id) do
     now = DateTime.utc_now() |> DateTime.truncate(:second)
 
     case AccountRepo.get_by(InviteCode, code: code) do

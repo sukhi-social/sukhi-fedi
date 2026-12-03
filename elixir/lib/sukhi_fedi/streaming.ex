@@ -14,6 +14,8 @@ defmodule SukhiFedi.Streaming do
   dropped stream frame must never fail the write that produced it.
   """
 
+  import SukhiShared.Uuid, only: [is_uuid: 1]
+
   alias SukhiFedi.Addons.Streaming.Registry
   alias SukhiFedi.{Accounts, Repo}
   alias SukhiFedi.Schema.Notification
@@ -54,8 +56,8 @@ defmodule SukhiFedi.Streaming do
   in a Task, and swallows every failure. A dropped notification frame
   must never disturb the write that created the notification.
   """
-  @spec publish_notification(integer(), Notification.t()) :: :ok
-  def publish_notification(account_id, %Notification{} = notif) when is_integer(account_id) do
+  @spec publish_notification(String.t(), Notification.t()) :: :ok
+  def publish_notification(account_id, %Notification{} = notif) when is_uuid(account_id) do
     if registry_running?() and Registry.has_subscribers?(:home, account_id) do
       Task.start(fn -> render_and_push(account_id, notif) end)
     end

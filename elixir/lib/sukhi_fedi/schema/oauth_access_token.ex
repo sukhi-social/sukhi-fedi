@@ -3,6 +3,9 @@ defmodule SukhiFedi.Schema.OauthAccessToken do
   use Ecto.Schema
   import Ecto.Changeset
 
+  @primary_key {:id, Ecto.UUID, autogenerate: [version: 7, precision: :monotonic]}
+  @foreign_key_type Ecto.UUID
+
   schema "oauth_access_tokens" do
     field(:token_hash, :string)
     field(:refresh_token_hash, :string)

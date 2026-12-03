@@ -15,7 +15,7 @@ defmodule SukhiFedi.Schema.Boost do
   hosi_ref(:note_id, to: "notes", on_delete: :cascade, name: "boosts_note_id_fkey")
 
   schema "boosts" do
-    belongs_to(:account, SukhiFedi.Schema.Account)
+    belongs_to(:account, SukhiFedi.Schema.Account, type: :string)
     belongs_to(:note, SukhiFedi.Schema.Note)
 
     timestamps(type: :utc_datetime, inserted_at: :created_at, updated_at: false)

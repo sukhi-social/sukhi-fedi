@@ -49,7 +49,11 @@ defmodule SukhiApi.Capabilities.MastodonFollowsTest do
     :ok
   end
 
-  defp viewer_fixture, do: %{id: 1, username: "me"}
+  @u1 "019a0000-0000-7000-8000-000000000001"
+  @u2 "019a0000-0000-7000-8000-000000000002"
+  @u9999 "019a0000-0000-7000-8000-000000009999"
+
+  defp viewer_fixture, do: %{id: @u1, username: "me"}
 
   defp authed_post(path, scopes \\ ["write:follows"]) do
     Application.put_env(:sukhi_api, :fake_oauth, %{
@@ -68,17 +72,17 @@ defmodule SukhiApi.Capabilities.MastodonFollowsTest do
   describe "POST /api/v1/accounts/:id/follow" do
     test "returns Relationship with following=true (state accepted)" do
       Application.put_env(:sukhi_api, :fake_social, %{
-        request_follow: {:ok, %{id: 99, follower_uri: "x", followee_id: 2, state: "pending"}},
+        request_follow: {:ok, %{id: 99, follower_uri: "x", followee_id: @u2, state: "pending"}},
         list_relationships: [
-          %{id: 2, following: true, requested: false, followed_by: false, blocking: false}
+          %{id: @u2, following: true, requested: false, followed_by: false, blocking: false}
         ]
       })
 
-      {:ok, resp} = Router.handle(authed_post("/api/v1/accounts/2/follow"))
+      {:ok, resp} = Router.handle(authed_post("/api/v1/accounts/#{@u2}/follow"))
       assert resp.status == 200
 
       body = JSON.decode!(resp.body)
-      assert body["id"] == "2"
+      assert body["id"] == @u2
       assert body["following"] == true
     end
 
@@ -87,7 +91,7 @@ defmodule SukhiApi.Capabilities.MastodonFollowsTest do
         request_follow: {:error, :self_follow}
       })
 
-      {:ok, resp} = Router.handle(authed_post("/api/v1/accounts/1/follow"))
+      {:ok, resp} = Router.handle(authed_post("/api/v1/accounts/#{@u1}/follow"))
       assert resp.status == 422
     end
 
@@ -96,7 +100,7 @@ defmodule SukhiApi.Capabilities.MastodonFollowsTest do
         request_follow: {:error, :not_found}
       })
 
-      {:ok, resp} = Router.handle(authed_post("/api/v1/accounts/9999/follow"))
+      {:ok, resp} = Router.handle(authed_post("/api/v1/accounts/#{@u9999}/follow"))
       assert resp.status == 404
     end
 
@@ -105,7 +109,7 @@ defmodule SukhiApi.Capabilities.MastodonFollowsTest do
       # this fake reports as :not_connected.
       Application.put_env(:sukhi_api, :fake_social, %{request_follow: {:ok, %{id: 99}}})
 
-      {:ok, resp} = Router.handle(authed_post("/api/v1/accounts/2/follow"))
+      {:ok, resp} = Router.handle(authed_post("/api/v1/accounts/#{@u2}/follow"))
       assert resp.status == 503
       assert JSON.decode!(resp.body) == %{"error" => "gateway_not_connected"}
     end
@@ -114,7 +118,7 @@ defmodule SukhiApi.Capabilities.MastodonFollowsTest do
       {:ok, resp} =
         Router.handle(%{
           method: "POST",
-          path: "/api/v1/accounts/2/follow",
+          path: "/api/v1/accounts/#{@u2}/follow",
           headers: []
         })
 
@@ -130,7 +134,7 @@ defmodule SukhiApi.Capabilities.MastodonFollowsTest do
       {:ok, resp} =
         Router.handle(%{
           method: "POST",
-          path: "/api/v1/accounts/notanint/follow",
+          path: "/api/v1/accounts/not-an-id/follow",
           headers: [{"authorization", "Bearer t"}]
         })
 
@@ -143,11 +147,11 @@ defmodule SukhiApi.Capabilities.MastodonFollowsTest do
       Application.put_env(:sukhi_api, :fake_social, %{
         unfollow: {:ok, %{id: 99}},
         list_relationships: [
-          %{id: 2, following: false, requested: false, followed_by: false}
+          %{id: @u2, following: false, requested: false, followed_by: false}
         ]
       })
 
-      {:ok, resp} = Router.handle(authed_post("/api/v1/accounts/2/unfollow"))
+      {:ok, resp} = Router.handle(authed_post("/api/v1/accounts/#{@u2}/unfollow"))
       assert resp.status == 200
 
       body = JSON.decode!(resp.body)
@@ -157,16 +161,16 @@ defmodule SukhiApi.Capabilities.MastodonFollowsTest do
     test "no existing follow → still 200 (idempotent)" do
       Application.put_env(:sukhi_api, :fake_social, %{
         unfollow: {:error, :not_found},
-        list_relationships: [%{id: 2, following: false}]
+        list_relationships: [%{id: @u2, following: false}]
       })
 
-      {:ok, resp} = Router.handle(authed_post("/api/v1/accounts/2/unfollow"))
+      {:ok, resp} = Router.handle(authed_post("/api/v1/accounts/#{@u2}/unfollow"))
       assert resp.status == 200
     end
 
     test "gateway unreachable → 503" do
       # Nothing configured: every call comes back :not_connected.
-      {:ok, resp} = Router.handle(authed_post("/api/v1/accounts/2/unfollow"))
+      {:ok, resp} = Router.handle(authed_post("/api/v1/accounts/#{@u2}/unfollow"))
       assert resp.status == 503
       assert JSON.decode!(resp.body) == %{"error" => "gateway_not_connected"}
     end
