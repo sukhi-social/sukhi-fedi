@@ -163,7 +163,7 @@ defmodule SukhiFedi.Addons.Deco.Boards do
   誰が・いつ を一緒に残す。板の顔になる一行を黙って書き換えられる形に
   はしない ──「書いた人は隠さない」と同じ理由で、それ自体が抑止になる。
   """
-  @spec set_topic(Account.t() | integer(), String.t(), String.t() | nil) ::
+  @spec set_topic(Account.t() | Ecto.UUID.t(), String.t(), String.t() | nil) ::
           {:ok, map()} | {:error, :not_found | :forbidden | {:validation, map()}}
   def set_topic(account, slug, topic) do
     aid = id_of(account)
@@ -203,7 +203,7 @@ defmodule SukhiFedi.Addons.Deco.Boards do
   から ── 既定のままで困らない人がほとんどで、ずらしたい人はその板を
   開いたときに決めればいい。
   """
-  @spec set_notify(Account.t() | integer(), String.t(), String.t()) ::
+  @spec set_notify(Account.t() | Ecto.UUID.t(), String.t(), String.t()) ::
           {:ok, map()} | {:error, :not_found | :bad_notify}
   def set_notify(account, slug, notify) do
     if notify in DecoPref.notify_kinds() do
@@ -217,7 +217,7 @@ defmodule SukhiFedi.Addons.Deco.Boards do
   end
 
   @doc "その板を、いま見た。板を開いたときに呼ぶ ── 光りが消える。"
-  @spec seen(Account.t() | integer(), String.t()) :: {:ok, map()} | {:error, :not_found}
+  @spec seen(Account.t() | Ecto.UUID.t(), String.t()) :: {:ok, map()} | {:error, :not_found}
   def seen(account, slug) do
     with {:ok, %{id: deco_id}} <- get_deco(slug) do
       upsert_pref(id_of(account), deco_id, %{})
@@ -289,7 +289,7 @@ defmodule SukhiFedi.Addons.Deco.Boards do
     end
   end
 
-  @spec create_deco(Account.t() | integer(), map()) ::
+  @spec create_deco(Account.t() | Ecto.UUID.t(), map()) ::
           {:ok, map()} | {:error, {:validation, map()}}
   def create_deco(%Account{id: aid}, attrs), do: create_deco(aid, attrs)
 
@@ -405,7 +405,7 @@ defmodule SukhiFedi.Addons.Deco.Boards do
   # 呼び出し側は Account を持っていたり、id だけ持っていたりする
   # （`Notes.favourite/2` などの兄弟と同じ受け方に揃えてある）。
   defp id_of(%Account{id: id}), do: id
-  defp id_of(id) when is_integer(id), do: id
+  defp id_of(id) when is_uuid(id), do: id
 
   defp stringify(map) do
     Map.new(map, fn

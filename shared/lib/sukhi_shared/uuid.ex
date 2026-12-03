@@ -13,6 +13,6 @@ defmodule SukhiShared.Uuid do
 
   @doc "`{:ok, id}` in the one form used inside, or `:error`."
   @spec cast(term()) :: {:ok, String.t()} | :error
-  def cast(id) when is_binary(id), do: Ecto.UUID.cast(id)
+  def cast(id) when is_uuid(id), do: Ecto.UUID.cast(id)
   def cast(_), do: :error
 end

@@ -42,7 +42,7 @@ defmodule SukhiFedi.AccountDeletion do
   def grace_seconds, do: @grace_seconds
 
   @doc "The live request for this account, or `nil`."
-  @spec pending(Account.t() | integer()) :: AccountDeletion.t() | nil
+  @spec pending(Account.t() | Ecto.UUID.t()) :: AccountDeletion.t() | nil
   def pending(%Account{id: id}), do: pending(id)
 
   def pending(account_id) when is_uuid(account_id) do
@@ -72,14 +72,12 @@ defmodule SukhiFedi.AccountDeletion do
           scheduled_for: DateTime.add(now, @grace_seconds, :second)
         }
 
-        case AccountRepo.insert(row, on_conflict: :nothing) do
-          {:ok, %AccountDeletion{id: nil}} ->
-            {:ok, pending(id)}
-
-          {:ok, d} ->
-            mail_requested(account, d)
-            {:ok, d}
-        end
+        # The id is made here, so a lost race still comes back with one. What
+        # is stored says whose row it is; only the one that wrote it mails.
+        {:ok, mine} = AccountRepo.insert(row, on_conflict: :nothing)
+        stored = pending(id)
+        if stored.id == mine.id, do: mail_requested(account, stored)
+        {:ok, stored}
     end
   end
 

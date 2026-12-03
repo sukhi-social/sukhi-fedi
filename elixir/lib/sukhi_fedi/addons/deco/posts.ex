@@ -37,7 +37,7 @@ defmodule SukhiFedi.Addons.Deco.Posts do
   並ぶのは題だけなので、無題だと一覧の上で見分けがつかない ── title は必須。
   返りは `list_posts/2` と同じ形。
   """
-  @spec post(Account.t() | integer(), String.t(), map()) ::
+  @spec post(Account.t() | Ecto.UUID.t(), String.t(), map()) ::
           {:ok, map()} | {:error, :not_found | atom() | {:validation, map()}}
   def post(author, slug, params) do
     with {:ok, %{id: deco_id, kind: kind}} <- Boards.get_deco(slug),
@@ -72,7 +72,7 @@ defmodule SukhiFedi.Addons.Deco.Posts do
   返信先自身に deco_notes の行が無い(連合越しの mirror)ときは、
   親をたどってどの板の話かを探す。
   """
-  @spec reply(Account.t() | integer(), integer() | String.t(), map()) ::
+  @spec reply(Account.t() | Ecto.UUID.t(), integer() | String.t(), map()) ::
           {:ok, map()} | {:error, :not_found | atom() | {:validation, map()}}
   def reply(author, note_id, params) do
     with %Note{} = target <- Repo.get(Note, to_int(note_id)),
@@ -258,7 +258,7 @@ defmodule SukhiFedi.Addons.Deco.Posts do
   連合に出ている(local_only でない)ものは `Notes.enqueue_update/1` で
   Update(Note) を配り直す ── フォロワー側の控えも新しくなる。
   """
-  @spec update_post(Account.t() | integer(), integer() | String.t(), map()) ::
+  @spec update_post(Account.t() | Ecto.UUID.t(), integer() | String.t(), map()) ::
           {:ok, map()} | {:error, :not_found | :forbidden | {:validation, map()}}
   def update_post(author, note_id, params) do
     account_id = id_of(author)
@@ -274,7 +274,7 @@ defmodule SukhiFedi.Addons.Deco.Posts do
   `deco_notes` の行は外部キー(`on_delete: :delete_all`)で一緒に消える。
   federated Delete の配達は `Notes.delete_note/2` がそのまま持っている。
   """
-  @spec delete_post(Account.t() | integer(), integer() | String.t()) ::
+  @spec delete_post(Account.t() | Ecto.UUID.t(), integer() | String.t()) ::
           :ok | {:error, :not_found | :forbidden}
   def delete_post(author, note_id) do
     with {:ok, {note, _dn, _account}} <- fetch_owned(to_int(note_id), id_of(author)),
@@ -299,7 +299,7 @@ defmodule SukhiFedi.Addons.Deco.Posts do
   `folded`)。ここで消したり隠したりはしない ── 決めるのは運営で、
   たたむのは決まるまでの手当て。
   """
-  @spec report_post(Account.t() | integer(), integer() | String.t(), String.t() | nil) ::
+  @spec report_post(Account.t() | Ecto.UUID.t(), integer() | String.t(), String.t() | nil) ::
           {:ok, %{folded: boolean()}} | {:error, :not_found | :forbidden}
   def report_post(reporter, note_id, comment \\ nil) do
     reporter_id = id_of(reporter)
@@ -906,7 +906,7 @@ defmodule SukhiFedi.Addons.Deco.Posts do
   # 呼び出し側は Account を持っていたり、id だけ持っていたりする
   # （`Notes.favourite/2` などの兄弟と同じ受け方に揃えてある）。
   defp id_of(%Account{id: id}), do: id
-  defp id_of(id) when is_integer(id), do: id
+  defp id_of(id) when is_uuid(id), do: id
 
   defp to_int(v) when is_integer(v), do: v
   defp to_int(v) when is_binary(v), do: String.to_integer(v)
