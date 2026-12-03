@@ -52,9 +52,11 @@ defmodule SukhiFedi.AccountDeletion do
   @doc """
   Book the closing for one day from `now`. Asking again while one is
   booked returns the booking as it is (the clock is not pushed back).
+  `{:ok, nil}` when it was taken back before this call could read it:
+  there is no booking, and none is made again.
   """
   @spec request(Account.t(), DateTime.t()) ::
-          {:ok, AccountDeletion.t()} | {:error, :closed | :remote}
+          {:ok, AccountDeletion.t() | nil} | {:error, :closed | :remote}
   def request(account, now \\ now())
 
   def request(%Account{deleted_at: %DateTime{}}, _now), do: {:error, :closed}
@@ -75,9 +77,15 @@ defmodule SukhiFedi.AccountDeletion do
         # The id is made here, so a lost race still comes back with one. What
         # is stored says whose row it is; only the one that wrote it mails.
         {:ok, mine} = AccountRepo.insert(row, on_conflict: :nothing)
-        stored = pending(id)
-        if stored.id == mine.id, do: mail_requested(account, stored)
-        {:ok, stored}
+
+        case pending(id) do
+          %AccountDeletion{id: stored_id} = stored when stored_id == mine.id ->
+            mail_requested(account, stored)
+            {:ok, stored}
+
+          stored ->
+            {:ok, stored}
+        end
     end
   end
 
