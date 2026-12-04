@@ -46,6 +46,14 @@ defmodule CoreViews.ActivityPub do
     "cleanup-entry",
     "pull-entry",
     "pull-head",
+    "deco",
+    "deco-note",
+    "deco-follower",
+    "deco-pref",
+    "report",
+    "feedback",
+    "inbound-event",
+    "outbound-event",
     "tombstone"
   ]
 

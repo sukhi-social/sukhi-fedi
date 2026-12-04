@@ -15,14 +15,14 @@ HOSI_REAL=1 PROBE_SIZE=20000 MIX_ENV=test mix run script/probe.exs
 
 The real-engine runs need libhosi (and `HOSI_JAVA` if `java` is older than 21). `ECTO_HOSI_PATH`
 and `HOSI_PATH` use a local hosigraph checkout. After changing `HOSI_BUILD`, run
-`mix deps.compile hosi --force`. All 59 tests passed on the native `dtlv` (Datalevin 1.2.10, Linux
+`mix deps.compile hosi --force`. All 66 tests passed on the native `dtlv` (Datalevin 1.2.10, Linux
 aarch64, libhosi of `f15cf25`); not run on the JVM.
 
 ## Mapping
 
 | sukhi today | Here |
 |---|---|
-| table | `ap/type`: `actor`, `note`, `announce`, `like`, `follow`, `server`, `nodeinfo`, `relay`, `emoji`, `media`, `poll`, `poll-option`, `preview-card`, `profile`, `bookmark`, `pin`, `block`, `mute`, `account-note`, `list`, `list-member`, `draft`, `scheduled`, `marker`, `notification`, `push-subscription`, `poll-vote`, `follow-request`, `follow-invite`, `group-membership`, `conversation-participant`, `announcement-dismissal`, `quote-authorization`, `cleanup-entry`, `pull-entry`, `pull-head`, `tombstone` |
+| table | `ap/type`: `actor`, `note`, `announce`, `like`, `follow`, `server`, `nodeinfo`, `relay`, `emoji`, `media`, `poll`, `poll-option`, `preview-card`, `profile`, `bookmark`, `pin`, `block`, `mute`, `account-note`, `list`, `list-member`, `draft`, `scheduled`, `marker`, `notification`, `push-subscription`, `poll-vote`, `follow-request`, `follow-invite`, `group-membership`, `conversation-participant`, `announcement-dismissal`, `quote-authorization`, `cleanup-entry`, `pull-entry`, `pull-head`, `deco`, `deco-note`, `deco-follower`, `deco-pref`, `report`, `feedback`, `inbound-event`, `outbound-event`, `tombstone` |
 | `accounts` `username`, `domain`, `ap_id`, `actor_type` | the name record (`CoreViews.Actor`): `ap/preferred-username`, `actor/domain`, `ap/uri`, `actor/kind`; owned by `:nobody`; a tombstone when closed |
 | `accounts` display name, bio, emojis, fields, pictures, public keys, inboxes, aliases, move, group rules | the profile record (`CoreViews.Profile`, `profile/*`), one per actor by `profile/actor`, owned by the actor: erased when the account is closed. Secrets, settings and running state stay in PostgreSQL; `is_bot` is the name record's `kind` |
 | `bookmarks`, `pinned_notes`, `blocks`, `mutes`, `account_notes` | `bookmark`, `pin`, `block`, `mute`, `account-note`, each with its own `<type>/by` and `<type>/note` or `<type>/target`; the marker's; marks on a note go with it |
@@ -36,6 +36,10 @@ aarch64, libhosi of `f15cf25`); not run on the JVM.
 | `quote_authorizations` `requester_actor_uri` | `quote-authorization`, made by `for_note/2` (the quoted note's maker's); the requester is a name record, the quoting object stays a URI |
 | `note_cleanup_ledger` | `cleanup-entry`; `note_id` is a value (the note is gone); erased with the account |
 | `pull_log`, `pull_heads` | `pull-entry` (one per actor and `seq`), `pull-head` (one per actor; `seq` counts with `inc`) |
+| `decos` | a board found from outside is a Group actor of this server, held like a person (as Bonfire holds a group): a PostgreSQL `accounts` row for its keys, a name record (`kind: Group`, `{slug}-deco`) and a profile. What only a board has is `deco` (nobody's; `deco/actor`, `deco/slug` unique); who made it and who set the topic are forgotten when they leave |
+| `deco_notes`, `deco_followers`, `deco_prefs` | `deco-note` made by `for_note/3` (the note's maker's), `deco-follower` (a name record, not a URI; the follower's), `deco-pref`; all go with the board. The i18n maps are kept as given: cleaning them stays in the app |
+| `reports`, `feedback_items` | `report`, `feedback`: nobody's, kept; the people in them are forgotten (nilify) when their accounts are closed |
+| `inbound_events`, `outbound_events` `actor_uri` | `inbound-event`, `outbound-event`: their actor's (a name record made before the event is recorded), so an erase reaches them |
 | `notes.ap_id` | `ap/uri` (unique, set once) |
 | `notes.account_id` | `ap/attributed-to`, and `hosi/owner` |
 | boost / reaction `account_id`, `note_id` | `ap/actor`, `ap/object` |
