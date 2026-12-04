@@ -39,6 +39,13 @@ defmodule CoreViews.ActivityPub do
     "poll-vote",
     "follow-request",
     "follow-invite",
+    "group-membership",
+    "conversation-participant",
+    "announcement-dismissal",
+    "quote-authorization",
+    "cleanup-entry",
+    "pull-entry",
+    "pull-head",
     "tombstone"
   ]
 

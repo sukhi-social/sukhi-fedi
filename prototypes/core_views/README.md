@@ -15,14 +15,14 @@ HOSI_REAL=1 PROBE_SIZE=20000 MIX_ENV=test mix run script/probe.exs
 
 The real-engine runs need libhosi (and `HOSI_JAVA` if `java` is older than 21). `ECTO_HOSI_PATH`
 and `HOSI_PATH` use a local hosigraph checkout. After changing `HOSI_BUILD`, run
-`mix deps.compile hosi --force`. All 55 tests passed on the native `dtlv` (Datalevin 1.2.10, Linux
+`mix deps.compile hosi --force`. All 59 tests passed on the native `dtlv` (Datalevin 1.2.10, Linux
 aarch64, libhosi of `f15cf25`); not run on the JVM.
 
 ## Mapping
 
 | sukhi today | Here |
 |---|---|
-| table | `ap/type`: `actor`, `note`, `announce`, `like`, `follow`, `server`, `nodeinfo`, `relay`, `emoji`, `media`, `poll`, `poll-option`, `preview-card`, `profile`, `bookmark`, `pin`, `block`, `mute`, `account-note`, `list`, `list-member`, `draft`, `scheduled`, `marker`, `notification`, `push-subscription`, `poll-vote`, `follow-request`, `follow-invite`, `tombstone` |
+| table | `ap/type`: `actor`, `note`, `announce`, `like`, `follow`, `server`, `nodeinfo`, `relay`, `emoji`, `media`, `poll`, `poll-option`, `preview-card`, `profile`, `bookmark`, `pin`, `block`, `mute`, `account-note`, `list`, `list-member`, `draft`, `scheduled`, `marker`, `notification`, `push-subscription`, `poll-vote`, `follow-request`, `follow-invite`, `group-membership`, `conversation-participant`, `announcement-dismissal`, `quote-authorization`, `cleanup-entry`, `pull-entry`, `pull-head`, `tombstone` |
 | `accounts` `username`, `domain`, `ap_id`, `actor_type` | the name record (`CoreViews.Actor`): `ap/preferred-username`, `actor/domain`, `ap/uri`, `actor/kind`; owned by `:nobody`; a tombstone when closed |
 | `accounts` display name, bio, emojis, fields, pictures, public keys, inboxes, aliases, move, group rules | the profile record (`CoreViews.Profile`, `profile/*`), one per actor by `profile/actor`, owned by the actor: erased when the account is closed. Secrets, settings and running state stay in PostgreSQL; `is_bot` is the name record's `kind` |
 | `bookmarks`, `pinned_notes`, `blocks`, `mutes`, `account_notes` | `bookmark`, `pin`, `block`, `mute`, `account-note`, each with its own `<type>/by` and `<type>/note` or `<type>/target`; the marker's; marks on a note go with it |
@@ -31,6 +31,11 @@ aarch64, libhosi of `f15cf25`); not run on the JVM.
 | `notifications` | `notification`, the receiver's; one per (to, from, kind, note), and a second rule for those without a note (a nil never conflicts); goes with its note and when its sender's account is closed |
 | `poll_votes`, `push_subscriptions`, `follow_invites` | `poll-vote` (goes with the poll or choice), `push-subscription` (one per endpoint), `follow-invite` (one per code) |
 | `follow_requests` `followee_id`, `follower_uri`, `follower_inbox` | `follow-request/to`, `/from` (a name record, not a URI; the follower's); the inbox is on the follower's profile |
+| `group_memberships` `member_uri`, `group_id` | `group-membership/member`, `/group`: name records; the member's; goes when the group is wiped |
+| `conversation_participants`, `announcement_dismissals` | `conversation-participant`, `announcement-dismissal`; the announcement is a PostgreSQL row, so its id is a value, not a reference (deleting it leaves dismissals that match nothing) |
+| `quote_authorizations` `requester_actor_uri` | `quote-authorization`, made by `for_note/2` (the quoted note's maker's); the requester is a name record, the quoting object stays a URI |
+| `note_cleanup_ledger` | `cleanup-entry`; `note_id` is a value (the note is gone); erased with the account |
+| `pull_log`, `pull_heads` | `pull-entry` (one per actor and `seq`), `pull-head` (one per actor; `seq` counts with `inc`) |
 | `notes.ap_id` | `ap/uri` (unique, set once) |
 | `notes.account_id` | `ap/attributed-to`, and `hosi/owner` |
 | boost / reaction `account_id`, `note_id` | `ap/actor`, `ap/object` |
@@ -66,6 +71,10 @@ here, local or remote. The API gives it as it is. Code: `ids.ex`, `records.ex`.
 | `published_at` | `ap/published` | when its server says it was published; local: `registered_at` |
 | `backfilled` | `sukhi/backfilled` | note and boost: came in by backfill, not as it happened |
 
+* An id's time is the system clock's, never earlier than the last id made in this BEAM
+  (`precision: :monotonic`). If the clock steps back, ids stay in order while the BEAM runs, but
+  ids made after a restart can sort before ones made just before it. Once on the real engine a
+  test saw the clock step back 101 s (the VM had just woken from the Mac's sleep).
 * Timelines sort and page by the id alone. `highest_in` walks (time, id), and the time is the
   id's, so the walk is in id order. What a server says (`published_at`) is shown, never sorted by.
 * A backfilled post is placed when it came, at the top: `backfilled` lets a client say so.
