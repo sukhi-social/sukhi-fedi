@@ -34,6 +34,11 @@ defmodule CoreViews.ActivityPub do
     "draft",
     "scheduled",
     "marker",
+    "notification",
+    "push-subscription",
+    "poll-vote",
+    "follow-request",
+    "follow-invite",
     "tombstone"
   ]
 
