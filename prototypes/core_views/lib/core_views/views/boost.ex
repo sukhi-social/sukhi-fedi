@@ -7,7 +7,7 @@ defmodule CoreViews.Boost do
 
   hosi_where(type: "announce")
   hosi_owner(:account_id)
-  hosi_tuple(:account_id, :created_at)
+  hosi_tuple(:account_id, :registered_at)
 
   # one per actor and note. `ap/actor` + `ap/object` are shared with reactions, so the rule says
   # which records it is about; that makes it a rule the adapter keeps, not a hosigraph tuple.
@@ -16,37 +16,39 @@ defmodule CoreViews.Boost do
     where: [eq: [type: "announce"]]
   )
 
+  @primary_key {:id, Ecto.Hosi.UUIDv7, read_after_writes: true}
   schema "boosts" do
     hosi_attributes(CoreViews.ActivityPub,
       type: :type,
-      uuid: :uuid,
-      api_id: :id,
-      short_id: :short_id,
       ap_id: :uri,
-      account_id: :actor,
-      note_id: :object
+      account_id: {:actor, type: Ecto.Hosi.UUIDv7},
+      note_id: {:object, type: Ecto.Hosi.UUIDv7},
+      published_at: :published
     )
 
-    # Its own attribute, not `ap/registered-at`: the (actor, time) index holds every record that
-    # has both, so reactions would sit in it and be read past one by one.
-    field :created_at, :utc_datetime, source: :"announce/at"
+    # When it was stored here (the time in its id). Its own attribute, not `ap/registered-at`:
+    # the (actor, time) index holds every record that has both, so reactions would sit in it and
+    # be read past one by one.
+    field :registered_at, :utc_datetime, source: :"announce/at"
 
-    # set for a record from another server: its API ID is then made from `ap_id`
-    field :remote, :boolean, virtual: true, default: false
+    # came in by backfill: fetched from the booster's past, not delivered as it happened
+    field :backfilled, :boolean, default: false, source: :"sukhi/backfilled"
   end
 
   def changeset(boost, attrs) do
     boost
-    |> cast(attrs, [:uuid, :ap_id, :remote, :account_id, :note_id, :created_at])
-    |> put_created_at()
-    |> CoreViews.Ids.put_ids_of_activity("xa")
+    |> cast(attrs, [:id, :ap_id, :account_id, :note_id, :published_at, :backfilled])
+    |> CoreViews.Ids.put_new_id(:registered_at)
+    |> put_published()
+    |> unique_constraint(:ap_id, name: "boosts_ap/uri_index")
     |> validate_required([:account_id, :note_id])
     |> unique_constraint([:account_id, :note_id], name: "boosts_account_id_note_id_index")
   end
 
-  defp put_created_at(changeset) do
-    case get_field(changeset, :created_at) do
-      nil -> put_change(changeset, :created_at, DateTime.utc_now(:second))
+  # local: published when stored
+  defp put_published(changeset) do
+    case get_field(changeset, :published_at) do
+      nil -> put_change(changeset, :published_at, get_field(changeset, :registered_at))
       _ -> changeset
     end
   end

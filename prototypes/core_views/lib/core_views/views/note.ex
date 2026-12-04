@@ -10,29 +10,28 @@ defmodule CoreViews.Note do
 
   hosi_where(type: "note")
   hosi_owner(:account_id)
-  hosi_tuple(:account_id, :created_at)
+  hosi_tuple(:account_id, :registered_at)
 
   hosi_tombstone(
-    keep: [:uuid, :api_id, :short_id, :ap_id, :account_id, :created_at],
+    keep: [:ap_id, :account_id, :registered_at],
     set: [type: "tombstone", former_type: "note"],
     mark: :deleted_at
   )
 
   hosi_keyword(:visibility, ["public", "unlisted", "followers", "direct"])
 
+  @primary_key {:id, Ecto.Hosi.UUIDv7, read_after_writes: true}
   schema "notes" do
     hosi_attributes(CoreViews.ActivityPub,
       type: :type,
-      uuid: :uuid,
-      api_id: :id,
-      short_id: :short_id,
       former_type: :former_type,
       ap_id: :uri,
-      account_id: :attributed_to,
+      account_id: {:attributed_to, type: Ecto.Hosi.UUIDv7},
       content: :content,
       tags: :tag,
-      media_ids: :attachment,
-      created_at: :registered_at,
+      media_ids: {:attachment, type: Ecto.Hosi.UUIDv7},
+      registered_at: :registered_at,
+      published_at: :published,
       deleted_at: :deleted
     )
 
@@ -41,45 +40,47 @@ defmodule CoreViews.Note do
     field :cw, :string
     field :sensitive, :boolean, default: false
     field :in_reply_to_ap_id, :string
+
+    # came in by backfill: fetched from the author's past, not delivered as it happened
+    field :backfilled, :boolean, default: false, source: :"sukhi/backfilled"
   end
 
   def changeset(note, attrs) do
     note
     |> cast(attrs, [
-      :uuid,
+      :id,
       :ap_id,
       :account_id,
       :content,
       :tags,
       :media_ids,
-      :created_at,
+      :published_at,
+      :backfilled,
       :visibility,
       :domain,
       :cw,
       :sensitive,
       :in_reply_to_ap_id
     ])
-    |> put_created_at()
+    |> CoreViews.Ids.put_new_id(:registered_at)
+    |> put_published()
     |> validate_required([:account_id, :content])
-    |> put_ids()
+    |> require_uri_if_remote()
     |> unique_constraint(:ap_id, name: "notes_ap/uri_index")
   end
 
-  # a remote note has a domain; its API ID is made from its URI
-  defp put_ids(changeset) do
+  # a note with a domain came from another server, which named it
+  defp require_uri_if_remote(changeset) do
     case get_field(changeset, :domain) do
-      nil ->
-        CoreViews.Ids.put_ids(changeset, "on", nil)
-
-      _ ->
-        changeset = validate_required(changeset, [:ap_id])
-        CoreViews.Ids.put_ids(changeset, "on", get_field(changeset, :ap_id))
+      nil -> changeset
+      _ -> validate_required(changeset, [:ap_id])
     end
   end
 
-  defp put_created_at(changeset) do
-    case get_field(changeset, :created_at) do
-      nil -> put_change(changeset, :created_at, DateTime.utc_now(:second))
+  # local: published when stored
+  defp put_published(changeset) do
+    case get_field(changeset, :published_at) do
+      nil -> put_change(changeset, :published_at, get_field(changeset, :registered_at))
       _ -> changeset
     end
   end
@@ -93,15 +94,13 @@ defmodule CoreViews.Tombstone do
   hosi_where(type: "tombstone")
   hosi_owner(:nobody)
 
+  @primary_key {:id, Ecto.Hosi.UUIDv7, read_after_writes: true}
   schema "tombstones" do
     hosi_attributes(CoreViews.ActivityPub,
       type: :type,
-      uuid: :uuid,
-      api_id: :id,
-      short_id: :short_id,
       former_type: :former_type,
       ap_id: :uri,
-      account_id: :attributed_to,
+      account_id: {:attributed_to, type: Ecto.Hosi.UUIDv7},
       deleted_at: :deleted
     )
   end

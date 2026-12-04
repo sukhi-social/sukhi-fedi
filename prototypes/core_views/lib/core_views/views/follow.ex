@@ -20,49 +20,28 @@ defmodule CoreViews.Follow do
 
   hosi_keyword(:state, ["pending", "accepted"])
 
+  @primary_key {:id, Ecto.Hosi.UUIDv7, read_after_writes: true}
   schema "follows" do
     hosi_attributes(CoreViews.ActivityPub,
       type: :type,
-      uuid: :uuid,
-      api_id: :id,
-      short_id: :short_id,
       ap_id: :uri,
-      follower_id: :actor,
-      followee_id: :object,
-      created_at: :registered_at
+      follower_id: {:actor, type: Ecto.Hosi.UUIDv7},
+      followee_id: {:object, type: Ecto.Hosi.UUIDv7},
+      registered_at: :registered_at
     )
 
     field :follower_uri, :string, source: :"follow/actor-uri"
     field :state, :string, default: "pending", source: :"follow/state"
-
-    # set for a record from another server: its API ID is then made from `ap_id`
-    field :remote, :boolean, virtual: true, default: false
   end
 
   def changeset(follow, attrs) do
     follow
-    |> cast(attrs, [
-      :uuid,
-      :ap_id,
-      :remote,
-      :follower_id,
-      :follower_uri,
-      :followee_id,
-      :state,
-      :created_at
-    ])
-    |> put_created_at()
-    |> CoreViews.Ids.put_ids_of_activity("xf")
+    |> cast(attrs, [:id, :ap_id, :follower_id, :follower_uri, :followee_id, :state])
+    |> CoreViews.Ids.put_new_id(:registered_at)
+    |> unique_constraint(:ap_id, name: "follows_ap/uri_index")
     |> validate_required([:follower_uri, :followee_id])
     |> unique_constraint([:follower_uri, :followee_id],
       name: "follows_follower_uri_followee_id_index"
     )
-  end
-
-  defp put_created_at(changeset) do
-    case get_field(changeset, :created_at) do
-      nil -> put_change(changeset, :created_at, DateTime.utc_now(:second))
-      _ -> changeset
-    end
   end
 end

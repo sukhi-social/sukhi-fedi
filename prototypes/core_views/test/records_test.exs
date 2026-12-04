@@ -2,9 +2,9 @@
 defmodule CoreViews.RecordsTest do
   use CoreViews.Case
 
-  # account ids as PostgreSQL gives them: small, and not records of hosigraph
-  @alice 2
-  @bob 3
+  # account ids as PostgreSQL gives them: UUIDv7, and not records of hosigraph
+  @alice account(2)
+  @bob account(3)
 
   test "a note, its boost, a reaction and a follow are facts under shared names" do
     note = note!(@alice, ap_id: "https://here.test/notes/1")
@@ -12,17 +12,20 @@ defmodule CoreViews.RecordsTest do
     {:ok, reaction} = react(@bob, note, "⭐")
     follow = follow!(@bob, @alice)
 
-    assert %{"ap/type": [:note], "ap/attributed-to": [@alice], "hosi/owner": [@alice]} =
+    alice = kept(@alice)
+    bob = kept(@bob)
+
+    assert %{"ap/type": [:note], "ap/attributed-to": [^alice], "hosi/owner": [^alice]} =
              Repo.facts(note)
 
-    note_id = note.id
+    note_id = kept(note.id)
 
-    assert %{"ap/type": [:announce], "ap/actor": [@bob], "ap/object": [^note_id]} =
+    assert %{"ap/type": [:announce], "ap/actor": [^bob], "ap/object": [^note_id]} =
              Repo.facts(boost)
 
     assert %{"ap/type": [:like], "ap/content": ["⭐"]} = Repo.facts(reaction)
 
-    assert %{"ap/type": [:follow], "ap/actor": [@bob], "ap/object": [@alice]} =
+    assert %{"ap/type": [:follow], "ap/actor": [^bob], "ap/object": [^alice]} =
              Repo.facts(follow)
 
     # each view shows its own type only
@@ -32,14 +35,13 @@ defmodule CoreViews.RecordsTest do
     assert [follow.id] == Repo.all(from f in Follow, select: f.id)
   end
 
-  @tag :real
-  test "ids are hosigraph's and sort by time" do
-    before = System.system_time(:millisecond)
+  test "ids are UUIDv7 made here, and sort by when they were stored" do
+    before = DateTime.utc_now(:second)
     a = note!(@alice)
     b = note!(@alice)
 
     assert a.id < b.id
-    assert_in_delta DateTime.to_unix(Timelines.to_datetime(a.id), :millisecond), before, 5_000
+    assert DateTime.diff(CoreViews.Ids.stored_at(a.id), before) in 0..5
   end
 
   test "one boost per actor and note; a reaction per emoji; the rules do not cross types" do
@@ -103,10 +105,10 @@ defmodule CoreViews.RecordsTest do
     assert %{type: "tombstone", former_type: "note", account_id: @alice} =
              Repo.get_by(Tombstone, ap_id: "https://here.test/notes/9")
 
-    facts = Repo.facts(note.id)
+    facts = Repo.facts(kept(note.id))
     refute Map.has_key?(facts, :"ap/content")
     refute Map.has_key?(facts, :"ap/tag")
-    assert facts[:"hosi/owner"] == [@alice]
+    assert facts[:"hosi/owner"] == [kept(@alice)]
   end
 
   test "erasing by owner takes what a PostgreSQL account made" do
@@ -130,9 +132,26 @@ defmodule CoreViews.RecordsTest do
     assert Repo.get(Boost, their_boost.id)
   end
 
-  test "erase_account does not take a PostgreSQL account" do
-    note!(@alice)
-    assert {:error, :stale} = Repo.erase_account(@alice)
+  test "erase_account takes what an account made; its name record stays, and its name" do
+    mine = note!(@alice)
+    theirs = note!(@bob)
+    their_boost = boost!(@bob, mine)
+
+    assert {:ok, _} = Repo.erase_account(kept(@alice))
+
+    assert [theirs.id] == Repo.all(from n in Note, select: n.id)
+    assert Repo.get(Actor, @alice) == nil
+    assert %{type: "tombstone", former_type: "actor"} = Repo.get(Tombstone, @alice)
+    # others' boosts of what is gone go with it (ap/object cascades)
+    assert Repo.get(Boost, their_boost.id) == nil
+
+    again = %{id: account(9), ap_id: uri(account(9)), username: "u3"}
+    assert {:error, cs} = insert(%Actor{}, &Actor.changeset/2, again)
+    assert cs.errors[:username]
+
+    again = %{again | username: "u2"}
+    assert {:error, cs} = insert(%Actor{}, &Actor.changeset/2, again)
+    assert cs.errors[:username]
   end
 
   # `follower_id` is the owner: a follow cannot be written without the follower's account id

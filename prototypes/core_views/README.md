@@ -1,25 +1,28 @@
 # Core views prototype
 
 sukhi's notes, follows, boosts, reactions and home / public / tag timelines, written as **views of
-facts** on the newer `ecto_hosi` (hosigraph `266b4f2`), to see what fits before porting every
-schema. Nothing in `elixir/` uses it, and `elixir/` stays on `ecto_hosi` 0.2.0.
+facts** on `ecto_hosi` 0.3 (hosigraph `f15cf25`, 0.3.0-rc.3), to grow into sukhi's vocabulary before
+porting every schema. Nothing in `elixir/` uses it, and `elixir/` stays on `ecto_hosi` 0.2.1.
 
 ```sh
 mix deps.get
 HOSI_BUILD=none mix test                      # in-memory stand-in
 HOSI_BUILD=source HOSI_REAL=1 HOSI_JAR=/path/datalevin-standalone.jar mix test
+HOSI_BUILD=source HOSI_REAL=1 HOSI_DTLV=/path/dtlv mix test   # the native Datalevin
 HOSI_REAL=1 PROBE_SIZE=20000 MIX_ENV=test mix run script/probe.exs
 ```
 
-The last two need libhosi (and `HOSI_JAVA` if `java` is older than 21). `ECTO_HOSI_PATH` and
-`HOSI_PATH` use a local hosigraph checkout. After changing `HOSI_BUILD`, run
-`mix deps.compile hosi --force`.
+The real-engine runs need libhosi (and `HOSI_JAVA` if `java` is older than 21). `ECTO_HOSI_PATH`
+and `HOSI_PATH` use a local hosigraph checkout. After changing `HOSI_BUILD`, run
+`mix deps.compile hosi --force`. All 29 tests passed on the native `dtlv` (Datalevin 1.2.10, Linux
+aarch64, libhosi of `f15cf25`); not run on the JVM.
 
 ## Mapping
 
 | sukhi today | Here |
 |---|---|
-| table | `ap/type`: `note`, `announce`, `like`, `follow`, `tombstone` |
+| table | `ap/type`: `actor`, `note`, `announce`, `like`, `follow`, `tombstone` |
+| `accounts` `username`, `domain`, `ap_id`, `actor_type` | the name record (`CoreViews.Actor`): `ap/preferred-username`, `actor/domain`, `ap/uri`, `actor/kind`; owned by `:nobody`; a tombstone when closed |
 | `notes.ap_id` | `ap/uri` (unique, set once) |
 | `notes.account_id` | `ap/attributed-to`, and `hosi/owner` |
 | boost / reaction `account_id`, `note_id` | `ap/actor`, `ap/object` |
@@ -28,45 +31,47 @@ The last two need libhosi (and `HOSI_JAVA` if `java` is older than 21). `ECTO_HO
 | `follows.follower_uri`, `state` | `follow/actor-uri`, `follow/state` |
 | (none) | follow `follower_id` = `ap/actor`, and `hosi/owner` |
 | `note_media`, `note_tags`, `tags` | `ap/attachment`, `ap/tag`: many values on the note |
-| `created_at` | `ap/registered-at`; boosts: `announce/at` |
+| `created_at` | `ap/registered-at` (stored here; boosts: `announce/at`) and `ap/published` |
 | note delete | tombstone; boosts and reactions of the note go in the same write |
 
 `ap/actor`, `ap/object` and `ap/content` are not in the hosigraph plan's attribute table yet.
 
 ## IDs
 
-From `sukhi_id_s1_section_draft.md`. Code: `ids.ex`, `records.ex`.
+A record's id is a UUIDv7 (the Repo has `ids: :uuidv7`), made in the changeset when it is stored
+here, local or remote. The API gives it as it is. Code: `ids.ex`, `records.ex`.
 
-| Attribute | Field | Local record | Remote record |
-|---|---|---|---|
-| `ap/uuid`: the primary ID | `uuid` | new UUIDv7 | new UUIDv7 |
-| `ap/id`: the API ID | `api_id` | `s1k..`, 35 characters, from the UUID | `s0kza..`, 31 characters, from the URI |
-| `ap/short-id` | `short_id` | first 24 characters of `ap/id` | none |
+| Field | Attribute | What it is |
+|---|---|---|
+| `id` | (the record's own) | UUIDv7, made here, set once. A deleted note keeps it on its tombstone. |
+| `registered_at` | `ap/registered-at`; boosts: `announce/at` | the time in the id, to the second |
+| `published_at` | `ap/published` | when its server says it was published; local: `registered_at` |
+| `backfilled` | `sukhi/backfilled` | note and boost: came in by backfill, not as it happened |
 
-* All three are unique and set once. A deleted note keeps them on its tombstone.
-* hosigraph's integer `:id` stays underneath: references, joins and ordering use it.
-* A note with a `domain` is remote. A boost, reaction or follow says so with `remote: true`.
-* `Records.resolve/1` takes a canonical, short or longer local ID, also in the grouped or
-  upper-case form, or an `s0kza` ID. A taken short ID gets a new UUIDv7 (`Records.insert/2`).
-* Timelines take `max_id`, `since_id` and `min_id` as API IDs.
+* Timelines sort and page by the id alone. `highest_in` walks (time, id), and the time is the
+  id's, so the walk is in id order. What a server says (`published_at`) is shown, never sorted by.
+* A backfilled post is placed when it came, at the top: `backfilled` lets a client say so.
+* `s1k..` is the same UUID in a form for URLs (35 characters, reversible). `Records.resolve/1`
+  takes the UUID or that form (also grouped or in upper case).
+* Timelines take `max_id`, `since_id` and `min_id` as either form. An undone boost's id still
+  names its place.
+* An account's name record has the id of its row in PostgreSQL (a UUIDv7 too), so a reference to
+  an account points at a record, and that record owns what the account made.
 
-Open, or not as the draft has it:
+Open:
 
-1. **The text of an API ID does not sort by time** (`s0kza` is a hash; `s1` starts with the type).
-   The server looks the record up to page. A client that compares IDs itself would be wrong.
-2. **A deleted remote record gives no place:** paging from the `s0kza` ID of an undone boost
-   answers an empty page. An undone local one answers from the time in its `s1` ID, which can
-   differ slightly from the boost's `created_at`.
-3. **`insert_all` and direct writes make no IDs.** Only the changesets do.
-4. **The changesets accept `uuid` and `remote` from their attributes**, so the app must not pass a
-   client's parameters through for them.
-5. The padding side of `s0kza` is not in the draft: padded on the left here.
-6. Not built: `ap/compat-id`, `ap/alt-id`, the `s0kin` / `s0kex` aliases, remote fetch, the
-   proposed counter rule, and stamping `ap/uri` on local records.
+1. **`insert_all` and direct writes make no stored time,** and `insert_all` cannot be given an
+   id. Only the changesets do it: a row without `registered_at` has no place in the (account,
+   time) index. Many records go through `Repo.write_batch/2` with their changesets.
+2. **The changesets accept `id` from their attributes** (an import, a test), so the app must not
+   pass a client's parameters through for it.
+3. Not built: `ap/compat-id`, `ap/alt-id`, the `s0kin` / `s0kex` aliases, remote fetch, and
+   stamping `ap/uri` on local records. How the API shows `backfilled` is not decided.
 
 ## What fits
 
-* Accounts can stay in PostgreSQL: a reference to an account id (2 and up) is accepted.
+* Secrets and settings stay in PostgreSQL; the name record is all hosigraph needs of an account.
+  Its local name and its (name, domain) are unique, and stay taken on the tombstone.
 * `EXISTS (SELECT 1 FROM note_media ..)` becomes `not is_nil(n.media_ids)`; the `note_tags` join
   becomes `^tag in n.tags`.
 * The timeline code keeps its shape: `highest_in` for candidates, Ecto queries for the gates.
@@ -79,24 +84,27 @@ Open, or not as the draft has it:
 2. **Indexes cross types.** With boosts and reactions on one (actor, time) index, reading 5 boosts
    behind 10,000 newer reactions took 12.7 s (1.2 ms without them). With `announce/at`: 1.4 ms.
    Every shared pair used in a `hosi_tuple` needs this check.
-3. **A follow needs the follower's account id** to have an owner; a write without it is refused.
+3. **A follow needs the follower's name record** to have an owner; a write without it is refused.
    `SukhiFedi.Schema.Follow` has only the URI, and the inbound `Follow` path writes it before the
-   actor is resolved.
-4. **`erase_account` does not take a PostgreSQL account** (`{:error, :stale}`). Erasing by
-   `hosi/owner` removes what the account made, but leaves others' follows of it and others'
-   boosts of its notes. sukhi would have to remove those itself.
+   actor is resolved: it would have to make or find the name record first (not built). The same
+   for a remote actor's boosts and reactions.
+4. **`erase_account` takes the name record** and leaves it as a tombstone. What it owned goes, and
+   others' boosts of its notes go with the notes (`ap/object` cascades). Others' follows of it:
+   not checked.
 5. **Long id lists fail.** `id in ^ids` plus another condition did not compile in Datalevin at
    10,240 ids (5,120 worked). sukhi's "ask again for twice as many" reaches that for a gate that
    matches almost nothing. Here the walk goes on from the last place in steps of at most 2,000.
    From reading the code, 0.2.0 writes the same clause; not run on 0.2.0.
 6. **Attachments lose their order**: many values are a set.
-7. **The stand-in's ids do not sort by time**, so id paging and the note / boost merge are tested
-   on the real engine only.
-8. **Follows by remote actors without a PostgreSQL account** have no owner to give; not designed.
-
-9. **Equal times slow the walk.** With 11,000 notes of one second, each further 2,000-place step
+7. **A reference must name a record that is there**, on the real engine. The stand-in does not
+   check it. The engine's refusal says the id "is taken by another record", which misleads. Media
+   are not ported: the tests let any record stand in for an attachment.
+8. **Equal times slow the walk.** With 11,000 notes of one second, each further 2,000-place step
    of `highest_in` took longer, up to 5.06 s against a 5 s timeout (the same without the IDs). The
    test now spaces them a second apart.
+9. **`Repo.facts/1` and `Repo.erase_account/1` do not take UUID text** with `ids: :uuidv7`: they
+   take a struct or the id as kept (a 128-bit integer), and `facts` answers ids in that form. The
+   tests turn ids into it with `kept/1`.
 
 ## Timings
 

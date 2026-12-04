@@ -13,38 +13,26 @@ defmodule CoreViews.Reaction do
     where: [eq: [type: "like"]]
   )
 
+  @primary_key {:id, Ecto.Hosi.UUIDv7, read_after_writes: true}
   schema "reactions" do
     hosi_attributes(CoreViews.ActivityPub,
       type: :type,
-      uuid: :uuid,
-      api_id: :id,
-      short_id: :short_id,
       ap_id: :uri,
-      account_id: :actor,
-      note_id: :object,
+      account_id: {:actor, type: Ecto.Hosi.UUIDv7},
+      note_id: {:object, type: Ecto.Hosi.UUIDv7},
       emoji: :content,
-      created_at: :registered_at
+      registered_at: :registered_at
     )
-
-    # set for a record from another server: its API ID is then made from `ap_id`
-    field :remote, :boolean, virtual: true, default: false
   end
 
   def changeset(reaction, attrs) do
     reaction
-    |> cast(attrs, [:uuid, :ap_id, :remote, :account_id, :note_id, :emoji, :created_at])
-    |> put_created_at()
-    |> CoreViews.Ids.put_ids_of_activity("xl")
+    |> cast(attrs, [:id, :ap_id, :account_id, :note_id, :emoji])
+    |> CoreViews.Ids.put_new_id(:registered_at)
+    |> unique_constraint(:ap_id, name: "reactions_ap/uri_index")
     |> validate_required([:account_id, :note_id, :emoji])
     |> unique_constraint([:account_id, :note_id, :emoji],
       name: "reactions_account_id_note_id_emoji_index"
     )
-  end
-
-  defp put_created_at(changeset) do
-    case get_field(changeset, :created_at) do
-      nil -> put_change(changeset, :created_at, DateTime.utc_now(:second))
-      _ -> changeset
-    end
   end
 end

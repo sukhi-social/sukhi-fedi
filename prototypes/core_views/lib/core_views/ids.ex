@@ -1,19 +1,14 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 defmodule CoreViews.Ids do
   @moduledoc """
-  The IDs of a record (`sukhi_id_s1_section_draft.md`).
-
-    * `ap/uuid`: a UUIDv7, the primary ID. hosigraph's integer `:id` stays inside.
-    * `ap/id`: the API ID. Local: `s1k..`, the UUID in readable form (35 characters, reversible).
-      Remote: `s0kza..`, a hash of the object's URI.
-    * `ap/short-id`: local only, the first 24 characters of `ap/id`.
+  The IDs of a record. The record's own id is a UUIDv7 (the Repo has `ids: :uuidv7`), and the API
+  gives it as it is, local or remote. `s1k..` is the same UUID in a form for URLs (35 characters,
+  reversible, `sukhi_id_s1_section_draft.md`).
   """
-  import Ecto.Changeset
 
   @alphabet ~c"0123456789abcdefghjkmnpqrstvwxyz"
   @digits Map.new(Enum.with_index(@alphabet))
   @day_ms 86_400_000
-  @short 24
 
   @doc "The `s1` ID of a UUIDv7. `code` is the category: `\"on\"`, `\"xa\"`, `\"xl\"`, `\"xf\"`."
   def s1(<<_::128>> = bin, <<_::binary-2>> = code) do
@@ -49,20 +44,44 @@ defmodule CoreViews.Ids do
   def decode_s1(_), do: :error
 
   @doc """
-  The `s0kza` ID of a remote URI: 128 bits of its SHA-256. The draft leaves open on which side the
-  26 characters are padded; here the number is padded on the left.
+  Give a new record its id, and put the time in that id into `field`: when the record was stored
+  here. The pair (that time, id) sorts as the id does, so an index on it walks in id order. An id
+  already given (an import, a test) is kept.
   """
-  def s0kza(uri) when is_binary(uri) do
-    <<hash::128, _::binary>> = :crypto.hash(:sha256, uri)
-    "s0kza" <> base32(hash, 26)
+  def put_new_id(%{data: %{id: nil}} = changeset, field) do
+    id =
+      Ecto.Changeset.get_field(changeset, :id) ||
+        Ecto.UUID.generate(version: 7, precision: :monotonic)
+
+    case Ecto.Type.cast(Ecto.Hosi.UUIDv7, id) do
+      {:ok, id} ->
+        changeset
+        |> Ecto.Changeset.put_change(:id, id)
+        |> Ecto.Changeset.put_change(field, stored_at(id))
+
+      :error ->
+        Ecto.Changeset.add_error(changeset, :id, "is not a UUIDv7")
+    end
   end
 
-  @doc "A queried ID as it is searched (draft section 2.6). Only `s1k` and `s0kza` are changed."
+  def put_new_id(changeset, _field), do: changeset
+
+  @doc "The time in a UUIDv7, to the second."
+  def stored_at(uuid) do
+    {:ok, <<ms::48, _::80>>} = Ecto.UUID.dump(uuid)
+    ms |> DateTime.from_unix!(:millisecond) |> DateTime.truncate(:second)
+  end
+
+  @doc "A new UUIDv7 that says `at`."
+  def id_at(%DateTime{} = at) do
+    {:ok, <<_::48, rest::80>>} = Ecto.UUID.dump(Ecto.UUID.generate(version: 7))
+    {:ok, id} = Ecto.UUID.load(<<DateTime.to_unix(at, :millisecond)::48, rest::80>>)
+    id
+  end
+
+  @doc "A queried ID as it is searched (draft section 2.6). Only `s1k` is changed."
   def normalize(id) when is_binary(id) do
     case String.downcase(id) do
-      "s0kza" <> _ = lower ->
-        lower
-
       "s1" <> _ = lower ->
         <<head::binary-size(5), rest::binary>> = pad_head(String.replace(lower, "-", ""))
         rest = String.replace(rest, ["o", "i", "l"], fn c -> if c == "o", do: "0", else: "1" end)
@@ -81,46 +100,6 @@ defmodule CoreViews.Ids do
   # shorter than the head: nothing can match it
   defp pad_head(id) when byte_size(id) < 5, do: String.pad_trailing(id, 5, "?")
   defp pad_head(id), do: id
-
-  @doc "The length of a short ID."
-  def short_length, do: @short
-
-  @doc """
-  Give a new record its IDs. `uri` is the remote object's URI, or nil for a local record. A UUID
-  that is already set is kept.
-  """
-  def put_ids(%{data: %{id: nil}} = changeset, code, uri) do
-    case get_field(changeset, :uuid) || Ecto.UUID.generate(version: 7) do
-      <<_::binary-14, "7", _::binary>> = uuid -> put_ids(changeset, code, uri, uuid)
-      _ -> add_error(changeset, :uuid, "is not a UUIDv7")
-    end
-  end
-
-  def put_ids(changeset, _code, _uri), do: changeset
-
-  @doc "`put_ids/3` for an activity, which says with `:remote` that it came from another server."
-  def put_ids_of_activity(changeset, code) do
-    if get_field(changeset, :remote) do
-      changeset = validate_required(changeset, [:ap_id])
-      put_ids(changeset, code, get_field(changeset, :ap_id))
-    else
-      put_ids(changeset, code, nil)
-    end
-    |> unique_constraint(:ap_id, name: name(changeset, "uri"))
-  end
-
-  defp put_ids(changeset, code, uri, uuid) do
-    api_id = if uri, do: s0kza(uri), else: s1(uuid, code)
-    short = if uri, do: nil, else: binary_part(api_id, 0, @short)
-
-    changeset
-    |> change(uuid: uuid, api_id: api_id, short_id: short)
-    |> unique_constraint(:uuid, name: name(changeset, "uuid"))
-    |> unique_constraint(:api_id, name: name(changeset, "id"))
-    |> unique_constraint(:short_id, name: name(changeset, "short-id"))
-  end
-
-  defp name(changeset, attr), do: "#{changeset.data.__meta__.source}_ap/#{attr}_index"
 
   defp base32(n, length) do
     for shift <- (length - 1)..0//-1, into: "" do
