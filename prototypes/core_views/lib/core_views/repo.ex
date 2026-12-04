@@ -6,6 +6,10 @@ defmodule CoreViews.Repo do
     [
       CoreViews.Actor,
       CoreViews.Note,
+      CoreViews.Media,
+      CoreViews.Poll,
+      CoreViews.PollOption,
+      CoreViews.PreviewCard,
       CoreViews.Tombstone,
       CoreViews.Boost,
       CoreViews.Reaction,

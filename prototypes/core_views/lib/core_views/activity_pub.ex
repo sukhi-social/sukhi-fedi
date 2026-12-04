@@ -19,6 +19,10 @@ defmodule CoreViews.ActivityPub do
     "nodeinfo",
     "relay",
     "emoji",
+    "media",
+    "poll",
+    "poll-option",
+    "preview-card",
     "tombstone"
   ]
 

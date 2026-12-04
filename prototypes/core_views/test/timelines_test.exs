@@ -18,8 +18,10 @@ defmodule CoreViews.TimelinesTest do
 
   defp ids(rows), do: Enum.map(rows, & &1.id)
 
-  # media are not ported: an attachment must name a record that is there, and any record does
-  defp attachments(n), do: for(_ <- 1..n, do: actor!(System.unique_integer([:positive]) + 1000).id)
+  defp attachments(n) do
+    for _ <- 1..n,
+        do: insert!(%CoreViews.Media{}, &CoreViews.Media.changeset/2, %{account_id: @friend}).id
+  end
 
   test "home: my notes and accepted follows', newest first, without direct notes" do
     a = note!(@me)

@@ -1,6 +1,7 @@
 # Core views prototype
 
-sukhi's name records, notes, follows, boosts, reactions, what it keeps about other servers (blocks,
+sukhi's name records, notes and their parts (media, polls, link cards), follows, boosts,
+reactions, what it keeps about other servers (blocks,
 bubble, map, watching, relays, emojis) and home / public / tag timelines, written as **views of
 facts** on `ecto_hosi` 0.3 (hosigraph `f15cf25`, 0.3.0-rc.3), to grow into sukhi's vocabulary
 before porting every schema. Nothing in `elixir/` uses it, and `elixir/` stays on `ecto_hosi` 0.2.1.
@@ -15,14 +16,14 @@ HOSI_REAL=1 PROBE_SIZE=20000 MIX_ENV=test mix run script/probe.exs
 
 The real-engine runs need libhosi (and `HOSI_JAVA` if `java` is older than 21). `ECTO_HOSI_PATH`
 and `HOSI_PATH` use a local hosigraph checkout. After changing `HOSI_BUILD`, run
-`mix deps.compile hosi --force`. All 35 tests passed on the native `dtlv` (Datalevin 1.2.10, Linux
+`mix deps.compile hosi --force`. All 40 tests passed on the native `dtlv` (Datalevin 1.2.10, Linux
 aarch64, libhosi of `f15cf25`); not run on the JVM.
 
 ## Mapping
 
 | sukhi today | Here |
 |---|---|
-| table | `ap/type`: `actor`, `note`, `announce`, `like`, `follow`, `tombstone` |
+| table | `ap/type`: `actor`, `note`, `announce`, `like`, `follow`, `server`, `nodeinfo`, `relay`, `emoji`, `media`, `poll`, `poll-option`, `preview-card`, `tombstone` |
 | `accounts` `username`, `domain`, `ap_id`, `actor_type` | the name record (`CoreViews.Actor`): `ap/preferred-username`, `actor/domain`, `ap/uri`, `actor/kind`; owned by `:nobody`; a tombstone when closed |
 | `notes.ap_id` | `ap/uri` (unique, set once) |
 | `notes.account_id` | `ap/attributed-to`, and `hosi/owner` |
@@ -32,6 +33,9 @@ aarch64, libhosi of `f15cf25`); not run on the JVM.
 | `follows.follower_uri`, `state` | `follow/actor-uri`, `follow/state` |
 | (none) | follow `follower_id` = `ap/actor`, and `hosi/owner` |
 | `note_media`, `note_tags`, `tags` | `ap/attachment`, `ap/tag`: many values on the note |
+| `media` | `media` (`CoreViews.Media`); `media/url` is a file (`hosi_file`), handed to `delete_files:` on erase |
+| `polls`, `poll_options` | `poll` and `poll-option` records; made only by `for_note/2`, `for_poll/2`, so their `hosi/owner` is the note's; they go with the note |
+| `preview_cards` | `preview-card`, one per note; made by `for_note/2`; goes with the note |
 | `created_at` | `ap/registered-at` (stored here; boosts: `announce/at`) and `ap/published` |
 | note delete | tombstone; boosts and reactions of the note go in the same write |
 | `instance_blocks`, `bubble_instances`, `map_peers`, `monitored_instances` | one `server` record by `server/domain` (`CoreViews.Server`) |
@@ -105,8 +109,7 @@ Open:
    From reading the code, 0.2.0 writes the same clause; not run on 0.2.0.
 6. **Attachments lose their order**: many values are a set.
 7. **A reference must name a record that is there**, on the real engine. The stand-in does not
-   check it. The engine's refusal says the id "is taken by another record", which misleads. Media
-   are not ported: the tests let any record stand in for an attachment.
+   check it. The engine's refusal says the id "is taken by another record", which misleads.
 8. **Equal times slow the walk.** With 11,000 notes of one second, each further 2,000-place step
    of `highest_in` took longer, up to 5.06 s against a 5 s timeout (the same without the IDs). The
    test now spaces them a second apart.
