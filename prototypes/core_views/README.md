@@ -1,7 +1,7 @@
 # Core views prototype
 
-sukhi's name records, notes and their parts (media, polls, link cards), follows, boosts,
-reactions, what it keeps about other servers (blocks,
+sukhi's name records and profiles, notes and their parts (media, polls, link cards), follows, boosts,
+reactions, bookmarks, pins, blocks, mutes, notes on people, lists, drafts, scheduled posts, markers, what it keeps about other servers (blocks,
 bubble, map, watching, relays, emojis) and home / public / tag timelines, written as **views of
 facts** on `ecto_hosi` 0.3 (hosigraph `f15cf25`, 0.3.0-rc.3), to grow into sukhi's vocabulary
 before porting every schema. Nothing in `elixir/` uses it, and `elixir/` stays on `ecto_hosi` 0.2.1.
@@ -16,15 +16,19 @@ HOSI_REAL=1 PROBE_SIZE=20000 MIX_ENV=test mix run script/probe.exs
 
 The real-engine runs need libhosi (and `HOSI_JAVA` if `java` is older than 21). `ECTO_HOSI_PATH`
 and `HOSI_PATH` use a local hosigraph checkout. After changing `HOSI_BUILD`, run
-`mix deps.compile hosi --force`. All 40 tests passed on the native `dtlv` (Datalevin 1.2.10, Linux
+`mix deps.compile hosi --force`. All 50 tests passed on the native `dtlv` (Datalevin 1.2.10, Linux
 aarch64, libhosi of `f15cf25`); not run on the JVM.
 
 ## Mapping
 
 | sukhi today | Here |
 |---|---|
-| table | `ap/type`: `actor`, `note`, `announce`, `like`, `follow`, `server`, `nodeinfo`, `relay`, `emoji`, `media`, `poll`, `poll-option`, `preview-card`, `tombstone` |
+| table | `ap/type`: `actor`, `note`, `announce`, `like`, `follow`, `server`, `nodeinfo`, `relay`, `emoji`, `media`, `poll`, `poll-option`, `preview-card`, `profile`, `bookmark`, `pin`, `block`, `mute`, `account-note`, `list`, `list-member`, `draft`, `scheduled`, `marker`, `tombstone` |
 | `accounts` `username`, `domain`, `ap_id`, `actor_type` | the name record (`CoreViews.Actor`): `ap/preferred-username`, `actor/domain`, `ap/uri`, `actor/kind`; owned by `:nobody`; a tombstone when closed |
+| `accounts` display name, bio, emojis, fields, pictures, public keys, inboxes, aliases, move, group rules | the profile record (`CoreViews.Profile`, `profile/*`), one per actor by `profile/actor`, owned by the actor: erased when the account is closed. Secrets, settings and running state stay in PostgreSQL; `is_bot` is the name record's `kind` |
+| `bookmarks`, `pinned_notes`, `blocks`, `mutes`, `account_notes` | `bookmark`, `pin`, `block`, `mute`, `account-note`, each with its own `<type>/by` and `<type>/note` or `<type>/target`; the marker's; marks on a note go with it |
+| `lists`, `list_accounts` | `list`, and `list-member` made by `for_list/2` (the list's maker owns it; it goes with the list) |
+| `notes_drafts`, `scheduled_statuses`, `markers` | `draft` (one per person), `scheduled`, `marker` (one per timeline); `marker/last-read` stays text: a client may send an old number |
 | `notes.ap_id` | `ap/uri` (unique, set once) |
 | `notes.account_id` | `ap/attributed-to`, and `hosi/owner` |
 | boost / reaction `account_id`, `note_id` | `ap/actor`, `ap/object` |
@@ -115,7 +119,7 @@ Open:
    test now spaces them a second apart.
 9. **`Repo.facts/1` and `Repo.erase_account/1` do not take UUID text** with `ids: :uuidv7`: they
    take a struct or the id as kept (a 128-bit integer), and `facts` answers ids in that form. The
-   tests turn ids into it with `kept/1`.
+   tests turn ids into it with `kept/1`. Yet `erase_account`'s `erased:` answers UUID text.
 
 ## Timings
 

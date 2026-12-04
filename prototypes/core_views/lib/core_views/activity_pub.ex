@@ -11,6 +11,7 @@ defmodule CoreViews.ActivityPub do
 
   @types [
     "actor",
+    "profile",
     "note",
     "announce",
     "like",
@@ -23,6 +24,16 @@ defmodule CoreViews.ActivityPub do
     "poll",
     "poll-option",
     "preview-card",
+    "bookmark",
+    "pin",
+    "block",
+    "mute",
+    "account-note",
+    "list",
+    "list-member",
+    "draft",
+    "scheduled",
+    "marker",
     "tombstone"
   ]
 
