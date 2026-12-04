@@ -9,7 +9,11 @@ defmodule CoreViews.Repo do
       CoreViews.Tombstone,
       CoreViews.Boost,
       CoreViews.Reaction,
-      CoreViews.Follow
+      CoreViews.Follow,
+      CoreViews.Server,
+      CoreViews.Nodeinfo,
+      CoreViews.Relay,
+      CoreViews.Emoji
     ]
   end
 end

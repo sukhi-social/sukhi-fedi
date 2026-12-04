@@ -156,7 +156,6 @@ defmodule CoreViews.TimelinesTest do
     old = DateTime.add(DateTime.utc_now(:second), -60)
     theirs = note!(@other, id: CoreViews.Ids.id_at(old))
     boost = boost!(@friend, theirs, id: CoreViews.Ids.id_at(old))
-    now = DateTime.utc_now(:second)
 
     notes = for _ <- 1..3_000, do: %{account_id: @other, content: "n"}
     rows = insert_many(%Note{}, &Note.changeset/2, notes)

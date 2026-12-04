@@ -1,8 +1,9 @@
 # Core views prototype
 
-sukhi's notes, follows, boosts, reactions and home / public / tag timelines, written as **views of
-facts** on `ecto_hosi` 0.3 (hosigraph `f15cf25`, 0.3.0-rc.3), to grow into sukhi's vocabulary before
-porting every schema. Nothing in `elixir/` uses it, and `elixir/` stays on `ecto_hosi` 0.2.1.
+sukhi's name records, notes, follows, boosts, reactions, what it keeps about other servers (blocks,
+bubble, map, watching, relays, emojis) and home / public / tag timelines, written as **views of
+facts** on `ecto_hosi` 0.3 (hosigraph `f15cf25`, 0.3.0-rc.3), to grow into sukhi's vocabulary
+before porting every schema. Nothing in `elixir/` uses it, and `elixir/` stays on `ecto_hosi` 0.2.1.
 
 ```sh
 mix deps.get
@@ -14,7 +15,7 @@ HOSI_REAL=1 PROBE_SIZE=20000 MIX_ENV=test mix run script/probe.exs
 
 The real-engine runs need libhosi (and `HOSI_JAVA` if `java` is older than 21). `ECTO_HOSI_PATH`
 and `HOSI_PATH` use a local hosigraph checkout. After changing `HOSI_BUILD`, run
-`mix deps.compile hosi --force`. All 29 tests passed on the native `dtlv` (Datalevin 1.2.10, Linux
+`mix deps.compile hosi --force`. All 35 tests passed on the native `dtlv` (Datalevin 1.2.10, Linux
 aarch64, libhosi of `f15cf25`); not run on the JVM.
 
 ## Mapping
@@ -33,6 +34,13 @@ aarch64, libhosi of `f15cf25`); not run on the JVM.
 | `note_media`, `note_tags`, `tags` | `ap/attachment`, `ap/tag`: many values on the note |
 | `created_at` | `ap/registered-at` (stored here; boosts: `announce/at`) and `ap/published` |
 | note delete | tombstone; boosts and reactions of the note go in the same write |
+| `instance_blocks`, `bubble_instances`, `map_peers`, `monitored_instances` | one `server` record by `server/domain` (`CoreViews.Server`) |
+| `nodeinfo_snapshots` | `nodeinfo` records pointing at the server (they go with it) |
+| `relays` | `relay` (`relay/actor-uri` unique) |
+| `custom_emojis` | `emoji` (a shortcode is one per server, this one included) |
+| `tags` | none: a note's `ap/tag` |
+| `delivery_receipts` and the tables already in PostgreSQL (`pull_*`, `metric_samples`, ...) | stay out of hosigraph |
+| `created_by` of the above | `server/decided-by`, `relay/decided-by`: a name record, forgotten when the account is closed |
 
 `ap/actor`, `ap/object` and `ap/content` are not in the hosigraph plan's attribute table yet.
 

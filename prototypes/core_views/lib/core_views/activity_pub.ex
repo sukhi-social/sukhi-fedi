@@ -9,7 +9,18 @@ defmodule CoreViews.ActivityPub do
   """
   use Ecto.Hosi.Vocabulary, prefix: "ap"
 
-  @types ["actor", "note", "announce", "like", "follow", "tombstone"]
+  @types [
+    "actor",
+    "note",
+    "announce",
+    "like",
+    "follow",
+    "server",
+    "nodeinfo",
+    "relay",
+    "emoji",
+    "tombstone"
+  ]
 
   attribute(:type, :keyword, values: @types, record_type: true)
   attribute(:former_type, :keyword, values: @types -- ["tombstone"])
