@@ -2,8 +2,8 @@
 defmodule CoreViews.MixProject do
   use Mix.Project
 
-  # hosigraph `main` at the merge of the facts-and-views `ecto_hosi`.
-  @hosigraph "266b4f2d8539942c57d84baed73aaacfa0c59820"
+  # hosigraph `main` with `ecto_hosi` 0.3.0-rc.3 (`ids: :uuidv7`).
+  @hosigraph "b6381af3ec7bf80ca6dd2541e47cdfcb484d3d5a"
 
   def project do
     [

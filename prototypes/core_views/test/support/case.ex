@@ -9,7 +9,7 @@ defmodule CoreViews.Case do
     quote do
       import CoreViews.Case
       import Ecto.Query
-      alias CoreViews.{Boost, Follow, Note, Reaction, Repo, Timelines, Tombstone}
+      alias CoreViews.{Actor, Boost, Follow, Note, Reaction, Repo, Timelines, Tombstone}
     end
   end
 
@@ -18,19 +18,37 @@ defmodule CoreViews.Case do
     File.rm_rf!(dir)
 
     backend =
-      case System.get_env("HOSI_REAL") do
-        nil ->
+      cond do
+        System.get_env("HOSI_REAL") == nil ->
           [hosi: Ecto.Hosi.Fake]
 
-        _ ->
+        dtlv = System.get_env("HOSI_DTLV") ->
+          [khana: [dtlv: dtlv]]
+
+        true ->
           java = System.get_env("HOSI_JAVA", "java")
           [khana: [jvm: System.fetch_env!("HOSI_JAR"), java: java]]
       end
 
-    start_supervised!({Repo, [dir: dir, schemas: Repo.views()] ++ backend}, restart: :temporary)
+    start_supervised!(
+      {Repo, [dir: dir, schemas: Repo.views(), ids: :uuidv7] ++ backend},
+      restart: :temporary
+    )
 
     on_exit(fn -> File.rm_rf!(dir) end)
+
+    # the accounts the tests use: a reference must name a record that is there
+    for n <- [2, 3, 4], do: actor!(n)
     :ok
+  end
+
+  @doc "The name record of `account(n)`."
+  def actor!(n) do
+    insert!(%CoreViews.Actor{}, &CoreViews.Actor.changeset/2, %{
+      id: account(n),
+      ap_id: uri(account(n)),
+      username: "u#{n}"
+    })
   end
 
   def note!(account_id, attrs \\ %{}) do
@@ -57,16 +75,30 @@ defmodule CoreViews.Case do
     })
   end
 
-  def insert(struct, changeset, attrs) do
-    CoreViews.Records.insert(fn
-      nil -> changeset.(struct, attrs)
-      uuid -> changeset.(struct, Map.put(attrs, :uuid, uuid))
-    end)
-  end
+  def insert(struct, changeset, attrs), do: Repo.insert(changeset.(struct, attrs))
 
   def insert!(struct, changeset, attrs) do
     {:ok, record} = insert(struct, changeset, attrs)
     record
+  end
+
+  @doc "An account id as PostgreSQL gives it: a UUIDv7, not a record of hosigraph."
+  def account(n), do: "01900000-0000-7000-8000-" <> String.pad_leading("#{n}", 12, "0")
+
+  @doc """
+  Many records through their changesets, in batches of 2,000 (`insert_all` passes the changeset
+  by, so a row would have no stored time).
+  """
+  def insert_many(struct, changeset, attrs_list) do
+    attrs_list
+    |> Enum.chunk_every(2_000)
+    |> Enum.flat_map(fn chunk ->
+      steps =
+        for {attrs, i} <- Enum.with_index(chunk), do: {:insert, {i, changeset.(struct, attrs)}}
+
+      {:ok, written} = Repo.write_batch(steps, timeout: 120_000)
+      for i <- 0..(length(chunk) - 1), do: Map.fetch!(written, i)
+    end)
   end
 
   def uri(account_id), do: "https://here.test/users/#{account_id}"

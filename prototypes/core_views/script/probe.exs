@@ -12,8 +12,12 @@ defmodule Probe.TupleBoost do
   hosi_owner :account_id
   hosi_unique [:account_id, :note_id], tuple: true
 
+  @primary_key {:id, Ecto.Hosi.UUIDv7, read_after_writes: true}
   schema "boosts" do
-    hosi_attributes CoreViews.ActivityPub, type: :type, account_id: :actor, note_id: :object
+    hosi_attributes CoreViews.ActivityPub,
+      type: :type,
+      account_id: {:actor, type: Ecto.Hosi.UUIDv7},
+      note_id: {:object, type: Ecto.Hosi.UUIDv7}
   end
 end
 
@@ -25,9 +29,18 @@ backend =
     else: [hosi: Ecto.Hosi.Fake]
 
 start = fn name, views ->
-  {:ok, pid} = Repo.start_link([dir: Path.join(dir, name), schemas: views] ++ backend)
+  {:ok, pid} = Repo.start_link([dir: Path.join(dir, name), schemas: views, ids: :uuidv7] ++ backend)
   pid
 end
+
+# an account id as PostgreSQL gives it
+acct = fn n -> "01900000-0000-7000-8000-" <> String.pad_leading("#{n}", 12, "0") end
+
+# its name record: a reference must name a record that is there
+actor = fn n ->
+  Repo.insert!(%CoreViews.Actor{id: acct.(n), ap_id: "https://here.test/users/#{n}", username: "u#{n}"})
+end
+
 
 try_ = fn label, fun ->
   result =
@@ -48,21 +61,24 @@ end
 IO.puts("== 1. a tuple rule over shared attributes")
 views = [Probe.TupleBoost | Repo.views() -- [CoreViews.Boost]]
 pid = start.("tuple", views)
+Enum.each([2, 3], actor)
 
 try_.("a follow (has actor and object)", fn ->
-  Repo.insert!(%CoreViews.Follow{follower_id: 3, follower_uri: "u", followee_id: 2}).id
+  Repo.insert!(%CoreViews.Follow{follower_id: acct.(3), follower_uri: "u", followee_id: acct.(2)}).id
 end)
 
-try_.("a note (neither)", fn -> Repo.insert!(%Note{account_id: 2, content: "a"}).id end)
+try_.("a note (neither)", fn -> Repo.insert!(%Note{account_id: acct.(2), content: "a"}).id end)
 note = Repo.one!(from n in Note, limit: 1)
-react = fn e -> %CoreViews.Reaction{account_id: 3, note_id: note.id, emoji: e} |> Repo.insert!() end
+react = fn e -> %CoreViews.Reaction{account_id: acct.(3), note_id: note.id, emoji: e} |> Repo.insert!() end
 try_.("first reaction", fn -> react.("a").id end)
 try_.("second reaction, other emoji", fn -> react.("b").id end)
 Supervisor.stop(pid)
 
 IO.puts("== 2. many-valued facts")
 pid = start.("main", Repo.views())
-n = Repo.insert!(%Note{account_id: 2, content: "a", media_ids: [901, 900], tags: ["b", "a"]})
+Enum.each([2, 900, 901], actor)
+# media are not ported: any record stands in for an attachment
+n = Repo.insert!(%Note{account_id: acct.(2), content: "a", media_ids: [acct.(901), acct.(900)], tags: ["b", "a"]})
 
 try_.("media ids and tags read back", fn ->
   m = Repo.get!(Note, n.id)
@@ -70,7 +86,7 @@ try_.("media ids and tags read back", fn ->
 end)
 
 IO.puts("== 3. EXISTS note_media in plain Ecto")
-Repo.insert!(%Note{account_id: 2, content: "no media"})
+Repo.insert!(%Note{account_id: acct.(2), content: "no media"})
 
 try_.("where not is_nil(n.media_ids)", fn ->
   Repo.all(from x in Note, where: not is_nil(x.media_ids), select: x.id)
@@ -101,25 +117,29 @@ if System.get_env("PROBE_SIZE") do
   size = String.to_integer(System.get_env("PROBE_SIZE"))
   IO.puts("== 5. sizes: #{size} public notes by 100 authors; home of someone who follows 50")
   pid = start.("size", Repo.views())
-  now = DateTime.utc_now(:second)
-
+  Enum.each([1000 | Enum.to_list(2..101)], actor)
+  # through the changesets (insert_all would leave no stored time), in batches
   insert = fn view, rows ->
     rows
     |> Enum.chunk_every(2_000)
-    |> Enum.each(&Repo.insert_all(view, &1, timeout: 120_000))
+    |> Enum.each(fn chunk ->
+      steps = for {attrs, i} <- Enum.with_index(chunk), do: {:insert, {i, view.changeset(struct(view), attrs)}}
+      {:ok, _} = Repo.write_batch(steps, timeout: 120_000)
+    end)
   end
 
-  insert.(Note, for(i <- 1..size, do: %{account_id: 2 + rem(i, 100), content: "n#{i}", visibility: "public", created_at: now}))
+  insert.(Note, for(i <- 1..size, do: %{account_id: acct.(2 + rem(i, 100)), content: "n#{i}", visibility: "public"}))
   follower_uri = "https://here.test/users/1000"
+  me = acct.(1000)
 
   for a <- 2..51 do
-    Repo.insert!(%CoreViews.Follow{follower_id: 1000, follower_uri: follower_uri, followee_id: a, state: "accepted"})
+    Repo.insert!(%CoreViews.Follow{follower_id: me, follower_uri: follower_uri, followee_id: acct.(a), state: "accepted"})
   end
 
-  some = Repo.all(from x in Note, where: x.account_id == 2, select: x.id)
-  insert.(CoreViews.Boost, for(id <- Enum.take(some, 5), do: %{account_id: 3, note_id: id, created_at: now}))
+  some = Repo.all(from x in Note, where: x.account_id == ^acct.(2), select: x.id)
+  insert.(CoreViews.Boost, for(id <- Enum.take(some, 5), do: %{account_id: acct.(3), note_id: id}))
 
-  boosts = fn -> Repo.highest_in(CoreViews.Boost, {:account_id, :created_at}, [3], 40) end
+  boosts = fn -> Repo.highest_in(CoreViews.Boost, {:account_id, :registered_at}, [acct.(3)], 40) end
   opts = [reply_here: "https://here.test/%"]
   IO.puts("public, query + order_by: " <> ms.(fn -> CoreViews.Timelines.public() end))
 
@@ -128,17 +148,17 @@ if System.get_env("PROBE_SIZE") do
       ms.(fn -> Repo.highest(:"ap/registered-at", 100, load: Note) end)
   )
 
-  IO.puts("home: " <> ms.(fn -> CoreViews.Timelines.home(1000, follower_uri, opts) end))
+  IO.puts("home: " <> ms.(fn -> CoreViews.Timelines.home(me, follower_uri, opts) end))
 
   IO.puts(
     "home, only_media: " <>
-      ms.(fn -> CoreViews.Timelines.home(1000, follower_uri, opts ++ [only_media: true]) end)
+      ms.(fn -> CoreViews.Timelines.home(me, follower_uri, opts ++ [only_media: true]) end)
   )
 
   IO.puts(
     "home, keyword gate on 50: " <>
       ms.(fn ->
-        CoreViews.Timelines.home(1000, follower_uri, opts ++ [keywords: [{Enum.to_list(2..51), "n1"}]])
+        CoreViews.Timelines.home(me, follower_uri, opts ++ [keywords: [{Enum.map(2..51, acct), "n1"}]])
       end)
   )
 
@@ -148,7 +168,7 @@ if System.get_env("PROBE_SIZE") do
   # reactions share `ap/actor` + `ap/registered-at`, so they sit in the boosts' index
   insert.(
     CoreViews.Reaction,
-    for(id <- Enum.take(ids, div(size, 2)), do: %{account_id: 3, note_id: id, emoji: "a", created_at: DateTime.add(now, 60)})
+    for(id <- Enum.take(ids, div(size, 2)), do: %{account_id: acct.(3), note_id: id, emoji: "a"})
   )
 
   try_.("... boosts found", fn -> length(boosts.()) end)

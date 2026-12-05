@@ -11,24 +11,15 @@ defmodule CoreViews.Timelines do
     * `:gates` – `%{only_media:, hide_boosts:, hide_sensitive:, hide_replies:, replies_to_me:}`
     * `:keywords` – `[{member_ids, keyword}]`
     * `:reply_here` – the `like` pattern of a post on this server
-    * `:max_id`, `:since_id`, `:min_id` – API IDs (a boost row's is the boost's own). Rows are
-      ordered by hosigraph's integer (a time and a counter), never by the text of an API ID.
+    * `:max_id`, `:since_id`, `:min_id` – API IDs (a boost row's is the boost's own). A row's
+      place is its id, a UUIDv7: when it was stored here, whatever its server says.
   """
   import Ecto.Query
-  import Bitwise
-  alias CoreViews.{Boost, Follow, Ids, Note, Records, Repo}
+  alias CoreViews.{Boost, Follow, Ids, Note, Repo}
 
-  @epoch_ms 1_767_225_600_000
-  @counter_bits 21
   # most places in one step of the index walk: Datalevin fails to compile `id in ^ids` with another
   # condition at 10,240 ids, and a read gives up after 5 s
   @step 2_000
-
-  # `SukhiFedi.Store.Ids`
-  def encode(unix_ms, counter),
-    do: bsl(max(unix_ms - @epoch_ms, 0), @counter_bits) ||| rem(counter, bsl(1, @counter_bits))
-
-  def to_datetime(id), do: DateTime.from_unix!(bsr(id, @counter_bits) + @epoch_ms, :millisecond)
 
   def home(account_id, actor_uri, opts \\ []),
     do: paged(opts, &home_page(account_id, actor_uri, &1))
@@ -94,7 +85,7 @@ defmodule CoreViews.Timelines do
     )
   end
 
-  @doc "Boosts as `%{id: cursor, api_id:, boost_id:, booster_id:, note:}`."
+  @doc "Boosts as `%{id: boost id, booster_id:, note:}`."
   def boosts(account_ids, limit, opts, hidden),
     do: paged(opts, &boost_page(account_ids, limit, &1, hidden))
 
@@ -105,25 +96,14 @@ defmodule CoreViews.Timelines do
         on: n.id == b.note_id,
         where: b.id in ^ids,
         where: n.visibility in ["public", "unlisted"],
-        order_by: [desc: b.created_at],
+        order_by: [desc: b.id],
         limit: ^limit,
-        select: %{
-          boost_id: b.id,
-          api_id: b.api_id,
-          created_at: b.created_at,
-          booster_id: b.account_id,
-          note: n
-        }
+        select: %{id: b.id, booster_id: b.account_id, note: n}
       )
       |> gate(hidden, fn q, m -> where(q, [_b, n], n.account_id not in ^m) end)
-      |> boost_bounds(opts)
+      |> page_bounds(opts)
       |> Repo.all()
     end)
-    |> Enum.map(fn row ->
-      Map.put(row, :id, encode(DateTime.to_unix(row.created_at, :millisecond), row.boost_id))
-    end)
-    |> exact(opts[:max_id], &</2)
-    |> exact(opts[:since_id] || opts[:min_id], &>/2)
   end
 
   def public(opts \\ []), do: paged(opts, &public_page/1)
@@ -154,21 +134,17 @@ defmodule CoreViews.Timelines do
   end
 
   @doc """
-  The place in a timeline an API ID names: a note's integer id, or for a boost the cursor made
-  from its time. A local record that is gone (an undone boost) still says its time in its `s1` ID;
-  a remote one does not, and then there is no place: `:error`.
+  The place in a timeline an API ID names: the UUID it is or stands for. A record that is gone
+  (an undone boost) still names its place.
   """
   def cursor(api_id) do
-    case Records.resolve(api_id) do
-      %Boost{id: id, created_at: at} ->
-        {:ok, encode(DateTime.to_unix(at, :millisecond), id)}
-
-      %{id: id} ->
+    case Ecto.Type.cast(Ecto.Hosi.UUIDv7, api_id) do
+      {:ok, id} ->
         {:ok, id}
 
-      nil ->
+      :error ->
         case Ids.decode_s1(Ids.normalize(api_id)) do
-          {:ok, %{unix_ms: ms}} -> {:ok, encode(ms, 0)}
+          {:ok, %{uuid: id}} -> {:ok, id}
           :error -> :error
         end
     end
@@ -227,57 +203,42 @@ defmodule CoreViews.Timelines do
   defp gate(query, ids, fun), do: fun.(query, ids)
 
   defp page(query, opts) do
-    query =
-      Enum.reduce([:max_id, :since_id, :min_id], query, fn key, q ->
-        case {key, opts[key]} do
-          {_, nil} -> q
-          {:max_id, id} -> where(q, [n], n.id < ^id)
-          {_, id} -> where(q, [n], n.id > ^id)
-        end
-      end)
-
-    query |> order_by([n], desc: n.id) |> limit(^Map.get(opts, :limit, 20))
+    query |> page_bounds(opts) |> order_by([n], desc: n.id) |> limit(^Map.get(opts, :limit, 20))
   end
 
-  defp boost_bounds(query, opts) do
-    query =
-      case opts[:max_id] do
-        nil -> query
-        id -> where(query, [b], b.created_at <= ^to_datetime(id))
+  defp page_bounds(query, opts) do
+    Enum.reduce([:max_id, :since_id, :min_id], query, fn key, q ->
+      case {key, opts[key]} do
+        {_, nil} -> q
+        {:max_id, id} -> where(q, [n], n.id < ^id)
+        {_, id} -> where(q, [n], n.id > ^id)
       end
-
-    case opts[:since_id] || opts[:min_id] do
-      nil -> query
-      id -> where(query, [b], b.created_at >= ^to_datetime(id))
-    end
+    end)
   end
 
-  defp exact(rows, nil, _cmp), do: rows
-  defp exact(rows, cursor, cmp), do: Enum.filter(rows, &cmp.(&1.id, cursor))
-
-  # `SukhiFedi.Timelines.newest/5`: candidates from the (account, created_at) index while the gates
-  # leave fewer than asked. sukhi asks again from the top for twice as many; this goes on from the
-  # last place, in steps that stop growing.
+  # `SukhiFedi.Timelines.newest/5`: candidates from the (account, registered_at) index while the
+  # gates leave fewer than asked. sukhi asks again from the top for twice as many; this goes on from
+  # the last place, in steps that stop growing.
   defp newest(_view, [], _limit, _opts, _run), do: []
 
   defp newest(view, account_ids, limit, opts, run) do
     place =
       case opts[:max_id] do
         nil -> nil
-        id -> %{at: bound(id, 1), id: 9_223_372_036_854_775_807}
+        id -> %{at: Ids.stored_at(id), id: id}
       end
 
     floor =
       case opts[:since_id] || opts[:min_id] do
         nil -> nil
-        id -> bound(id, -1)
+        id -> Ids.stored_at(id)
       end
 
     walk(view, account_ids, limit, run, place, floor, max(limit * 2, 40), [])
   end
 
   defp walk(view, account_ids, limit, run, place, floor, n, found) do
-    places = Repo.highest_in(view, {:account_id, :created_at}, account_ids, n, after: place)
+    places = Repo.highest_in(view, {:account_id, :registered_at}, account_ids, n, after: place)
     found = found ++ run.(Enum.map(places, & &1.id))
 
     cond do
@@ -287,14 +248,11 @@ defmodule CoreViews.Timelines do
       length(places) < n ->
         found
 
-      floor != nil and DateTime.compare(List.last(places).at, floor) != :gt ->
+      floor != nil and DateTime.compare(List.last(places).at, floor) == :lt ->
         found
 
       true ->
         walk(view, account_ids, limit, run, List.last(places), floor, min(n * 2, @step), found)
     end
   end
-
-  defp bound(id, seconds),
-    do: id |> to_datetime() |> DateTime.add(seconds, :second) |> DateTime.truncate(:second)
 end
