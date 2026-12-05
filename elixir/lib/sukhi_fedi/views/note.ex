@@ -121,7 +121,7 @@ defmodule SukhiFedi.Views.Note do
     |> validate_required(if allow_blank?, do: [:account_id], else: [:content, :account_id])
     # Bounds storage from a multi-MB post. Generous enough for a hackers.pub `Article`.
     |> validate_length(:content, max: 100_000)
-    |> validate_inclusion(:visibility, ["public", "followers", "direct"])
+    |> validate_inclusion(:visibility, SukhiFedi.Visibility.all())
     |> unique_constraint(:ap_id, name: "notes_ap/uri_index")
   end
 
