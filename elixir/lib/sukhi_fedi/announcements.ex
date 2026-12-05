@@ -26,7 +26,7 @@ defmodule SukhiFedi.Announcements do
 
   import Ecto.Query
 
-  alias SukhiFedi.Repo
+  alias SukhiFedi.{AccountRepo, Repo}
   alias SukhiFedi.Schema.{Announcement, AnnouncementDismissal}
 
   # ── readers ───────────────────────────────────────────────────────────────
@@ -42,7 +42,7 @@ defmodule SukhiFedi.Announcements do
     now = DateTime.utc_now() |> DateTime.truncate(:second)
 
     announcements =
-      Repo.all(
+      AccountRepo.all(
         from a in Announcement,
           where: a.published == true,
           where: is_nil(a.starts_at) or a.starts_at <= ^now,
@@ -71,7 +71,7 @@ defmodule SukhiFedi.Announcements do
   `{:error, :not_found}` for an announcement that isn't active, so a
   reader can't probe drafts.
   """
-  @spec dismiss(String.t(), integer() | String.t()) :: :ok | {:error, :not_found}
+  @spec dismiss(String.t(), String.t()) :: :ok | {:error, :not_found}
   def dismiss(viewer_id, id) when is_uuid(viewer_id) do
     with {:ok, ann} <- fetch_active(viewer_id, id) do
       %AnnouncementDismissal{}
@@ -83,7 +83,7 @@ defmodule SukhiFedi.Announcements do
   end
 
   defp fetch_active(viewer_id, id) do
-    case SukhiFedi.Coercion.parse_id(id) do
+    case SukhiFedi.Coercion.parse_uuid(id) do
       nil ->
         {:error, :not_found}
 
@@ -101,14 +101,14 @@ defmodule SukhiFedi.Announcements do
 
   @spec list_all() :: [Announcement.t()]
   def list_all do
-    Repo.all(from a in Announcement, order_by: [desc: a.id])
+    AccountRepo.all(from a in Announcement, order_by: [desc: a.id])
   end
 
-  @spec get(integer() | String.t()) :: {:ok, Announcement.t()} | {:error, :not_found}
+  @spec get(String.t()) :: {:ok, Announcement.t()} | {:error, :not_found}
   def get(id) do
-    case SukhiFedi.Coercion.parse_id(id) do
+    case SukhiFedi.Coercion.parse_uuid(id) do
       nil -> {:error, :not_found}
-      n -> Repo.get(Announcement, n) |> wrap()
+      n -> AccountRepo.get(Announcement, n) |> wrap()
     end
   end
 
@@ -116,23 +116,23 @@ defmodule SukhiFedi.Announcements do
   def create(attrs) do
     %Announcement{}
     |> Announcement.changeset(stamp_published(stringify(attrs)))
-    |> Repo.insert()
+    |> AccountRepo.insert()
   end
 
-  @spec update(integer() | String.t(), map()) ::
+  @spec update(String.t(), map()) ::
           {:ok, Announcement.t()} | {:error, :not_found | Ecto.Changeset.t()}
   def update(id, attrs) do
     with {:ok, ann} <- get(id) do
       ann
       |> Announcement.changeset(stamp_published(stringify(attrs), ann))
-      |> Repo.update()
+      |> AccountRepo.update()
     end
   end
 
-  @spec delete(integer() | String.t()) :: {:ok, Announcement.t()} | {:error, :not_found}
+  @spec delete(String.t()) :: {:ok, Announcement.t()} | {:error, :not_found}
   def delete(id) do
     with {:ok, ann} <- get(id) do
-      Repo.delete(ann)
+      AccountRepo.delete(ann)
     end
   end
 

@@ -18,7 +18,7 @@ defmodule SukhiFedi.Metrics do
 
   import Ecto.Query
 
-  alias SukhiFedi.Repo
+  alias SukhiFedi.AccountRepo
   alias SukhiFedi.SystemMetrics
   alias SukhiFedi.Schema.MetricSample
 
@@ -32,7 +32,7 @@ defmodule SukhiFedi.Metrics do
     |> to_row()
     |> Map.put(:outbox_dlq_depth, dlq_depth())
     |> then(&struct(MetricSample, &1))
-    |> Repo.insert!()
+    |> AccountRepo.insert!()
   end
 
   @doc """
@@ -81,7 +81,7 @@ defmodule SukhiFedi.Metrics do
       order_by: [asc: s.sampled_at],
       limit: ^limit
     )
-    |> Repo.all()
+    |> AccountRepo.all()
     |> Enum.map(&to_map/1)
   end
 
@@ -89,7 +89,7 @@ defmodule SukhiFedi.Metrics do
   @spec prune(pos_integer()) :: non_neg_integer()
   def prune(retention_days) when is_integer(retention_days) and retention_days > 0 do
     cutoff = DateTime.add(DateTime.utc_now(), -retention_days * 86_400, :second)
-    {deleted, _} = Repo.delete_all(from(s in MetricSample, where: s.sampled_at < ^cutoff))
+    {deleted, _} = AccountRepo.delete_all(from(s in MetricSample, where: s.sampled_at < ^cutoff))
     # The Pull Federation counters share the same retention.
     deleted + SukhiFedi.PullFederation.Stats.prune(retention_days)
   end

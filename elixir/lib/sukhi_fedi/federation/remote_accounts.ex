@@ -115,7 +115,7 @@ defmodule SukhiFedi.Federation.RemoteAccounts do
   # FEP-844e: remember what the actor's host says it implements. A failure
   # here must never fail the ingest that found the document.
   defp learn_capabilities(actor_json) do
-    SukhiShared.PeerCapabilities.learn(Repo, actor_json)
+    SukhiShared.PeerCapabilities.learn(AccountRepo, actor_json)
   rescue
     e -> require Logger; Logger.warning("peer capabilities: #{Exception.message(e)}")
   end

@@ -2,14 +2,11 @@
 defmodule SukhiFedi.Schema.PullHost do
   @moduledoc """
   When to pull from a host next.
-
-  This module is what gives hosigraph the types of its columns. The row's own key is the
-  entity id; the table's old composite key is by convention, not enforced.
   """
 
   use Ecto.Schema
 
-  @primary_key {:id, :id, autogenerate: true}
+  @primary_key {:id, Ecto.UUID, autogenerate: [version: 7, precision: :monotonic]}
   schema "pull_hosts" do
     field(:host, :string)
     field(:next_pull_at, :naive_datetime_usec)

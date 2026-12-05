@@ -59,7 +59,7 @@ defmodule SukhiFedi.Application do
         # Pull Federation: counters folded into pull_stats in batches, the
         # task pool the puller runs pulls in, and the puller itself (:ignore
         # when :pull_federation tick_ms is nil, as in the test env).
-        {SukhiShared.PullStats, repo: SukhiFedi.Repo},
+        {SukhiShared.PullStats, repo: SukhiFedi.AccountRepo},
         {Task.Supervisor, name: SukhiFedi.PullFederation.TaskSup},
         SukhiFedi.PullFederation.Puller,
         # Holds the latest L4 telemetry snapshot the WebTransport edge relay

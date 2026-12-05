@@ -1,13 +1,13 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 defmodule SukhiShared.PullStats do
   @moduledoc """
-  Pull Federation metrics: counted in memory, written to the store in
+  Pull Federation metrics: counted in memory, written to PostgreSQL in
   batches. This is the one place the `pull_stats` / `pull_peer_stats`
   tables are written, from both nodes.
 
   `bump/2` is a handful of ETS operations, so it is safe on the hot path
   (one call per notification, per served page, per applied activity). The
-  flusher (`start_link/1`, one per node, given that node's `Repo`) folds
+  flusher (`start_link/1`, one per node, given a PostgreSQL repo) folds
   the counters into hourly rows every few seconds — pay once per batch,
   never one row update per event. Counters are the *only* thing lost if a
   node dies mid-interval; nothing else depends on them, so they stay out of

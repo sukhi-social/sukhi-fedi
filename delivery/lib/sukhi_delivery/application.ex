@@ -16,7 +16,7 @@ defmodule SukhiDelivery.Application do
         SukhiDelivery.Repo,
         SukhiDelivery.Cache.Ets,
         # Pull Federation counters, folded into pull_stats in batches.
-        {SukhiShared.PullStats, repo: SukhiDelivery.Repo},
+        {SukhiShared.PullStats, repo: SukhiDelivery.QueueRepo},
         # Outbound HTTP pool for remote inbox POSTs. Tune via
         # `sukhi_delivery_pool_utilization` (stays near 1.0 → scale up).
         # Sizing comes from `:finch_pool` (see runtime.exs).

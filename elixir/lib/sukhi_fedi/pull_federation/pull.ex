@@ -21,7 +21,7 @@ defmodule SukhiFedi.PullFederation.Pull do
 
   alias SukhiFedi.AP.Ingest
   alias SukhiFedi.Fedi.{Fetcher, HttpFetch}
-  alias SukhiFedi.Repo
+  alias SukhiFedi.AccountRepo
   alias SukhiShared.{PeerCapabilities, PullStats}
 
   @max_cursors 64
@@ -68,14 +68,14 @@ defmodule SukhiFedi.PullFederation.Pull do
         limit: ^@max_cursors,
         select: {p.actor_uri, p.head}
       )
-      |> Repo.all()
+      |> AccountRepo.all()
 
     cursors =
       from(c in PullCursor,
         where: c.actor_uri in ^Enum.map(rows, &elem(&1, 0)),
         select: {c.actor_uri, c.seq}
       )
-      |> Repo.all()
+      |> AccountRepo.all()
       |> Map.new()
 
     rows
@@ -89,7 +89,7 @@ defmodule SukhiFedi.PullFederation.Pull do
 
     if done != [] do
       uris = Enum.map(done, &elem(&1, 0))
-      Repo.delete_all(from(p in PullPending, where: p.host == ^host and p.actor_uri in ^uris))
+      AccountRepo.delete_all(from(p in PullPending, where: p.host == ^host and p.actor_uri in ^uris))
     end
 
     todo
@@ -226,7 +226,7 @@ defmodule SukhiFedi.PullFederation.Pull do
     now = NaiveDateTime.utc_now()
 
     for {uri, seq} <- reached do
-      Repo.insert_all(
+      AccountRepo.insert_all(
         PullCursor,
         [%{actor_uri: uri, host: host, seq: seq, updated_at: now}],
         on_conflict: :nothing,
@@ -234,10 +234,10 @@ defmodule SukhiFedi.PullFederation.Pull do
       )
 
       from(c in PullCursor, where: c.actor_uri == ^uri and c.seq < ^seq)
-      |> Repo.update_all(set: [seq: seq])
+      |> AccountRepo.update_all(set: [seq: seq])
 
       from(c in PullCursor, where: c.actor_uri == ^uri)
-      |> Repo.update_all(set: [updated_at: now])
+      |> AccountRepo.update_all(set: [updated_at: now])
     end
 
     # Whatever the cursors now cover is no longer pending.
@@ -245,12 +245,12 @@ defmodule SukhiFedi.PullFederation.Pull do
 
     cursors =
       from(c in PullCursor, where: c.actor_uri in ^uris, select: {c.actor_uri, c.seq})
-      |> Repo.all()
+      |> AccountRepo.all()
       |> Map.new()
 
     done =
       for {uri, head} <-
-            Repo.all(
+            AccountRepo.all(
               from(p in PullPending,
                 where: p.host == ^host and p.actor_uri in ^uris,
                 select: {p.actor_uri, p.head}
@@ -260,7 +260,7 @@ defmodule SukhiFedi.PullFederation.Pull do
           do: uri
 
     if done != [],
-      do: Repo.delete_all(from(p in PullPending, where: p.host == ^host and p.actor_uri in ^done))
+      do: AccountRepo.delete_all(from(p in PullPending, where: p.host == ^host and p.actor_uri in ^done))
 
     :ok
   end

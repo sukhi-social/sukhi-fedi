@@ -21,7 +21,7 @@ defmodule SukhiDelivery.PullFederation.Route do
   alias SukhiDelivery.Schema.PullPeer
   import Ecto.Query
 
-  alias SukhiDelivery.Repo
+  alias SukhiDelivery.QueueRepo
   alias SukhiShared.{Capability, PeerCapabilities}
 
   @trip 5
@@ -59,7 +59,7 @@ defmodule SukhiDelivery.PullFederation.Route do
   @doc "Of `hosts`, those we should notify rather than push to."
   @spec pull_hosts([String.t()], DateTime.t()) :: MapSet.t(String.t())
   def pull_hosts(hosts, now \\ DateTime.utc_now()) do
-    capable = PeerCapabilities.capable_hosts(Repo, hosts, Capability.pull_federation(), now)
+    capable = PeerCapabilities.capable_hosts(QueueRepo, hosts, Capability.pull_federation(), now)
     MapSet.difference(capable, tripped(MapSet.to_list(capable), now))
   end
 
@@ -72,7 +72,7 @@ defmodule SukhiDelivery.PullFederation.Route do
       where: p.host in ^hosts and p.failures >= ^@trip and p.notified_at > ^since,
       select: p.host
     )
-    |> Repo.all()
+    |> QueueRepo.all()
     |> MapSet.new()
   end
 end

@@ -25,7 +25,7 @@ defmodule SukhiDelivery.Delivery.Worker do
   use Oban.Worker, queue: :delivery, max_attempts: 10
   import Ecto.Query
 
-  alias SukhiDelivery.{Repo, Delivery.SigSpec}
+  alias SukhiDelivery.{QueueRepo, Repo, Delivery.SigSpec}
   alias SukhiDelivery.Schema.{Object, DeliveryReceipt}
   alias SukhiDelivery.Delivery.FollowersSync
   alias SukhiShared.DeliverySuspension.{Cache, Gate, Hint, Policy}
@@ -464,7 +464,7 @@ defmodule SukhiDelivery.Delivery.Worker do
   defp already_delivered?(nil, _inbox_url), do: false
 
   defp already_delivered?(activity_id, inbox_url) do
-    Repo.exists?(
+    QueueRepo.exists?(
       from(r in DeliveryReceipt,
         where:
           r.activity_id == ^activity_id and r.inbox_url == ^inbox_url and
@@ -483,7 +483,7 @@ defmodule SukhiDelivery.Delivery.Worker do
       status: status,
       delivered_at: DateTime.utc_now()
     })
-    |> Repo.insert(on_conflict: :nothing)
+    |> QueueRepo.insert(on_conflict: :nothing)
 
     :ok
   end

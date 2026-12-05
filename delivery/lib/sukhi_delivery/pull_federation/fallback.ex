@@ -18,13 +18,13 @@ defmodule SukhiDelivery.PullFederation.Fallback do
   alias SukhiDelivery.Delivery.Worker
   alias SukhiDelivery.Outbox.Recipients
   alias SukhiDelivery.PullFederation.Peers
-  alias SukhiDelivery.Repo
+  alias SukhiDelivery.QueueRepo
   alias SukhiShared.{PeerCapabilities, PullStats}
 
   @spec push(String.t()) :: non_neg_integer()
   def push(host) do
     through =
-      Repo.one(from(p in PullPeer, where: p.host == ^host, select: p.notified_through))
+      QueueRepo.one(from(p in PullPeer, where: p.host == ^host, select: p.notified_through))
 
     domain = SukhiDelivery.Config.domain!()
 

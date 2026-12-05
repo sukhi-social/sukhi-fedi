@@ -38,7 +38,7 @@ defmodule SukhiDelivery.PullFederation.NotifyWorker do
   alias SukhiDelivery.Accounts
   alias SukhiDelivery.Delivery.Worker
   alias SukhiDelivery.PullFederation.{Fallback, Peers}
-  alias SukhiDelivery.Repo
+  alias SukhiDelivery.QueueRepo
   alias SukhiShared.{PeerCapabilities, PullStats}
 
   @max_snooze 300
@@ -122,7 +122,7 @@ defmodule SukhiDelivery.PullFederation.NotifyWorker do
   defp endpoint(host) do
     case Application.get_env(:sukhi_delivery, :pull_notify_endpoint) do
       fun when is_function(fun, 1) -> fun.(host)
-      _ -> with %{notify: url} <- PeerCapabilities.endpoints(Repo, host), do: url
+      _ -> with %{notify: url} <- PeerCapabilities.endpoints(QueueRepo, host), do: url
     end
   end
 
@@ -153,7 +153,7 @@ defmodule SukhiDelivery.PullFederation.NotifyWorker do
   end
 
   defp notified_through(host) do
-    Repo.one(from(p in PullPeer, where: p.host == ^host, select: p.notified_through))
+    QueueRepo.one(from(p in PullPeer, where: p.host == ^host, select: p.notified_through))
   end
 
   defp mark_ok(host, through), do: Peers.ok(host, through)

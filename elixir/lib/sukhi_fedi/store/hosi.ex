@@ -12,7 +12,9 @@ defmodule SukhiFedi.Store.Hosi do
   @postgres Enum.map(
               ~w(Account AccountDeletion AdminAudit EmailCode InviteCode InviteCodeUse JoinApplication
                  OauthAccessToken OauthApp OauthAuthorizationCode OutboxEvent Session
-                 WebauthnChallenge WebauthnCredential),
+                 WebauthnChallenge WebauthnCredential
+                 Announcement DeliveryReceipt MaintenanceRun MetricSample PeerCapability
+                 PullCursor PullHost PullPeer PullPeerStat PullPending PullStat),
               &Module.concat(SukhiFedi.Schema, &1)
             )
 

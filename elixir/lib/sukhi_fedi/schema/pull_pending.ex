@@ -2,14 +2,11 @@
 defmodule SukhiFedi.Schema.PullPending do
   @moduledoc """
   A notified head not yet pulled.
-
-  This module is what gives hosigraph the types of its columns. The row's own key is the
-  entity id; the table's old composite key is by convention, not enforced.
   """
 
   use Ecto.Schema
 
-  @primary_key {:id, :id, autogenerate: true}
+  @primary_key {:id, Ecto.UUID, autogenerate: [version: 7, precision: :monotonic]}
   schema "pull_pending" do
     field(:host, :string)
     field(:actor_uri, :string)

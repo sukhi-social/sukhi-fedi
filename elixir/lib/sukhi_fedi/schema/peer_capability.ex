@@ -2,14 +2,11 @@
 defmodule SukhiFedi.Schema.PeerCapability do
   @moduledoc """
   What a peer host offered (pull federation).
-
-  This module is what gives hosigraph the types of its columns. The row's own key is the
-  entity id; the table's old composite key is by convention, not enforced.
   """
 
   use Ecto.Schema
 
-  @primary_key {:id, :id, autogenerate: true}
+  @primary_key {:id, Ecto.UUID, autogenerate: [version: 7, precision: :monotonic]}
   schema "peer_capabilities" do
     field(:host, :string)
     field(:hrefs, {:array, :string}, default: [])

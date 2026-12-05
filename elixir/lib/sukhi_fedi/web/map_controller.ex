@@ -28,7 +28,7 @@ defmodule SukhiFedi.Web.MapController do
   alias SukhiFedi.MapPeers
   alias SukhiFedi.Metrics
   alias SukhiFedi.Outbox
-  alias SukhiFedi.Repo
+  alias SukhiFedi.{AccountRepo, Repo}
   alias SukhiFedi.Schema.Note
   @window_hours 24
 
@@ -112,8 +112,7 @@ defmodule SukhiFedi.Web.MapController do
     %{local: Map.get(rows, true, 0), remote: Map.get(rows, false, 0)}
   end
 
-  # delivery_receipts は delivery アプリの表だが DB は共有。schema を
-  # 持ち込まず schemaless で数だけ見る（列は naive timestamp なので合わせる）。
+  # delivery_receipts は PostgreSQL の表(列は naive timestamp なので合わせる)。
   defp recent_deliveries(since) do
     since_naive = DateTime.to_naive(since)
 
@@ -121,6 +120,6 @@ defmodule SukhiFedi.Web.MapController do
       where: r.delivered_at > ^since_naive and r.status == "delivered",
       select: count(r.id)
     )
-    |> Repo.one()
+    |> AccountRepo.one()
   end
 end
