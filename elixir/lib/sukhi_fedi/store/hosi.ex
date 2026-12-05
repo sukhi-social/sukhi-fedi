@@ -3,11 +3,9 @@ defmodule SukhiFedi.Store.Hosi do
   @moduledoc """
   What `SukhiFedi.Repo` hands to `Ecto.Adapters.Hosi` (docs/STORE.md).
 
-  `ecto_hosi` derives the hosigraph schema from Ecto schemas, so it needs the
-  list of them. That list is every `SukhiFedi.Schema.*` module that is an Ecto
-  schema, found from the application's module list: a new schema file joins
-  the store without anyone remembering to register it. The ones named in
-  `@postgres` are `SukhiFedi.AccountRepo`'s tables and stay out;
+  `ecto_hosi` derives the hosigraph schema from its views (`SukhiFedi.Views.*`),
+  so it needs the list of them: `schemas/0`. The `SukhiFedi.Schema.*` modules
+  named in `@postgres` are `SukhiFedi.AccountRepo`'s tables, and
   `SukhiFedi.Repo` refuses a query for one.
   """
 
@@ -22,15 +20,56 @@ defmodule SukhiFedi.Store.Hosi do
   @spec postgres() :: [module()]
   def postgres, do: @postgres
 
-  @doc "The Ecto schema modules under `SukhiFedi.Schema` that the store holds, sorted."
+  @doc "The views the store holds."
   @spec schemas() :: [module()]
   def schemas do
-    Application.load(:sukhi_fedi)
-    {:ok, modules} = :application.get_key(:sukhi_fedi, :modules)
-
-    modules
-    |> Enum.filter(&(schema?(&1) and &1 not in @postgres))
-    |> Enum.sort()
+    [
+      SukhiFedi.Views.Actor,
+      SukhiFedi.Views.Profile,
+      SukhiFedi.Views.Note,
+      SukhiFedi.Views.Media,
+      SukhiFedi.Views.Poll,
+      SukhiFedi.Views.PollOption,
+      SukhiFedi.Views.PreviewCard,
+      SukhiFedi.Views.Bookmark,
+      SukhiFedi.Views.Pin,
+      SukhiFedi.Views.Block,
+      SukhiFedi.Views.Mute,
+      SukhiFedi.Views.AccountNote,
+      SukhiFedi.Views.List,
+      SukhiFedi.Views.ListMember,
+      SukhiFedi.Views.Draft,
+      SukhiFedi.Views.Scheduled,
+      SukhiFedi.Views.Marker,
+      SukhiFedi.Views.Notification,
+      SukhiFedi.Views.PushSubscription,
+      SukhiFedi.Views.PollVote,
+      SukhiFedi.Views.FollowRequest,
+      SukhiFedi.Views.FollowInvite,
+      SukhiFedi.Views.GroupMembership,
+      SukhiFedi.Views.ConversationParticipant,
+      SukhiFedi.Views.AnnouncementDismissal,
+      SukhiFedi.Views.QuoteAuthorization,
+      SukhiFedi.Views.CleanupEntry,
+      SukhiFedi.Views.PullEntry,
+      SukhiFedi.Views.PullHead,
+      SukhiFedi.Views.Deco,
+      SukhiFedi.Views.DecoNote,
+      SukhiFedi.Views.DecoFollower,
+      SukhiFedi.Views.DecoPref,
+      SukhiFedi.Views.Report,
+      SukhiFedi.Views.Feedback,
+      SukhiFedi.Views.InboundEvent,
+      SukhiFedi.Views.OutboundEvent,
+      SukhiFedi.Views.Tombstone,
+      SukhiFedi.Views.Boost,
+      SukhiFedi.Views.Reaction,
+      SukhiFedi.Views.Follow,
+      SukhiFedi.Views.Server,
+      SukhiFedi.Views.Nodeinfo,
+      SukhiFedi.Views.Relay,
+      SukhiFedi.Views.Emoji
+    ]
   end
 
   @doc """
@@ -48,11 +87,5 @@ defmodule SukhiFedi.Store.Hosi do
     end
 
     :ok
-  end
-
-  defp schema?(mod) do
-    match?(["SukhiFedi", "Schema" | _], Module.split(mod)) and
-      Code.ensure_loaded?(mod) and function_exported?(mod, :__schema__, 1) and
-      mod.__schema__(:source) != nil
   end
 end

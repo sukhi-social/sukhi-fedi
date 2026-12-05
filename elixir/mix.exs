@@ -151,26 +151,22 @@ defmodule SukhiFedi.MixProject do
     case System.get_env("ECTO_HOSI_PATH") do
       nil ->
         {:ecto_hosi,
-         github: "sukhi-social/hosigraph", sparse: "ecto_hosi", tag: "ecto-hosi-v0.2.1"}
+         github: "sukhi-social/hosigraph", sparse: "ecto_hosi", tag: "ecto-hosi-v0.3.0"}
 
       path ->
         {:ecto_hosi, path: path, override: true}
     end
   end
 
-  # The hosigraph commit is the one mix.lock pins, and the CI action `libhosi`
-  # builds libhosi from that same commit. It is not hosigraph v0.2.0 on purpose:
-  # that release removed the `dtlv` khana (`[:dtlv, exe]`, "bad :khana"), which
-  # SukhiFedi.Repo still opens with; moving to it means moving to the
-  # `dtlv-repl` khana first. The commit is the head of hosigraph's `backup-0.2`
-  # branch: the earlier pin plus the `backup` call `Maintenance.Backup` uses.
+  # hosigraph-ex of the same release as ecto_hosi. The CI action `libhosi` builds
+  # libhosi from the commit mix.lock pins.
   defp hosi_dep do
     case System.get_env("HOSI_PATH") do
       nil ->
         {:hosi,
          github: "sukhi-social/hosigraph",
          sparse: "hosigraph-ex",
-         ref: "c40b8857073b86ecf3e6f50fe848134a10dd6194",
+         tag: "ecto-hosi-v0.3.0",
          override: true}
 
       path ->
