@@ -31,6 +31,8 @@ defmodule SukhiDelivery.Store do
   @impl true
   def forget_follows(follow_ids), do: impl().forget_follows(follow_ids)
   @impl true
+  def erase_account(account_id), do: impl().erase_account(account_id)
+  @impl true
   def relay_inboxes, do: impl().relay_inboxes()
   @impl true
   def local_emoji(shortcode), do: impl().local_emoji(shortcode)

@@ -8,7 +8,9 @@ defmodule SukhiFedi.Store.Entry do
 
   import Ecto.Query
 
-  alias SukhiFedi.{Relays, Repo}
+  alias SukhiFedi.{AccountRepo, Relays, Repo}
+  alias SukhiFedi.Addons.Media
+  alias SukhiFedi.Schema.Account
   alias SukhiFedi.Views.{Emoji, Follow, PullEntry, PullHead, PushSubscription}
 
   # How often an append starts over when another wrote the same log in between.
@@ -44,6 +46,24 @@ defmodule SukhiFedi.Store.Entry do
   def forget_follows(follow_ids) do
     Repo.delete_all(from(f in Follow, where: f.id in ^follow_ids))
     :ok
+  end
+
+  ## Closing an account
+
+  # It cannot be undone, so the account's row is read first: only one its owner closed.
+  @impl true
+  def erase_account(account_id) do
+    case AccountRepo.get(Account, account_id) do
+      %Account{domain: nil, deleted_at: %DateTime{}} -> erase(account_id)
+      _ -> {:error, :not_closed}
+    end
+  end
+
+  defp erase(account_id) do
+    case Repo.erase_account(account_id, delete_files: &Media.delete_files/1) do
+      {:ok, _} -> :ok
+      {:error, reason} -> {:error, reason}
+    end
   end
 
   ## Relays, emoji, push

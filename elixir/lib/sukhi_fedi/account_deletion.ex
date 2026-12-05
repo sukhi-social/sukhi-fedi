@@ -22,8 +22,11 @@ defmodule SukhiFedi.AccountDeletion do
   self-cleanup uses, so every `Delete(Note)` federates — and last one
   actor `Delete`, enqueued with the "finished" mark in one transaction.
 
-  Follow rows are kept on purpose: the actor `Delete` is fanned out to
-  the followers' inboxes *after* this runs, and reads them.
+  Follow records are kept on purpose: the actor `Delete` is fanned out to
+  the followers' inboxes *after* this runs, and reads them. Once it is
+  queued for every inbox, the delivery node asks the store to erase what the
+  account made (`SukhiShared.Store.erase_account/1`); its name record stays
+  as a tombstone.
   """
 
   import SukhiShared.Uuid, only: [is_uuid: 1]

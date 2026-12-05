@@ -37,6 +37,15 @@ defmodule SukhiShared.Store do
   @doc "Take these follows away (they are no longer true at the other server)."
   @callback forget_follows(follow_ids :: [id()]) :: :ok
 
+  ## Closing an account
+
+  @doc """
+  Erase what a closed account of this server made, history and files too; its name record stays
+  as a tombstone. Called once the account's `Delete` is queued for every inbox, since the inboxes
+  are read from what this erases. Cannot be undone. Safe to run again.
+  """
+  @callback erase_account(account_id :: id()) :: :ok | {:error, term()}
+
   ## Relays, emoji, push
 
   @doc "The inboxes of the relays that accepted us."

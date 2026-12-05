@@ -14,8 +14,13 @@ defmodule SukhiFedi.Names do
   alias SukhiFedi.Schema.Account
   alias SukhiFedi.Views.Actor
 
-  @doc "Make `account`'s name record, or bring its `kind` up to date."
-  @spec ensure(Account.t()) :: {:ok, Actor.t()} | {:error, Ecto.Changeset.t()}
+  @doc """
+  Make `account`'s name record, or bring its `kind` up to date. A closed account's name record
+  is a tombstone, left as it is: `{:ok, nil}`.
+  """
+  @spec ensure(Account.t()) :: {:ok, Actor.t() | nil} | {:error, Ecto.Changeset.t()}
+  def ensure(%Account{deleted_at: %DateTime{}}), do: {:ok, nil}
+
   def ensure(%Account{id: id} = account) do
     kind = kind(account)
 

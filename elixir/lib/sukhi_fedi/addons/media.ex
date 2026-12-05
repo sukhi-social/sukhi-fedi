@@ -163,6 +163,37 @@ defmodule SukhiFedi.Addons.Media do
   defp maybe_scrub("image", bytes), do: SukhiFedi.Addons.Media.Scrub.scrub(bytes)
   defp maybe_scrub(_type, bytes), do: bytes
 
+  @doc """
+  Take the files at these URLs out of the object store: our own uploads
+  (`https://<domain>/uploads/<key>`); a file elsewhere is not ours to delete.
+  A key that is gone already is no error.
+  """
+  @spec delete_files([String.t()]) :: :ok | {:error, term()}
+  def delete_files(urls) do
+    ours = public_local_url("")
+
+    urls
+    |> Enum.filter(&String.starts_with?(&1, ours))
+    |> Enum.map(&String.replace_prefix(&1, ours, ""))
+    |> Enum.reduce_while(:ok, fn key, :ok ->
+      case delete_bytes(key) do
+        :ok -> {:cont, :ok}
+        {:error, reason} -> {:halt, {:error, reason}}
+      end
+    end)
+  end
+
+  defp delete_bytes(key) do
+    if s3_enabled?() do
+      case ExAws.S3.delete_object(s3_bucket(), key) |> ExAws.request() do
+        {:ok, _} -> :ok
+        {:error, reason} -> {:error, reason}
+      end
+    else
+      {:error, :s3_not_configured}
+    end
+  end
+
   # ── reads ────────────────────────────────────────────────────────────────
 
   @doc "Owner-scoped read. `:not_found` if the media doesn't exist OR isn't owned by the caller."

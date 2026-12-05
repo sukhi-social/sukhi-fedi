@@ -7,6 +7,8 @@ defmodule SukhiDelivery.Outbox.Handlers.Social do
   `Outbox.Consumer` hands to the dispatch worker.
   """
 
+  require Logger
+
   alias SukhiDelivery.Accounts
   alias SukhiDelivery.Schema.Account
 
@@ -363,8 +365,26 @@ defmodule SukhiDelivery.Outbox.Handlers.Social do
         translate_and_fanout("delete", payload, actor_uri, activity_id, recipients,
           extract: "delete"
         )
+        |> then_erase(account_id)
     end
   end
 
   def actor_deleted(_), do: :missing_fields
+
+  # Once the Delete is queued for every inbox (or there is none), what the
+  # account made is erased. Before that the inboxes could not be read again,
+  # so a failed translation keeps it all for the retry. A failed erase retries
+  # too; the Delete already delivered is not sent twice (delivery receipts).
+  defp then_erase(result, account_id) when result in [:ok, :no_recipients] do
+    case SukhiDelivery.Store.erase_account(account_id) do
+      :ok ->
+        result
+
+      {:error, reason} ->
+        Logger.error("[account] erase of #{account_id} failed: #{inspect(reason)}")
+        :crashed
+    end
+  end
+
+  defp then_erase(result, _account_id), do: result
 end
