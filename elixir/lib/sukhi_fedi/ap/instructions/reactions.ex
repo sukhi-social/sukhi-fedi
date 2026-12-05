@@ -41,7 +41,7 @@ defmodule SukhiFedi.AP.Instructions.Reactions do
         account_id: author_id,
         from_account_id: reactor_id,
         note_id: note_id,
-        type: "favourite"
+        kind: "favourite"
       })
     end
 

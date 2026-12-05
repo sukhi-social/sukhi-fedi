@@ -33,7 +33,8 @@ defmodule SukhiFedi.AccountPorter do
   alias SukhiFedi.{Accounts, AccountRepo, Repo}
   alias SukhiFedi.AccountPorter.FollowWorker
   alias SukhiFedi.Addons.Moderation
-  alias SukhiFedi.Schema.{Account, Block, Follow, Mute}
+  alias SukhiFedi.Schema.{Account, Follow}
+  alias SukhiFedi.Views.{Block, Mute}
 
   @type kind :: :following | :blocks | :mutes
 

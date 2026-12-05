@@ -17,7 +17,8 @@ defmodule SukhiFedi.Integration.NoteFederationTest do
 
   alias SukhiFedi.{Config, Conversations, Notes}
   alias SukhiFedi.AP.Instructions
-  alias SukhiFedi.Schema.{Account, ConversationParticipant, Note, Notification, Reaction}
+  alias SukhiFedi.Schema.{Account, Note, Reaction}
+  alias SukhiFedi.Views.{ConversationParticipant, Notification}
 
   describe "stage-0 smoke" do
     test "mock remote bypass is openable", %{mock_remote: bypass} do
@@ -49,7 +50,7 @@ defmodule SukhiFedi.Integration.NoteFederationTest do
                account_id: author.id,
                from_account_id: reactor.id,
                note_id: note.id,
-               type: "favourite"
+               kind: "favourite"
              )
     end
 
@@ -378,7 +379,7 @@ defmodule SukhiFedi.Integration.NoteFederationTest do
                account_id: mentioned.id,
                from_account_id: author.id,
                note_id: note.id,
-               type: "mention"
+               kind: "mention"
              )
     end
   end

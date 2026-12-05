@@ -23,7 +23,8 @@ defmodule SukhiFedi.Conversations do
 
   alias SukhiFedi.Notes.Read
   alias SukhiFedi.{Accounts, Repo}
-  alias SukhiFedi.Schema.{ConversationParticipant, Note}
+  alias SukhiFedi.Schema.Note
+  alias SukhiFedi.Views.ConversationParticipant
 
   @default_limit 20
   @max_limit 40
@@ -66,7 +67,7 @@ defmodule SukhiFedi.Conversations do
   composed outside the thread, a root whose parent is gone) still belong to
   the conversation, so they still come back.
   """
-  @spec statuses(String.t(), integer() | String.t(), keyword() | map()) ::
+  @spec statuses(String.t(), String.t(), keyword() | map()) ::
           {:ok, [Note.t()]} | {:error, :not_found}
   def statuses(viewer_id, conversation_id, opts \\ []) when is_uuid(viewer_id) do
     opts = normalize(opts)
@@ -98,19 +99,23 @@ defmodule SukhiFedi.Conversations do
   client can't mark someone else's row read. Returns the refreshed entry
   (for the `200` body), or `{:error, :not_found}`.
   """
-  @spec mark_read(String.t(), integer() | String.t()) :: {:ok, map()} | {:error, :not_found}
+  @spec mark_read(String.t(), String.t()) :: {:ok, map()} | {:error, :not_found}
   def mark_read(viewer_id, conversation_id) when is_uuid(viewer_id) do
-    id = to_int(conversation_id)
+    case SukhiFedi.Coercion.parse_uuid(conversation_id) do
+      nil ->
+        {:error, :not_found}
 
-    {n, _} =
-      from(cp in ConversationParticipant,
-        where: cp.id == ^id and cp.account_id == ^viewer_id
-      )
-      |> Repo.update_all(set: [unread: false])
+      id ->
+        {n, _} =
+          from(cp in ConversationParticipant,
+            where: cp.id == ^id and cp.account_id == ^viewer_id
+          )
+          |> Repo.update_all(set: [unread: false])
 
-    case n do
-      0 -> {:error, :not_found}
-      _ -> {:ok, entry_for_row(viewer_id, id)}
+        case n do
+          0 -> {:error, :not_found}
+          _ -> {:ok, entry_for_row(viewer_id, id)}
+        end
     end
   end
 
@@ -158,11 +163,17 @@ defmodule SukhiFedi.Conversations do
   # The `account_id` clause is the authorization — someone else's row simply
   # doesn't exist from here (CODE_STYLE §5).
   defp viewer_conversation_ap_id(viewer_id, conversation_id) do
-    Repo.one(
-      from cp in ConversationParticipant,
-        where: cp.id == ^to_int(conversation_id) and cp.account_id == ^viewer_id,
-        select: cp.conversation_ap_id
-    )
+    case SukhiFedi.Coercion.parse_uuid(conversation_id) do
+      nil ->
+        nil
+
+      id ->
+        Repo.one(
+          from cp in ConversationParticipant,
+            where: cp.id == ^id and cp.account_id == ^viewer_id,
+            select: cp.conversation_ap_id
+        )
+    end
   end
 
   # The viewer's participant rows keyed by conversation: `%{cid => %{id, unread}}`.

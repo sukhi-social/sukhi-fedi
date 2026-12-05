@@ -5,7 +5,8 @@ defmodule SukhiFedi.Integration.ConversationsTest do
   @moduletag :integration
 
   alias SukhiFedi.{Conversations, Notes}
-  alias SukhiFedi.Schema.{Account, ConversationParticipant, Note}
+  alias SukhiFedi.Schema.{Account, Note}
+  alias SukhiFedi.Views.ConversationParticipant
 
   describe "list/2" do
     test "returns the latest DM note per conversation, excluding the viewer from accounts" do
@@ -38,7 +39,7 @@ defmodule SukhiFedi.Integration.ConversationsTest do
 
       ab = Enum.find(result, &(&1.last_status.conversation_ap_id == cid_ab))
       assert ab.last_status.id == n2.id
-      assert is_integer(ab.id)
+      assert is_binary(ab.id)
       # Alice is the viewer — she should NOT be in the accounts list.
       assert [%{id: bob_id}] = ab.accounts
       assert bob_id == bob.id

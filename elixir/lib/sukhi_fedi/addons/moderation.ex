@@ -19,14 +19,15 @@ defmodule SukhiFedi.Addons.Moderation do
   alias SukhiFedi.Accounts
   alias Ecto.Multi
   alias SukhiFedi.{Audit, Outbox, AccountRepo, Repo}
-  alias SukhiFedi.Schema.{Mute, Block, Account, AdminAudit}
+  alias SukhiFedi.Schema.{Account, AdminAudit}
   alias SukhiFedi.Servers
-  alias SukhiFedi.Views.{Note, Report, Server}
+  alias SukhiFedi.Views.{Block, Mute, Note, Report, Server}
 
   # ── user-level mutes / blocks (no admin outbox) ──────────────────────────
 
   def mute(account_id, target_id, expires_at \\ nil) do
-    %Mute{account_id: account_id, target_id: target_id, expires_at: expires_at}
+    %Mute{}
+    |> Mute.changeset(%{account_id: account_id, target_id: target_id, expires_at: expires_at})
     |> Repo.insert(on_conflict: :nothing)
   end
 
@@ -44,7 +45,8 @@ defmodule SukhiFedi.Addons.Moderation do
   end
 
   def block(account_id, target_id) do
-    %Block{account_id: account_id, target_id: target_id}
+    %Block{}
+    |> Block.changeset(%{account_id: account_id, target_id: target_id})
     |> Repo.insert(on_conflict: :nothing)
   end
 

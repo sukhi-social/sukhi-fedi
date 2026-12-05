@@ -15,7 +15,8 @@ defmodule SukhiFedi.Integration.InteractionsTest do
   import Ecto.Query
 
   alias SukhiFedi.Notes
-  alias SukhiFedi.Schema.{Account, Boost, Bookmark, OutboxEvent, PinnedNote, Reaction}
+  alias SukhiFedi.Schema.{Account, Boost, OutboxEvent, Reaction}
+  alias SukhiFedi.Views.{Bookmark, Pin}
 
   describe "favourite/2" do
     test "inserts Reaction + emits sns.outbox.like.created" do
@@ -171,7 +172,7 @@ defmodule SukhiFedi.Integration.InteractionsTest do
       {:ok, n} = Notes.create_status(a, %{"status" => "pinnable"})
 
       assert {:ok, _} = Notes.pin(a, n.id)
-      assert Repo.get_by!(PinnedNote, account_id: a.id, note_id: n.id)
+      assert Repo.get_by!(Pin, account_id: a.id, note_id: n.id)
 
       assert SukhiFedi.AccountRepo.exists?(
                from e in OutboxEvent, where: e.subject == "sns.outbox.add.created"
@@ -194,7 +195,7 @@ defmodule SukhiFedi.Integration.InteractionsTest do
       {:ok, _} = Notes.pin(a, n.id)
 
       assert {:ok, _} = Notes.unpin(a, n.id)
-      refute Repo.get_by(PinnedNote, account_id: a.id, note_id: n.id)
+      refute Repo.get_by(Pin, account_id: a.id, note_id: n.id)
 
       assert SukhiFedi.AccountRepo.exists?(
                from e in OutboxEvent, where: e.subject == "sns.outbox.remove.created"

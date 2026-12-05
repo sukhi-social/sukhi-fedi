@@ -24,7 +24,8 @@ defmodule SukhiFedi.Integration.ScheduledStatusesTest do
 
   alias SukhiFedi.ScheduledStatuses
   alias SukhiFedi.ScheduledStatuses.PublishWorker
-  alias SukhiFedi.Schema.{Account, Note, OutboxEvent, ScheduledStatus}
+  alias SukhiFedi.Schema.{Account, Note, OutboxEvent}
+  alias SukhiFedi.Views.Scheduled, as: ScheduledStatus
 
   describe "create/3 then publish" do
     test "schedules a status and the worker publishes it via the real create path" do

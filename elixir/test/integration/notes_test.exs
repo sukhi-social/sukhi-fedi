@@ -17,7 +17,8 @@ defmodule SukhiFedi.Integration.NotesTest do
   import Ecto.Query
 
   alias SukhiFedi.{Notes, Timelines}
-  alias SukhiFedi.Schema.{Account, ConversationParticipant, Follow, GroupMembership, Media, Note, OutboxEvent}
+  alias SukhiFedi.Schema.{Account, Follow, GroupMembership, Media, Note, OutboxEvent}
+  alias SukhiFedi.Views.ConversationParticipant
 
   describe "create_status/2" do
     test "creates a Note + emits sns.outbox.note.created" do
@@ -659,7 +660,7 @@ defmodule SukhiFedi.Integration.NotesTest do
                SukhiFedi.Notifications.create(%{
                  account_id: alice.id,
                  from_account_id: bob.id,
-                 type: "follow"
+                 kind: "follow"
                })
 
       assert SukhiFedi.Notifications.list(alice.id, []) == []
@@ -988,8 +989,8 @@ defmodule SukhiFedi.Integration.NotesTest do
 
     defp mentions_for(account_id) do
       SukhiFedi.Repo.all(
-        from n in SukhiFedi.Schema.Notification,
-          where: n.account_id == ^account_id and n.type == "mention",
+        from n in SukhiFedi.Views.Notification,
+          where: n.account_id == ^account_id and n.kind == "mention",
           select: n.note_id
       )
     end

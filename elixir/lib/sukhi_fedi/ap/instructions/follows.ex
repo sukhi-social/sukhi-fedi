@@ -134,7 +134,7 @@ defmodule SukhiFedi.AP.Instructions.Follows do
       Notifications.create(%{
         account_id: followee_id,
         from_account_id: follower_id,
-        type: "follow"
+        kind: "follow"
       })
 
       :ok
@@ -205,7 +205,7 @@ defmodule SukhiFedi.AP.Instructions.Follows do
       Notifications.create(%{
         account_id: followee_id,
         from_account_id: from_id,
-        type: "follow_request"
+        kind: "follow_request"
       })
     end
 

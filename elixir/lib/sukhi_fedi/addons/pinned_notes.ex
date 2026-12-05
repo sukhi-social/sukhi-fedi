@@ -9,16 +9,17 @@ defmodule SukhiFedi.Addons.PinnedNotes do
 
   import Ecto.Query
   alias SukhiFedi.Repo
-  alias SukhiFedi.Schema.PinnedNote
+  alias SukhiFedi.Schema.Note
+  alias SukhiFedi.Views.Pin
 
   def pin(account_id, note_id) do
-    %PinnedNote{}
-    |> PinnedNote.changeset(%{account_id: account_id, note_id: note_id})
+    %Pin{}
+    |> Pin.changeset(%{account_id: account_id, note_id: note_id})
     |> Repo.insert(on_conflict: :nothing)
   end
 
   def unpin(account_id, note_id) do
-    from(p in PinnedNote,
+    from(p in Pin,
       where: p.account_id == ^account_id and p.note_id == ^note_id
     )
     |> Repo.delete_all()
@@ -26,14 +27,18 @@ defmodule SukhiFedi.Addons.PinnedNotes do
     :ok
   end
 
+  # The pins in their order, then their notes in one read.
   def list_for_account(account_id) do
-    from(p in PinnedNote,
-      where: p.account_id == ^account_id,
-      order_by: [asc: p.position, asc: p.created_at],
-      preload: :note
-    )
-    |> Repo.all()
-    |> Enum.map(& &1.note)
+    ids =
+      from(p in Pin,
+        where: p.account_id == ^account_id,
+        order_by: [asc: p.position, asc: p.id],
+        select: p.note_id
+      )
+      |> Repo.all()
+
+    notes = Repo.all(from(n in Note, where: n.id in ^ids)) |> Map.new(&{&1.id, &1})
+    Enum.flat_map(ids, &List.wrap(notes[&1]))
   end
 
   def list_for_username(username) do

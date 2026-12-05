@@ -166,15 +166,15 @@ defmodule SukhiFedi.AccountDeletion do
   ]
 
   @kept_rows [
-    SukhiFedi.Schema.PushSubscription,
-    SukhiFedi.Schema.PinnedNote,
-    SukhiFedi.Schema.Bookmark,
-    SukhiFedi.Schema.Mute,
-    SukhiFedi.Schema.Block,
-    SukhiFedi.Schema.NoteDraft,
-    SukhiFedi.Schema.ScheduledStatus,
-    SukhiFedi.Schema.Marker,
-    SukhiFedi.Schema.Notification
+    SukhiFedi.Views.PushSubscription,
+    SukhiFedi.Views.Pin,
+    SukhiFedi.Views.Bookmark,
+    SukhiFedi.Views.Mute,
+    SukhiFedi.Views.Block,
+    SukhiFedi.Views.Draft,
+    SukhiFedi.Views.Scheduled,
+    SukhiFedi.Views.Marker,
+    SukhiFedi.Views.Notification
   ]
 
   defp clear_kept_rows(account_id), do: delete_rows(Repo, @kept_rows, account_id)

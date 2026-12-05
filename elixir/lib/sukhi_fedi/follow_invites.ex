@@ -16,13 +16,15 @@ defmodule SukhiFedi.FollowInvites do
 
   alias SukhiFedi.AP.ActorJson
   alias SukhiFedi.Repo
-  alias SukhiFedi.Schema.{Account, FollowInvite}
+  alias SukhiFedi.Schema.Account
+  alias SukhiFedi.Views.FollowInvite
 
   @spec mint(String.t()) :: {:ok, FollowInvite.t()} | {:error, term()}
   def mint(account_id) when is_uuid(account_id) do
     code = :crypto.strong_rand_bytes(12) |> Base.url_encode64(padding: false)
 
-    %FollowInvite{account_id: account_id, code: code}
+    %FollowInvite{}
+    |> FollowInvite.changeset(%{account_id: account_id, code: code})
     |> Repo.insert()
   end
 
@@ -31,7 +33,7 @@ defmodule SukhiFedi.FollowInvites do
     Repo.all(
       from(i in FollowInvite,
         where: i.account_id == ^account_id,
-        order_by: [desc: i.created_at]
+        order_by: [desc: i.id]
       )
     )
   end

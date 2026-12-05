@@ -16,8 +16,10 @@ defmodule SukhiFedi.Notes.Create do
   alias Ecto.Multi
   alias SukhiFedi.Notes.{Ids, Read}
   alias SukhiFedi.{Notifications, Outbox, Repo}
-  alias SukhiFedi.Schema.{ConversationParticipant, Media, Note}
-  alias SukhiFedi.Schema.{Account, NoteCleanupLedger}
+  alias SukhiFedi.Schema.{Media, Note}
+  alias SukhiFedi.Views.ConversationParticipant
+  alias SukhiFedi.Schema.Account
+  alias SukhiFedi.Views.CleanupEntry
 
   require Logger
 
@@ -633,7 +635,7 @@ defmodule SukhiFedi.Notes.Create do
         account_id: account_id,
         from_account_id: note.account_id,
         note_id: note.id,
-        type: "mention"
+        kind: "mention"
       })
     end
 
@@ -1019,7 +1021,7 @@ defmodule SukhiFedi.Notes.Create do
     |> Multi.delete(:note, note)
     |> Multi.insert(
       :ledger,
-      NoteCleanupLedger.changeset(%{
+      CleanupEntry.changeset(%CleanupEntry{}, %{
         account_id: note.account_id,
         note_id: note.id,
         note_created_at: note.created_at,

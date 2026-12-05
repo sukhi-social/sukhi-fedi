@@ -17,8 +17,8 @@ defmodule SukhiApi.Views.MastodonNotification do
   With the viewer's grouping on, a row that stands for several carries
   `group: %{accounts: [Account]}` (all of them, newest first).
 
-  `:account` is the actor that caused the notification (= the
-  `from_account` association). `:status` is the related Note for
+  `:account` is the actor that caused the notification (`from_account`, put on
+  by the gateway when it reads). The row's own kind is `kind`; Mastodon calls it `type`. `:status` is the related Note for
   type ∈ {favourite, reblog, mention, status, poll, update}; `nil`
   for plain follow / follow_request.
   """
@@ -31,8 +31,8 @@ defmodule SukhiApi.Views.MastodonNotification do
   def render(notif) do
     base = %{
       id: Id.encode(notif.id),
-      type: notif.type,
-      created_at: Timestamp.iso8601(Map.get(notif, :created_at)),
+      type: notif.kind,
+      created_at: Timestamp.iso8601(Map.get(notif, :registered_at)),
       account: account_view(Map.get(notif, :from_account)),
       status: status_view(Map.get(notif, :note))
     }

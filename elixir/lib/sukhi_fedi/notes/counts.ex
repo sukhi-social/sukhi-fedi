@@ -12,7 +12,8 @@ defmodule SukhiFedi.Notes.Counts do
   import Ecto.Query
 
   alias SukhiFedi.Repo
-  alias SukhiFedi.Schema.{Bookmark, Boost, Note, PinnedNote, Reaction}
+  alias SukhiFedi.Schema.{Boost, Note, Reaction}
+  alias SukhiFedi.Views.{Bookmark, Pin}
 
   # The same ⭐ `SukhiFedi.Notes.Interactions` stores favourites as —
   # resolved at compile time so the queries below pin a plain string.
@@ -206,7 +207,7 @@ defmodule SukhiFedi.Notes.Counts do
         ),
       pinned:
         Repo.exists?(
-          from(p in PinnedNote, where: p.account_id == ^account_id and p.note_id == ^note_id)
+          from(p in Pin, where: p.account_id == ^account_id and p.note_id == ^note_id)
         )
     }
   end
@@ -256,7 +257,7 @@ defmodule SukhiFedi.Notes.Counts do
       |> MapSet.new()
 
     pin =
-      from(p in PinnedNote,
+      from(p in Pin,
         where: p.account_id == ^account_id and p.note_id in ^note_ids,
         select: p.note_id
       )

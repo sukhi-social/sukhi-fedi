@@ -38,6 +38,12 @@ defmodule SukhiFedi.Views.Notification do
     field :kind, :string, source: :"notification/kind"
     field :read_at, :utc_datetime, source: :"notification/read-at"
     field :dismissed_at, :utc_datetime, source: :"notification/dismissed-at"
+    # Put on by `SukhiFedi.Notifications` when it reads: the sender's account and the note, and,
+    # with grouping on, every member's sender (newest first) and the oldest member's id.
+    field :from_account, :any, virtual: true
+    field :note, :any, virtual: true
+    field :group, {:array, :any}, virtual: true
+    field :cursor_id, :string, virtual: true
   end
 
   def changeset(notification, attrs) do

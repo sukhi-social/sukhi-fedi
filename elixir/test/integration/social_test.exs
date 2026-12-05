@@ -287,8 +287,8 @@ defmodule SukhiFedi.Integration.SocialTest do
 
       n =
         Repo.aggregate(
-          from(an in SukhiFedi.Schema.AccountNote,
-            where: an.author_account_id == ^alice.id and an.target_account_id == ^bob.id
+          from(an in SukhiFedi.Views.AccountNote,
+            where: an.account_id == ^alice.id and an.target_id == ^bob.id
           ),
           :count,
           :id

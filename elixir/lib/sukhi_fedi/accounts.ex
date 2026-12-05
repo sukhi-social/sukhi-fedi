@@ -639,10 +639,10 @@ defmodule SukhiFedi.Accounts do
         # ピン留め（featured collection）。id カーソルではなく position 順の
         # 固定の並び。Mastodon クライアントはプロフィール先頭にこれを出す。
         from(n in Note,
-          join: p in SukhiFedi.Schema.PinnedNote,
+          join: p in SukhiFedi.Views.Pin,
           on: p.note_id == n.id and p.account_id == ^account_id,
           where: n.account_id == ^account_id,
-          order_by: [asc: p.position, asc: p.created_at]
+          order_by: [asc: p.position, asc: p.id]
         )
       else
         from(n in Note,

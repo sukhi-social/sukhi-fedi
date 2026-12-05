@@ -18,7 +18,7 @@ defmodule SukhiFedi.Streaming do
 
   alias SukhiFedi.Addons.Streaming.Registry
   alias SukhiFedi.{Accounts, Repo}
-  alias SukhiFedi.Schema.Notification
+  alias SukhiFedi.Views.Notification
 
   @doc """
   Push a freshly-created DM to each local participant's `direct` stream.

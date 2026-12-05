@@ -20,7 +20,7 @@ defmodule SukhiFedi.ScheduledStatuses.PublishWorker do
   require Logger
 
   alias SukhiFedi.Repo
-  alias SukhiFedi.Schema.ScheduledStatus
+  alias SukhiFedi.Views.Scheduled, as: ScheduledStatus
 
   @impl Oban.Worker
   def perform(%Oban.Job{args: %{"scheduled_status_id" => id}}) do

@@ -106,7 +106,7 @@ defmodule SukhiFedi.Addons.Deco.Posts do
     Notifications.create(%{
       account_id: recipient_id,
       from_account_id: from_account_id,
-      type: "mention",
+      kind: "mention",
       note_id: reply_note_id
     })
 

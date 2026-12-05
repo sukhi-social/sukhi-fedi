@@ -11,7 +11,8 @@ defmodule SukhiFedi.AP.Instructions.DMs do
   alias SukhiFedi.AP.Instructions.{Extract, Resolve}
   alias SukhiFedi.AP.{Emojis, MediaIngest, Published}
   alias SukhiFedi.Repo
-  alias SukhiFedi.Schema.{Account, ConversationParticipant, Note}
+  alias SukhiFedi.Schema.{Account, Note}
+  alias SukhiFedi.Views.ConversationParticipant
 
   @doc """
   Detect incoming DMs: Create activity wrapping a Note whose `to` doesn't

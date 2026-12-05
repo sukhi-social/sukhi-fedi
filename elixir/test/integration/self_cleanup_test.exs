@@ -17,7 +17,8 @@ defmodule SukhiFedi.Integration.SelfCleanupTest do
   import Ecto.Query
 
   alias SukhiFedi.{Notes, SelfCleanup, Timelines}
-  alias SukhiFedi.Schema.{Account, Follow, Note, NoteCleanupLedger, OutboxEvent, PinnedNote}
+  alias SukhiFedi.Schema.{Account, Follow, Note, OutboxEvent}
+  alias SukhiFedi.Views.{CleanupEntry, Pin}
 
   describe "run/3 :dry_run" do
     test "counts what would be deleted and protects pins + DMs, touching nothing" do
@@ -27,7 +28,7 @@ defmodule SukhiFedi.Integration.SelfCleanupTest do
       {:ok, pinned} = Notes.create_status(a, %{"status" => "pinned post", "visibility" => "public"})
       {:ok, dm} = make_dm!(a)
 
-      Repo.insert!(%PinnedNote{account_id: a.id, note_id: pinned.id})
+      Repo.insert!(Pin.changeset(%Pin{}, %{account_id: a.id, note_id: pinned.id}))
 
       assert %{mode: :dry_run, affected: affected, protected: protected} =
                SelfCleanup.run(a.id, :dry_run)
@@ -41,7 +42,7 @@ defmodule SukhiFedi.Integration.SelfCleanupTest do
       assert Repo.get(Note, plain.id) != nil
       assert Repo.get(Note, pinned.id) != nil
       assert Repo.get(Note, dm.id) != nil
-      assert Repo.aggregate(NoteCleanupLedger, :count, :id) == 0
+      assert Repo.aggregate(CleanupEntry, :count, :id) == 0
     end
 
     test "older_than_days narrows the scope" do
@@ -70,7 +71,7 @@ defmodule SukhiFedi.Integration.SelfCleanupTest do
       assert Repo.get(Note, note_id) == nil
 
       # ledger records birth + deletion + reason
-      ledger = Repo.get_by!(NoteCleanupLedger, note_id: note_id)
+      ledger = Repo.get_by!(CleanupEntry, note_id: note_id)
       assert ledger.account_id == a.id
       assert ledger.reason == "test"
       assert %DateTime{} = ledger.note_created_at
@@ -124,7 +125,7 @@ defmodule SukhiFedi.Integration.SelfCleanupTest do
 
       # pin `stays` so it's protected (not deleted) and proves the surfaces
       # still show a live note while the deleted one is gone.
-      Repo.insert!(%PinnedNote{account_id: author.id, note_id: stays.id})
+      Repo.insert!(Pin.changeset(%Pin{}, %{account_id: author.id, note_id: stays.id}))
 
       assert %{mode: :execute} =
                SelfCleanup.run(author.id, :execute, older_than_days: 0, reason: "test")
@@ -148,10 +149,10 @@ defmodule SukhiFedi.Integration.SelfCleanupTest do
       {:ok, _note} = Notes.create_status(a, %{"status" => "once", "visibility" => "public"})
 
       assert %{affected: 1} = SelfCleanup.run(a.id, :execute, reason: "test")
-      ledger_after_first = Repo.aggregate(NoteCleanupLedger, :count, :id)
+      ledger_after_first = Repo.aggregate(CleanupEntry, :count, :id)
 
       assert %{affected: 0} = SelfCleanup.run(a.id, :execute, reason: "test")
-      assert Repo.aggregate(NoteCleanupLedger, :count, :id) == ledger_after_first
+      assert Repo.aggregate(CleanupEntry, :count, :id) == ledger_after_first
     end
 
     test "pins and DMs are never deleted" do
@@ -159,7 +160,7 @@ defmodule SukhiFedi.Integration.SelfCleanupTest do
       {:ok, pinned} = Notes.create_status(a, %{"status" => "pinned", "visibility" => "public"})
       {:ok, dm} = make_dm!(a)
 
-      Repo.insert!(%PinnedNote{account_id: a.id, note_id: pinned.id})
+      Repo.insert!(Pin.changeset(%Pin{}, %{account_id: a.id, note_id: pinned.id}))
 
       assert %{affected: 0} = SelfCleanup.run(a.id, :execute, reason: "test")
 

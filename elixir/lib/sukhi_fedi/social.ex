@@ -13,7 +13,8 @@ defmodule SukhiFedi.Social do
   alias Ecto.Multi
   alias SukhiFedi.{Outbox, AccountRepo, Repo}
   alias SukhiFedi.Addons.Moderation
-  alias SukhiFedi.Schema.{Account, AccountNote, Follow, GroupMembership}
+  alias SukhiFedi.Schema.{Account, Follow, GroupMembership}
+  alias SukhiFedi.Views.AccountNote
 
   # ── reads ─────────────────────────────────────────────────────────────────
 
@@ -239,7 +240,7 @@ defmodule SukhiFedi.Social do
           SukhiFedi.Notifications.create(%{
             account_id: target.id,
             from_account_id: follower_id,
-            type: "follow"
+            kind: "follow"
           })
         end
 
@@ -538,13 +539,13 @@ defmodule SukhiFedi.Social do
     if AccountRepo.exists?(from(a in Account, where: a.id == ^target_id)) do
       %AccountNote{}
       |> AccountNote.changeset(%{
-        author_account_id: author_id,
-        target_account_id: target_id,
+        account_id: author_id,
+        target_id: target_id,
         comment: comment
       })
       |> Repo.insert(
-        on_conflict: {:replace, [:comment, :updated_at]},
-        conflict_target: [:author_account_id, :target_account_id]
+        on_conflict: {:replace, [:comment]},
+        conflict_target: [:account_id, :target_id]
       )
     else
       {:error, :not_found}
@@ -553,8 +554,8 @@ defmodule SukhiFedi.Social do
 
   defp account_notes_for(author_id, target_ids) do
     from(n in AccountNote,
-      where: n.author_account_id == ^author_id and n.target_account_id in ^target_ids,
-      select: {n.target_account_id, n.comment}
+      where: n.account_id == ^author_id and n.target_id in ^target_ids,
+      select: {n.target_id, n.comment}
     )
     |> Repo.all()
     |> Map.new()

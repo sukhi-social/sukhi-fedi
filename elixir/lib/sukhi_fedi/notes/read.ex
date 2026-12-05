@@ -13,7 +13,8 @@ defmodule SukhiFedi.Notes.Read do
   alias SukhiFedi.Accounts
   alias SukhiFedi.Notes.Ids
   alias SukhiFedi.Repo
-  alias SukhiFedi.Schema.{Account, ConversationParticipant, Follow, Note}
+  alias SukhiFedi.Schema.{Account, Follow, Note}
+  alias SukhiFedi.Views.ConversationParticipant
 
   @doc """
   Load a single note by id with the assocs Mastodon Status JSON

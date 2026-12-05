@@ -31,6 +31,18 @@ defmodule SukhiFedi.Integration.WebPushTest do
       assert WebPush.get_subscription_for(alice.id) == nil
     end
 
+    test "a device that moves to another account leaves the old one" do
+      alice = create_account!("alice_wp_moved")
+      bob = create_account!("bob_wp_moved")
+      endpoint = "https://push.example/sub/moved"
+
+      {:ok, _} = WebPush.subscribe(alice.id, endpoint, "p256dh", "auth", %{"mention" => true})
+      {:ok, _} = WebPush.subscribe(bob.id, endpoint, "p256dh-2", "auth-2", %{"mention" => true})
+
+      assert WebPush.get_subscription_for(alice.id) == nil
+      assert %{endpoint: ^endpoint, p256dh_key: "p256dh-2"} = WebPush.get_subscription_for(bob.id)
+    end
+
     test "a mention actually enqueues a push, and a favourite does not" do
       # The end of the chain that `deliverable?/3`'s unit tests can't see:
       # a *job* has to come out the other side. It didn't, for a while —
@@ -63,7 +75,7 @@ defmodule SukhiFedi.Integration.WebPushTest do
           SukhiFedi.Notifications.create(%{
             account_id: alice.id,
             from_account_id: bob.id,
-            type: "mention",
+            kind: "mention",
             note_id: nil
           })
 
@@ -75,7 +87,7 @@ defmodule SukhiFedi.Integration.WebPushTest do
         SukhiFedi.Notifications.create(%{
           account_id: alice.id,
           from_account_id: bob.id,
-          type: "favourite",
+          kind: "favourite",
           note_id: nil
         })
 

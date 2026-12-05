@@ -13,7 +13,8 @@ defmodule SukhiFedi.PullFederation.Stats do
     * `peers/1` — the same counters broken down by peer host
   """
 
-  alias SukhiFedi.Schema.{PeerCapability, PullCursor, PullHost, PullLog, PullPeer, PullPeerStat, PullPending, PullStat}
+  alias SukhiFedi.Schema.{PeerCapability, PullCursor, PullHost, PullPeer, PullPeerStat, PullPending, PullStat}
+  alias SukhiFedi.Views.PullEntry
   import Ecto.Query
 
   alias SukhiFedi.{AccountRepo, Repo}
@@ -127,7 +128,7 @@ defmodule SukhiFedi.PullFederation.Stats do
       |> AccountRepo.all()
 
     oldest =
-      from(l in PullLog, select: type(min(l.inserted_at), :naive_datetime_usec)) |> Repo.one()
+      from(l in PullEntry, select: min(l.registered_at)) |> Repo.one()
 
     %{
       advertised: Capability.advertised?(),
@@ -140,8 +141,8 @@ defmodule SukhiFedi.PullFederation.Stats do
       pending_actors: AccountRepo.one(from(p in PullPending, select: count())),
       failing_hosts: AccountRepo.one(from(h in PullHost, where: h.failures > 0, select: count())),
       cursors: AccountRepo.one(from(c in PullCursor, select: count())),
-      log_rows: Repo.one(from(l in PullLog, select: count())),
-      log_oldest_s: if(oldest, do: max(NaiveDateTime.diff(now, oldest), 0), else: 0),
+      log_rows: Repo.one(from(l in PullEntry, select: count())),
+      log_oldest_s: if(oldest, do: max(DateTime.diff(DateTime.utc_now(), oldest), 0), else: 0),
       breaker_open:
         AccountRepo.one(
           from(p in PullPeer,

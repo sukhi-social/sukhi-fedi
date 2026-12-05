@@ -258,7 +258,7 @@ defmodule SukhiFedi.AP.Instructions.Mirror do
               account_id: local_id,
               from_account_id: author_id,
               note_id: note_id,
-              type: "mention"
+              kind: "mention"
             })
         end
 

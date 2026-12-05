@@ -14,7 +14,8 @@ defmodule SukhiFedi.Notes.Interactions do
   alias Ecto.Multi
   alias SukhiFedi.Notes.{Ids, Read}
   alias SukhiFedi.{Accounts, Outbox, Repo}
-  alias SukhiFedi.Schema.{Account, Bookmark, Boost, Note, PinnedNote, Reaction}
+  alias SukhiFedi.Schema.{Account, Boost, Note, Reaction}
+  alias SukhiFedi.Views.{Bookmark, Pin}
 
   @favourite_emoji "⭐"
 
@@ -78,7 +79,7 @@ defmodule SukhiFedi.Notes.Interactions do
                 account_id: note.account_id,
                 from_account_id: account_id,
                 note_id: note.id,
-                type: "favourite"
+                kind: "favourite"
               })
 
               {:ok, note}
@@ -187,7 +188,7 @@ defmodule SukhiFedi.Notes.Interactions do
                 account_id: note.account_id,
                 from_account_id: account_id,
                 note_id: note.id,
-                type: "favourite"
+                kind: "favourite"
               })
 
               {:ok, note}
@@ -290,7 +291,7 @@ defmodule SukhiFedi.Notes.Interactions do
                 account_id: note.account_id,
                 from_account_id: account_id,
                 note_id: note.id,
-                type: "reblog"
+                kind: "reblog"
               })
 
               {:ok, note}
@@ -348,7 +349,8 @@ defmodule SukhiFedi.Notes.Interactions do
   def bookmark(account_id, note_id) when is_uuid(account_id) do
     with_visible_note(account_id, note_id, fn note ->
       _ =
-        %Bookmark{account_id: account_id, note_id: note.id}
+        %Bookmark{}
+        |> Bookmark.changeset(%{account_id: account_id, note_id: note.id})
         |> Repo.insert(on_conflict: :nothing)
 
       {:ok, note}
@@ -385,15 +387,15 @@ defmodule SukhiFedi.Notes.Interactions do
         {:error, e}
 
       {:ok, note} ->
-        case Repo.get_by(PinnedNote, account_id: account_id, note_id: note.id) do
-          %PinnedNote{} ->
+        case Repo.get_by(Pin, account_id: account_id, note_id: note.id) do
+          %Pin{} ->
             {:ok, note}
 
           nil ->
             Multi.new()
             |> Multi.insert(
               :pinned,
-              PinnedNote.changeset(%PinnedNote{}, %{account_id: account_id, note_id: note.id})
+              Pin.changeset(%Pin{}, %{account_id: account_id, note_id: note.id})
             )
             |> Outbox.enqueue_multi(
               :outbox_event,
@@ -428,11 +430,11 @@ defmodule SukhiFedi.Notes.Interactions do
         {:error, e}
 
       {:ok, note} ->
-        case Repo.get_by(PinnedNote, account_id: account_id, note_id: note.id) do
+        case Repo.get_by(Pin, account_id: account_id, note_id: note.id) do
           nil ->
             {:ok, note}
 
-          %PinnedNote{} = p ->
+          %Pin{} = p ->
             Multi.new()
             |> Multi.delete(:pinned, p)
             |> Outbox.enqueue_multi(

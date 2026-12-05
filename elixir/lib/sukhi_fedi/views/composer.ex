@@ -20,6 +20,8 @@ defmodule SukhiFedi.Views.Draft do
     field :spoiler, :string, default: "", source: :"draft/spoiler"
     field :sensitive, :boolean, default: false, source: :"draft/sensitive"
     field :visibility, :string, default: "public", source: :"draft/visibility"
+    # when it was last written (the changeset stamps it)
+    field :updated_at, :utc_datetime, source: :"draft/updated-at"
   end
 
   def changeset(draft, attrs) do
@@ -27,6 +29,7 @@ defmodule SukhiFedi.Views.Draft do
     |> cast(attrs, [:account_id, :text, :spoiler, :sensitive, :visibility])
     |> validate_required([:account_id])
     |> validate_inclusion(:visibility, ["public", "unlisted", "private", "direct"])
+    |> put_change(:updated_at, DateTime.utc_now() |> DateTime.truncate(:second))
     |> SukhiFedi.Views.Ids.put_new_id(:registered_at)
     |> unique_constraint(:account_id, name: "drafts_account_index")
   end
@@ -84,6 +87,8 @@ defmodule SukhiFedi.Views.Marker do
     # an id the client sent back: a record's, or an old number, so it is kept as text
     field :last_read_id, :string, source: :"marker/last-read"
     field :version, :integer, default: 1, source: :"marker/version"
+    # when it was last written (the changeset stamps it)
+    field :updated_at, :utc_datetime, source: :"marker/updated-at"
   end
 
   def changeset(marker, attrs) do
@@ -91,6 +96,7 @@ defmodule SukhiFedi.Views.Marker do
     |> cast(attrs, [:account_id, :timeline, :last_read_id, :version])
     |> validate_required([:account_id, :timeline, :last_read_id])
     |> validate_inclusion(:timeline, ["home", "notifications"])
+    |> put_change(:updated_at, DateTime.utc_now() |> DateTime.truncate(:second))
     |> SukhiFedi.Views.Ids.put_new_id(:registered_at)
     |> unique_constraint([:account_id, :timeline], name: "markers_account_timeline_index")
   end

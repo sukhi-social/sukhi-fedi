@@ -22,7 +22,8 @@ defmodule SukhiFedi.Integration.RelaysTest do
   alias SukhiFedi.AP.Instructions
   alias SukhiFedi.AP.Instructions.{Follows, Relayed}
   alias SukhiFedi.Relays
-  alias SukhiFedi.Schema.{Account, Note, Notification}
+  alias SukhiFedi.Schema.{Account, Note}
+  alias SukhiFedi.Views.Notification
   alias SukhiFedi.Views.Relay
 
   @public "https://www.w3.org/ns/activitystreams#Public"

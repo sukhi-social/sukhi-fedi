@@ -27,7 +27,8 @@ defmodule SukhiFedi.Announcements do
   import Ecto.Query
 
   alias SukhiFedi.{AccountRepo, Repo}
-  alias SukhiFedi.Schema.{Announcement, AnnouncementDismissal}
+  alias SukhiFedi.Schema.Announcement
+  alias SukhiFedi.Views.AnnouncementDismissal
 
   # ── readers ───────────────────────────────────────────────────────────────
 

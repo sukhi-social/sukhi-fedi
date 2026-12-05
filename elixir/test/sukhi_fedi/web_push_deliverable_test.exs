@@ -94,7 +94,7 @@ defmodule SukhiFedi.WebPushDeliverableTest do
     # Everything here is about what counts as "the same knock".
     defp sub(auth \\ "auth-secret-1"), do: %{auth_key: auth}
 
-    defp notif(type, from), do: %SukhiFedi.Schema.Notification{type: type, from_account_id: from}
+    defp notif(type, from), do: %SukhiFedi.Views.Notification{kind: type, from_account_id: from}
 
     test "a burst from one person collapses into one knock" do
       assert WebPush.topic_for(sub(), notif("mention", 7)) ==

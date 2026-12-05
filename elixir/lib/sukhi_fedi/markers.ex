@@ -14,7 +14,7 @@ defmodule SukhiFedi.Markers do
   import Ecto.Query
 
   alias SukhiFedi.Repo
-  alias SukhiFedi.Schema.Marker
+  alias SukhiFedi.Views.Marker
 
   @allowed ~w(home notifications)
 

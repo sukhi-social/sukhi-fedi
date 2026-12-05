@@ -26,7 +26,7 @@ defmodule SukhiFedi.AP.Instructions.Boosts do
         account_id: recipient_id,
         from_account_id: from_id,
         note_id: note_id,
-        type: "reblog"
+        kind: "reblog"
       })
     end
 
