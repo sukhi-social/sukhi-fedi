@@ -2,7 +2,7 @@
 
 sukhi's records (name records and profiles, notes and their parts, what people do and mark, what
 it keeps about other servers) and home / public / tag timelines, written as **views of facts** on
-`ecto_hosi` 0.3 (hosigraph `b6381af`, 0.3.0-rc.3), to grow into sukhi's vocabulary
+`ecto_hosi` 0.3.0 (tag `ecto-hosi-v0.3.0`), to grow into sukhi's vocabulary
 before porting every schema. Nothing in `elixir/` uses it, and `elixir/` stays on `ecto_hosi` 0.2.1.
 
 ```sh
