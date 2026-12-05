@@ -31,7 +31,7 @@ defmodule SukhiFedi.CustomEmojis do
   alias Ecto.Multi
   alias SukhiFedi.Cache.Ets, as: Cache
   alias SukhiFedi.{Audit, Outbox, Repo}
-  alias SukhiFedi.Schema.CustomEmoji
+  alias SukhiFedi.Views.Emoji
 
   @cache :custom_emojis
   @local_key :local
@@ -81,7 +81,7 @@ defmodule SukhiFedi.CustomEmojis do
   Register or update a custom emoji.
   Accepts shortcode/name, image_url/url, static_url, category, aliases, visible_in_picker, domain.
   """
-  @spec register(map()) :: {:ok, %CustomEmoji{}} | {:error, term()}
+  @spec register(map()) :: {:ok, %Emoji{}} | {:error, term()}
   def register(attrs) when is_map(attrs) do
     with {:ok, changes} <- prepare(attrs),
          {:ok, emoji} <- upsert(changes) do
@@ -164,23 +164,23 @@ defmodule SukhiFedi.CustomEmojis do
   # Insert-or-replace by (shortcode, domain).
   #
   # A remote emoji (domain set) conflicts on the (shortcode, domain) index.
-  # A LOCAL one (domain NULL) never does there -- Postgres treats NULLs as
-  # distinct -- so it has its own partial unique index on shortcode WHERE
-  # domain IS NULL (custom_emojis_local_shortcode_index), and conflicts on
-  # that instead.
+  # A LOCAL one (domain nil) never does there -- a nil never conflicts --
+  # so it has its own rule on shortcode where domain is nil
+  # (emojis_shortcode_index), and conflicts on that instead. A fragment is
+  # read as it is, so it names the attributes (`emoji/shortcode`), not the fields.
   defp upsert(%{domain: nil} = changes) do
-    %CustomEmoji{}
-    |> CustomEmoji.changeset(changes)
+    %Emoji{}
+    |> Emoji.changeset(changes)
     |> Repo.insert(
       on_conflict: {:replace, @replaced},
-      conflict_target: {:unsafe_fragment, "(shortcode) WHERE domain IS NULL"},
+      conflict_target: {:unsafe_fragment, "(emoji/shortcode) WHERE emoji/domain IS NULL"},
       returning: true
     )
   end
 
   defp upsert(changes) do
-    %CustomEmoji{}
-    |> CustomEmoji.changeset(changes)
+    %Emoji{}
+    |> Emoji.changeset(changes)
     |> Repo.insert(
       on_conflict: {:replace, @replaced},
       conflict_target: [:shortcode, :domain],
@@ -236,7 +236,7 @@ defmodule SukhiFedi.CustomEmojis do
   # dropped, not honoured, so this door cannot plant a remote-looking row.
   defp check_item({attrs, index}) when is_map(attrs) do
     with {:ok, changes} <- prepare(Map.drop(attrs, [:domain, "domain"])),
-         %{valid?: true} <- CustomEmoji.changeset(%CustomEmoji{}, changes) do
+         %{valid?: true} <- Emoji.changeset(%Emoji{}, changes) do
       {:ok, index, changes}
     else
       {:error, reason} -> {:error, index, attrs, reason}
@@ -304,9 +304,9 @@ defmodule SukhiFedi.CustomEmojis do
 
   @doc """
   Fetch a single local custom emoji by name/shortcode/alias (e.g. "blobcat", ":blobcat:", ":blobcat@.:").
-  Returns `%CustomEmoji{}` or `nil`.
+  Returns `%Emoji{}` or `nil`.
   """
-  @spec get_local(String.t()) :: %CustomEmoji{} | nil
+  @spec get_local(String.t()) :: %Emoji{} | nil
   def get_local(name) when is_binary(name) do
     {_list, index} = local_directory()
     Map.get(index, normalize_shortcode(name))
@@ -342,8 +342,8 @@ defmodule SukhiFedi.CustomEmojis do
         last_fetched_at: now
       }
 
-      %CustomEmoji{}
-      |> CustomEmoji.changeset(attrs)
+      %Emoji{}
+      |> Emoji.changeset(attrs)
       |> Repo.insert(
         on_conflict: {:replace, [:image_url, :static_url, :last_fetched_at]},
         conflict_target: [:shortcode, :domain]
@@ -364,7 +364,7 @@ defmodule SukhiFedi.CustomEmojis do
   Used by `GET /api/v1/custom_emojis` and the reaction/composer picker.
   Supports filtering by `:category`.
   """
-  @spec list_local(keyword()) :: [%CustomEmoji{}]
+  @spec list_local(keyword()) :: [%Emoji{}]
   def list_local(opts \\ []) do
     {list, _index} = local_directory()
 
@@ -414,7 +414,7 @@ defmodule SukhiFedi.CustomEmojis do
       matches
       |> Enum.flat_map(fn sc ->
         case Map.get(index, sc) do
-          %CustomEmoji{shortcode: ^sc} = e -> [e]
+          %Emoji{shortcode: ^sc} = e -> [e]
           _ -> []
         end
       end)
@@ -478,7 +478,7 @@ defmodule SukhiFedi.CustomEmojis do
     cached(@local_key, @local_ttl, fn ->
       list =
         Repo.all(
-          from(e in CustomEmoji,
+          from(e in Emoji,
             where: is_nil(e.domain),
             order_by: [asc_nulls_last: e.category, asc: e.shortcode]
           )
@@ -506,7 +506,7 @@ defmodule SukhiFedi.CustomEmojis do
       shortcodes = misses |> Enum.map(&elem(&1, 0)) |> Enum.uniq()
 
       fetched =
-        from(e in CustomEmoji,
+        from(e in Emoji,
           where: e.shortcode in ^shortcodes,
           select: {e.shortcode, e.domain, e.image_url, e.static_url}
         )
@@ -551,8 +551,8 @@ defmodule SukhiFedi.CustomEmojis do
     clear_keys()
   end
 
-  defp invalidate(%CustomEmoji{domain: nil}), do: invalidate(:local)
-  defp invalidate(%CustomEmoji{shortcode: sc, domain: d}), do: invalidate({sc, d})
+  defp invalidate(%Emoji{domain: nil}), do: invalidate(:local)
+  defp invalidate(%Emoji{shortcode: sc, domain: d}), do: invalidate({sc, d})
   defp invalidate({_sc, nil}), do: invalidate(:local)
   defp invalidate({_sc, _domain} = key), do: drop({:key, key})
 

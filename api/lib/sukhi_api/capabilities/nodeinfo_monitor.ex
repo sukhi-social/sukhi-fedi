@@ -119,7 +119,7 @@ defmodule SukhiApi.Capabilities.NodeinfoMonitor do
       id: Map.get(mi, :id),
       domain: Map.get(mi, :domain),
       last_polled_at: Map.get(mi, :last_polled_at),
-      last_version: Map.get(mi, :last_version),
+      last_version: Map.get(mi, :version),
       software_name: Map.get(mi, :software_name),
       consecutive_failures: Map.get(mi, :consecutive_failures),
       inactive: Map.get(mi, :inactive)

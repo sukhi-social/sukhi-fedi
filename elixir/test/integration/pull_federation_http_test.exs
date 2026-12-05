@@ -191,7 +191,7 @@ defmodule SukhiFedi.Integration.PullFederationHttpTest do
     end
 
     test "a suspended instance is refused" do
-      Repo.insert!(%SukhiFedi.Schema.InstanceBlock{domain: @peer, severity: "suspend"})
+      SukhiFedi.Servers.put(@peer, %{block_severity: "suspend"}) |> Repo.insert_or_update!()
 
       conn =
         signed_post("/pull/v1/notify", %{

@@ -4,8 +4,9 @@ defmodule SukhiFedi.Addons.NodeinfoMonitor do
   NodeInfo monitor addon — polls registered fediverse domains and posts
   a Note from a bot actor on version changes.
 
-  One monitored domain = one local bot `Account` (`is_bot=true`) plus
-  one `MonitoredInstance` row. Polling runs under Oban cron (see
+  One monitored domain = one local bot `Account` (`is_bot=true`), named as
+  the `watcher_id` of the domain's `SukhiFedi.Views.Server` record; each
+  reading is a `SukhiFedi.Views.Nodeinfo` record. Polling runs under Oban cron (see
   `elixir/config/config.exs`); version changes flow through the
   standard Outbox → Delivery pipeline (gateway writes a notes row +
   outbox event; the delivery node's `Outbox.Relay` picks it up and its
@@ -17,12 +18,13 @@ defmodule SukhiFedi.Addons.NodeinfoMonitor do
   import Ecto.Query
   require Logger
 
-  alias SukhiFedi.{AccountRepo, Repo, Notes}
-  alias SukhiFedi.Schema.{Account, MonitoredInstance, NodeinfoSnapshot}
+  alias SukhiFedi.{AccountRepo, Repo, Notes, Servers}
+  alias SukhiFedi.Schema.Account
+  alias SukhiFedi.Views.{Nodeinfo, Server}
 
   @doc """
-  Register a domain to monitor. Upserts the bot Account and ensures a
-  MonitoredInstance row. Idempotent: re-calling with the same domain
+  Register a domain to monitor. Upserts the bot Account and makes it the
+  watcher of the domain's Server record. Idempotent: re-calling with the same domain
   returns the existing pair instead of raising on the unique index.
   """
   def register(domain) when is_binary(domain) do
@@ -31,8 +33,8 @@ defmodule SukhiFedi.Addons.NodeinfoMonitor do
     if valid_domain?(cleaned) do
       Ecto.Multi.new()
       |> Ecto.Multi.run(:account, fn _repo, _ -> upsert_watcher_account(cleaned) end)
-      |> Ecto.Multi.run(:monitored_instance, fn repo, %{account: a} ->
-        upsert_monitored_instance(repo, cleaned, a.id)
+      |> Ecto.Multi.run(:monitored_instance, fn _repo, %{account: a} ->
+        watch(cleaned, a.id)
       end)
       |> Repo.transaction()
       |> case do
@@ -76,50 +78,57 @@ defmodule SukhiFedi.Addons.NodeinfoMonitor do
     end
   end
 
-  defp upsert_monitored_instance(repo, domain, actor_id) do
-    case repo.get_by(MonitoredInstance, domain: domain) do
-      %MonitoredInstance{} = existing ->
+  @doc """
+  Make `watcher_id` the watcher of `domain`'s Server record. A domain already watched keeps
+  its watcher. Returns `{:ok, %Server{}}`.
+  """
+  def watch(domain, watcher_id) do
+    case Servers.get(domain) do
+      %Server{watcher_id: w} = existing when is_binary(w) ->
         {:ok, existing}
 
-      nil ->
-        %MonitoredInstance{}
-        |> MonitoredInstance.changeset(%{domain: domain, actor_id: actor_id})
-        |> repo.insert()
+      _ ->
+        domain |> Servers.put(%{watcher_id: watcher_id}) |> Repo.insert_or_update()
     end
   end
 
   def list do
-    Repo.all(from(m in MonitoredInstance, order_by: [asc: m.domain]))
+    Repo.all(from(s in Server, where: not is_nil(s.watcher_id), order_by: [asc: s.domain]))
   end
 
-  def get(id), do: Repo.get(MonitoredInstance, id)
+  def get(id) do
+    case SukhiFedi.Coercion.parse_uuid(id) do
+      nil -> nil
+      uuid -> Repo.one(from(s in Server, where: s.id == ^uuid and not is_nil(s.watcher_id)))
+    end
+  end
 
   def list_active_due(max_age_seconds) do
     threshold = DateTime.add(DateTime.utc_now(), -max_age_seconds, :second)
 
-    from(m in MonitoredInstance,
-      where: m.inactive == false,
-      where: is_nil(m.last_polled_at) or m.last_polled_at < ^threshold,
-      select: m
+    from(s in Server,
+      where: not is_nil(s.watcher_id) and s.inactive == false,
+      where: is_nil(s.last_polled_at) or s.last_polled_at < ^threshold,
+      select: s
     )
     |> Repo.all()
   end
 
   def deactivate(id) do
-    case Repo.get(MonitoredInstance, id) do
+    case get(id) do
       nil -> {:error, :not_found}
       mi -> mi |> Ecto.Changeset.change(%{inactive: true}) |> Repo.update()
     end
   end
 
-  def record_snapshot(%MonitoredInstance{} = mi, snapshot) do
+  def record_snapshot(%Server{} = mi, snapshot) do
     now = DateTime.utc_now()
 
     Ecto.Multi.new()
     |> Ecto.Multi.insert(
       :snapshot,
-      NodeinfoSnapshot.changeset(%NodeinfoSnapshot{}, %{
-        monitored_instance_id: mi.id,
+      Nodeinfo.changeset(%Nodeinfo{}, %{
+        server_id: mi.id,
         polled_at: now,
         version: snapshot[:version],
         software_name: snapshot[:software_name],
@@ -130,14 +139,14 @@ defmodule SukhiFedi.Addons.NodeinfoMonitor do
       :instance,
       Ecto.Changeset.change(mi, %{
         last_polled_at: now,
-        last_version: snapshot[:version],
+        version: snapshot[:version],
         software_name: snapshot[:software_name],
         consecutive_failures: 0
       })
     )
     |> Repo.transaction()
     |> case do
-      {:ok, _} -> {:ok, detect_change(mi.last_version, snapshot[:version])}
+      {:ok, _} -> {:ok, detect_change(mi.version, snapshot[:version])}
       {:error, _step, reason, _} -> {:error, reason}
     end
   end
@@ -154,29 +163,29 @@ defmodule SukhiFedi.Addons.NodeinfoMonitor do
   `@inactive_after_days`. Period-based instead of count-based so the
   cron cadence can be tuned without changing the week-of-grace semantic.
   """
-  def record_failure(%MonitoredInstance{} = mi) do
+  def record_failure(%Server{} = mi) do
     fails = (mi.consecutive_failures || 0) + 1
-    updated = %MonitoredInstance{mi | consecutive_failures: fails}
+    updated = %Server{mi | consecutive_failures: fails}
 
     mi
     |> Ecto.Changeset.change(%{consecutive_failures: fails, inactive: stale?(updated)})
     |> Repo.update()
   end
 
-  defp stale?(%MonitoredInstance{consecutive_failures: fails}) when fails <= 0, do: false
-  defp stale?(%MonitoredInstance{last_polled_at: nil}), do: false
+  defp stale?(%Server{consecutive_failures: fails}) when fails <= 0, do: false
+  defp stale?(%Server{last_polled_at: nil}), do: false
 
-  defp stale?(%MonitoredInstance{last_polled_at: last}) do
+  defp stale?(%Server{last_polled_at: last}) do
     threshold = DateTime.add(DateTime.utc_now(), -@inactive_after_days, :day)
     DateTime.before?(last, threshold)
   end
 
-  def publish_change_note(%MonitoredInstance{} = mi, old_version, new_version) do
+  def publish_change_note(%Server{} = mi, old_version, new_version) do
     content = format_note(mi, old_version, new_version)
 
     result =
       Notes.create_note(%{
-        "account_id" => mi.actor_id,
+        "account_id" => mi.watcher_id,
         "content" => content,
         "visibility" => "public"
       })
@@ -185,9 +194,9 @@ defmodule SukhiFedi.Addons.NodeinfoMonitor do
     result
   end
 
-  def publish_initial_note(%MonitoredInstance{} = mi, snap, opts \\ []) do
+  def publish_initial_note(%Server{} = mi, snap, opts \\ []) do
     sw = snap[:software_name] || snap["software_name"] || mi.software_name || "unknown"
-    ver = snap[:version] || snap["version"] || mi.last_version || "?"
+    ver = snap[:version] || snap["version"] || mi.version || "?"
 
     content =
       "\u{1F440} Now monitoring #{mi.domain}\n" <>
@@ -196,7 +205,7 @@ defmodule SukhiFedi.Addons.NodeinfoMonitor do
 
     result =
       Notes.create_note(%{
-        "account_id" => mi.actor_id,
+        "account_id" => mi.watcher_id,
         "content" => content,
         "visibility" => "public"
       })
@@ -213,7 +222,7 @@ defmodule SukhiFedi.Addons.NodeinfoMonitor do
 
   @doc """
   Post a single Note from the `@watcher` default bot summarising the
-  current status of every active MonitoredInstance. Called alongside
+  current status of every watched server. Called alongside
   the per-instance publish paths so the default bot always has a
   fresh aggregate feed.
   """
@@ -225,9 +234,9 @@ defmodule SukhiFedi.Addons.NodeinfoMonitor do
 
       %Account{} = default ->
         instances =
-          from(m in MonitoredInstance,
-            where: m.inactive == false,
-            order_by: [asc: m.domain]
+          from(s in Server,
+            where: not is_nil(s.watcher_id) and s.inactive == false,
+            order_by: [asc: s.domain]
           )
           |> Repo.all()
 
@@ -238,7 +247,7 @@ defmodule SukhiFedi.Addons.NodeinfoMonitor do
           list ->
             lines =
               Enum.map(list, fn mi ->
-                "#{mi.domain}: #{mi.software_name || "?"} #{mi.last_version || "?"}"
+                "#{mi.domain}: #{mi.software_name || "?"} #{mi.version || "?"}"
               end)
 
             content =

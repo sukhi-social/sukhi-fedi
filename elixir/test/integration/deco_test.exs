@@ -1307,7 +1307,7 @@ defmodule SukhiFedi.Integration.DecoTest do
 
       assert 1 ==
                SukhiFedi.Repo.aggregate(
-                 from(x in SukhiFedi.Schema.Report, where: x.note_id == ^post.id),
+                 from(x in SukhiFedi.Views.Report, where: x.note_id == ^post.id),
                  :count
                )
     end

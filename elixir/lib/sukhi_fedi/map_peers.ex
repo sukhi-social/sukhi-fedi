@@ -5,7 +5,8 @@ defmodule SukhiFedi.MapPeers do
   インスタンスの allow-list。空のままなら星図には何も載らない＝
   管理人が選んだ星だけが公開される、ホワイトリスト式。
 
-  bubble（ご近所タイムライン）とは独立した表。ご近所に居ても地図に
+  そのサーバーの記録(`SukhiFedi.Views.Server`)の `on_map`。bubble
+  (ご近所タイムライン)の `bubble` とは別の印なので、ご近所に居ても地図に
   載せたくない、はあり得るし、その逆もある。
   """
 
@@ -13,30 +14,35 @@ defmodule SukhiFedi.MapPeers do
 
   import Ecto.Query
 
-  alias SukhiFedi.Repo
-  alias SukhiFedi.Schema.{MapPeer, Note}
+  alias SukhiFedi.{Repo, Servers}
+  alias SukhiFedi.Schema.Note
+  alias SukhiFedi.Views.Server
 
-  @spec list() :: [%MapPeer{}]
+  @spec list() :: [%Server{}]
   def list do
-    Repo.all(from(p in MapPeer, order_by: p.domain))
+    Repo.all(from(s in Server, where: s.on_map == true, order_by: s.domain))
   end
 
   @spec domains() :: [String.t()]
   def domains do
-    Repo.all(from(p in MapPeer, order_by: p.domain, select: p.domain))
+    Repo.all(from(s in Server, where: s.on_map == true, order_by: s.domain, select: s.domain))
   end
 
-  @spec add(String.t(), String.t()) :: {:ok, %MapPeer{}} | {:error, term()}
+  @spec add(String.t(), String.t()) :: {:ok, %Server{}} | {:error, term()}
   def add(domain, created_by_id) when is_binary(domain) and is_uuid(created_by_id) do
-    %MapPeer{domain: domain, created_by_id: created_by_id}
-    |> Repo.insert(on_conflict: :nothing, conflict_target: :domain)
+    domain
+    |> Servers.put(%{on_map: true, decided_by_id: created_by_id})
+    |> Repo.insert_or_update()
   end
 
-  @spec remove(String.t()) :: {:ok, %MapPeer{}} | {:error, :not_found}
+  @spec remove(String.t()) :: {:ok, %Server{}} | {:error, :not_found}
   def remove(domain) when is_binary(domain) do
-    case Repo.get_by(MapPeer, domain: domain) do
-      nil -> {:error, :not_found}
-      peer -> Repo.delete(peer)
+    case Servers.get(domain) do
+      %Server{on_map: true} = server ->
+        server |> Ecto.Changeset.change(on_map: false) |> Repo.update()
+
+      _ ->
+        {:error, :not_found}
     end
   end
 

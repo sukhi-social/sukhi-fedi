@@ -74,4 +74,31 @@ defmodule SukhiFedi.Views.Feedback do
     |> validate_required([:body])
     |> SukhiFedi.Views.Ids.put_new_id(:registered_at)
   end
+
+  @body_max 2000
+
+  @doc """
+  What a sender may give: the body (trimmed, 1..#{@body_max} characters) and the small
+  `screen`, `lang`, `version`. `account_id` is never read from the request; the caller passes
+  the verified sender, or nil.
+  """
+  def submit_changeset(attrs, account_id) do
+    %__MODULE__{account_id: account_id}
+    |> cast(attrs, [:body, :screen, :lang, :version])
+    |> update_change(:body, &String.trim/1)
+    |> validate_required([:body])
+    |> validate_length(:body, min: 1, max: @body_max)
+    |> validate_length(:screen, max: 64)
+    |> validate_length(:lang, max: 16)
+    |> validate_length(:version, max: 64)
+    |> SukhiFedi.Views.Ids.put_new_id(:registered_at)
+  end
+
+  @doc "The handled-mark: who, and when."
+  def handled_changeset(%__MODULE__{} = item, admin_id) do
+    change(item,
+      handled_at: DateTime.utc_now() |> DateTime.truncate(:second),
+      handled_by_id: admin_id
+    )
+  end
 end

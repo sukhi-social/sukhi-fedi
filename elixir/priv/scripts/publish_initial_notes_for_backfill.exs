@@ -1,5 +1,5 @@
-# One-shot: for every `MonitoredInstance` that already has at least one
-# snapshot, publish an "監視を始めました" Note using the latest snapshot.
+# One-shot: for every watched server that already has at least one
+# nodeinfo reading, publish an "監視を始めました" Note using the latest snapshot.
 # Use after `backfill_monitored_instances` on a deployment where the initial
 # polls already ran through PollWorker's old :initial branch (pre-v0.1.22),
 # which recorded snapshots but did not publish.
@@ -9,15 +9,14 @@ import Ecto.Query, only: [from: 2]
 
 alias SukhiFedi.Repo
 alias SukhiFedi.Addons.NodeinfoMonitor
-alias SukhiFedi.Schema.{MonitoredInstance, NodeinfoSnapshot}
+alias SukhiFedi.Views.Nodeinfo
 
 per_instance =
-  from(m in MonitoredInstance, order_by: [asc: m.domain])
-  |> Repo.all()
+  NodeinfoMonitor.list()
   |> Enum.map(fn mi ->
     snap =
-      from(s in NodeinfoSnapshot,
-        where: s.monitored_instance_id == ^mi.id,
+      from(s in Nodeinfo,
+        where: s.server_id == ^mi.id,
         order_by: [desc: s.polled_at],
         limit: 1
       )

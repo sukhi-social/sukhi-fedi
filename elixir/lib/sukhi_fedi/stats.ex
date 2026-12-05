@@ -16,11 +16,11 @@ defmodule SukhiFedi.Stats do
   alias SukhiFedi.Schema.{
     Account,
     Follow,
-    InstanceBlock,
     Note,
-    OauthAccessToken,
-    Report
+    OauthAccessToken
   }
+
+  alias SukhiFedi.Views.{Report, Server}
 
   @doc """
   Return a dashboard-shaped map. A call within 30 seconds of the last one
@@ -58,7 +58,8 @@ defmodule SukhiFedi.Stats do
 
     known_domains = count_known_domains()
 
-    blocked_domains = Repo.aggregate(InstanceBlock, :count, :id)
+    blocked_domains =
+      Repo.aggregate(from(s in Server, where: not is_nil(s.block_severity)), :count, :id)
 
     open_reports =
       Repo.aggregate(from(r in Report, where: r.status == "open"), :count, :id)

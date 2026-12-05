@@ -24,7 +24,8 @@ defmodule SukhiFedi.Addons.Deco.Posts do
   alias SukhiFedi.Addons.Moderation
   alias SukhiFedi.Notes.Create, as: NotesCreate
   alias SukhiFedi.Notes.Ids
-  alias SukhiFedi.Schema.{Account, Deco, DecoNote, Note, Report, Tag}
+  alias SukhiFedi.Schema.{Account, Deco, DecoNote, Note, Tag}
+  alias SukhiFedi.Views.Report
 
   # 何人から知らせが届いたら、いったんたたむか。人数で数える(同じ人が
   # 何度言っても一人)。運営が見るまでのあいだの、読む人の側の手当て。

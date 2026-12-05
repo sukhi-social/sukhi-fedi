@@ -14,7 +14,7 @@ defmodule SukhiFedi.Integration.ReleaseScriptsTest do
   import ExUnit.CaptureIO
 
   alias SukhiFedi.{Accounts, LocalAccounts, Release, Repo}
-  alias SukhiFedi.Schema.MonitoredInstance
+  alias SukhiFedi.Views.Server
 
   defp run(name, args \\ []) do
     capture_io(fn -> send(self(), {:result, Release.run_script(name, args)}) end)
@@ -25,12 +25,12 @@ defmodule SukhiFedi.Integration.ReleaseScriptsTest do
   test "backfill_monitored_instances adds a row for a watcher account, once" do
     {:ok, _} = Release.seed_actor("watcher-ex_test", monitored_domain: "ex.test")
 
-    assert {:ok, [{:ok, %MonitoredInstance{domain: "ex.test"}}]} =
+    assert {:ok, [{:ok, %Server{domain: "ex.test"}}]} =
              run("backfill_monitored_instances")
 
-    # Second run: on_conflict :nothing, nothing new is stored.
+    # Second run: the domain is already watched, nothing new is stored.
     run("backfill_monitored_instances")
-    assert Repo.aggregate(MonitoredInstance, :count) == 1
+    assert Repo.aggregate(from(s in Server, where: not is_nil(s.watcher_id)), :count) == 1
   end
 
   test "backfill_followed_outboxes is a no-op with no remote follows" do

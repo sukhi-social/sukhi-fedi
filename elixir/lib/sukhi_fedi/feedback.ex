@@ -6,7 +6,7 @@ defmodule SukhiFedi.Feedback do
   Writing is open (anonymous allowed); reading is the operator's, gated
   one layer up by `SukhiApi.AdminAuth` + the `admin:*` scope, the same
   way `Announcements` trusts its caller. Validation lives in
-  `Schema.FeedbackItem.changeset/2` and nowhere else; the rate limit
+  `Views.Feedback.submit_changeset/2` and nowhere else; the rate limit
   lives at the gateway route.
   """
 
@@ -16,12 +16,12 @@ defmodule SukhiFedi.Feedback do
 
   alias SukhiFedi.Coercion
   alias SukhiFedi.Repo
-  alias SukhiFedi.Schema.FeedbackItem
+  alias SukhiFedi.Views.Feedback, as: Item
 
   @doc "Store one item. `account_id` is the verified sender, or `nil`."
-  @spec submit(map(), integer() | nil) :: {:ok, FeedbackItem.t()} | {:error, Ecto.Changeset.t()}
+  @spec submit(map(), String.t() | nil) :: {:ok, Item.t()} | {:error, Ecto.Changeset.t()}
   def submit(attrs, account_id) when is_map(attrs) do
-    attrs |> FeedbackItem.changeset(account_id) |> Repo.insert()
+    attrs |> Item.submit_changeset(account_id) |> Repo.insert()
   end
 
   @doc """
@@ -29,9 +29,9 @@ defmodule SukhiFedi.Feedback do
   `nil` for both.
   """
   @spec list(%{offset: non_neg_integer(), limit: pos_integer()}, boolean() | nil) ::
-          {[FeedbackItem.t()], non_neg_integer()}
+          {[Item.t()], non_neg_integer()}
   def list(%{offset: offset, limit: limit}, handled \\ nil) do
-    base = filter(FeedbackItem, handled)
+    base = filter(Item, handled)
 
     items = Repo.all(from f in base, order_by: [desc: f.id], offset: ^offset, limit: ^limit)
 
@@ -43,20 +43,20 @@ defmodule SukhiFedi.Feedback do
   defp filter(q, false), do: from(f in q, where: is_nil(f.handled_at))
 
   @doc "Mark one item handled by `admin_id`. Idempotent."
-  @spec mark_handled(integer() | String.t(), String.t()) ::
-          {:ok, FeedbackItem.t()} | {:error, :not_found}
+  @spec mark_handled(String.t(), String.t()) ::
+          {:ok, Item.t()} | {:error, :not_found}
   def mark_handled(id, admin_id) when is_uuid(admin_id) do
-    case Coercion.parse_id(id) do
+    case Coercion.parse_uuid(id) do
       nil -> {:error, :not_found}
-      n -> FeedbackItem |> Repo.get(n) |> do_mark(admin_id)
+      uuid -> Item |> Repo.get(uuid) |> do_mark(admin_id)
     end
   end
 
   defp do_mark(nil, _admin_id), do: {:error, :not_found}
-  defp do_mark(%FeedbackItem{handled_at: %DateTime{}} = item, _admin_id), do: {:ok, item}
+  defp do_mark(%Item{handled_at: %DateTime{}} = item, _admin_id), do: {:ok, item}
 
-  defp do_mark(%FeedbackItem{} = item, admin_id) do
-    item |> FeedbackItem.handled_changeset(admin_id) |> Repo.update()
+  defp do_mark(%Item{} = item, admin_id) do
+    item |> Item.handled_changeset(admin_id) |> Repo.update()
   end
 
   @doc """
@@ -66,7 +66,7 @@ defmodule SukhiFedi.Feedback do
   """
   @spec purge_handled_before(DateTime.t()) :: non_neg_integer()
   def purge_handled_before(%DateTime{} = cutoff) do
-    {n, _} = Repo.delete_all(from f in FeedbackItem, where: f.handled_at < ^cutoff)
+    {n, _} = Repo.delete_all(from f in Item, where: f.handled_at < ^cutoff)
     n
   end
 end

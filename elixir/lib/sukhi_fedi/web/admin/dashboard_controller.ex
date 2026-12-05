@@ -15,7 +15,8 @@ defmodule SukhiFedi.Web.Admin.DashboardController do
   alias SukhiFedi.AccountRepo
 
   alias SukhiFedi.Repo
-  alias SukhiFedi.Schema.{Account, InstanceBlock, Report}
+  alias SukhiFedi.Schema.Account
+  alias SukhiFedi.Views.{Report, Server}
   alias SukhiFedi.ServerActivity
   alias SukhiFedi.Web.Admin.Render
 
@@ -25,7 +26,8 @@ defmodule SukhiFedi.Web.Admin.DashboardController do
       suspended_users:
         AccountRepo.aggregate(from(a in Account, where: is_nil(a.domain) and not is_nil(a.suspended_at)), :count),
       open_reports: Repo.aggregate(from(r in Report, where: r.status == "open"), :count),
-      instance_blocks: Repo.aggregate(InstanceBlock, :count)
+      instance_blocks:
+        Repo.aggregate(from(s in Server, where: not is_nil(s.block_severity)), :count)
     }
 
     pull = SukhiFedi.PullFederation.Stats.derive(SukhiFedi.PullFederation.Stats.totals(24))
