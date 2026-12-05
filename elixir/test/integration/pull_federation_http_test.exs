@@ -13,6 +13,7 @@ defmodule SukhiFedi.Integration.PullFederationHttpTest do
 
   import Ecto.Query, only: [from: 2]
 
+  alias SukhiFedi.AccountRepo
   alias SukhiFedi.Cache.Ets
   alias SukhiShared.{HttpSignature, JWK}
   alias SukhiFedi.FediGolden
@@ -31,7 +32,7 @@ defmodule SukhiFedi.Integration.PullFederationHttpTest do
     Hammer.delete_buckets("pull_notify:#{@peer}")
 
     # The peer published where it takes notifications and serves its log.
-    SukhiShared.PeerCapabilities.learn(Repo, %{
+    SukhiShared.PeerCapabilities.learn(AccountRepo, %{
       "id" => "https://#{@peer}/users/x",
       "generator" => SukhiShared.Capability.generator(),
       "endpoints" => SukhiShared.Capability.endpoints(@peer)
@@ -118,7 +119,7 @@ defmodule SukhiFedi.Integration.PullFederationHttpTest do
 
   describe "POST /pull/v1/notify" do
     test "an origin that never published its endpoints gets 404, so its sender pushes" do
-      Repo.delete_all(from(p in "peer_capabilities", where: p.host == ^@peer))
+      AccountRepo.delete_all(from(p in "peer_capabilities", where: p.host == ^@peer))
 
       conn =
         signed_post("/pull/v1/notify", %{
@@ -164,7 +165,7 @@ defmodule SukhiFedi.Integration.PullFederationHttpTest do
         |> Router.call(@opts)
 
       assert conn.status == 401
-      assert Repo.all(from(p in "pull_pending", select: 1)) == []
+      assert AccountRepo.all(from(p in "pull_pending", select: 1)) == []
     end
 
     test "the signer must be the origin it names" do
@@ -231,14 +232,7 @@ defmodule SukhiFedi.Integration.PullFederationHttpTest do
       PullTables.put_head(alice.id, 2)
 
       for seq <- 1..2 do
-        Repo.insert_all("pull_log", [
-          %{
-            account_id: alice.id,
-            seq: seq,
-            activity_id: "act-#{seq}",
-            body: %{"id" => "act-#{seq}", "type" => "Create"}
-          }
-        ])
+        PullTables.put_log(alice.id, seq, %{"id" => "act-#{seq}", "type" => "Create"})
       end
 
       {:ok,

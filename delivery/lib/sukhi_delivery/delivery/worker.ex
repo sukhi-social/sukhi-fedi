@@ -25,8 +25,8 @@ defmodule SukhiDelivery.Delivery.Worker do
   use Oban.Worker, queue: :delivery, max_attempts: 10
   import Ecto.Query
 
-  alias SukhiDelivery.{QueueRepo, Repo, Delivery.SigSpec}
-  alias SukhiDelivery.Schema.{Object, DeliveryReceipt}
+  alias SukhiDelivery.{QueueRepo, Delivery.SigSpec}
+  alias SukhiDelivery.Schema.DeliveryReceipt
   alias SukhiDelivery.Delivery.FollowersSync
   alias SukhiShared.DeliverySuspension.{Cache, Gate, Hint, Policy}
   alias SukhiShared.{HttpSignature, JWK}
@@ -414,11 +414,6 @@ defmodule SukhiDelivery.Delivery.Worker do
 
   defp maybe_archive_failure(_job, _body, _activity_id, _inbox_url, _actor_uri, _response_status),
     do: :ok
-
-  defp resolve_body_and_actor(%{"object_id" => id}) do
-    object = Repo.get!(Object, id)
-    {JSON.encode!(object.raw_json), object.actor_id}
-  end
 
   defp resolve_body_and_actor(%{"raw_json" => raw_json, "actor_uri" => actor_uri}) do
     {JSON.encode!(raw_json), actor_uri}

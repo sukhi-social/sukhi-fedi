@@ -11,6 +11,7 @@ defmodule SukhiFedi.Integration.PullFederationTest do
 
   import Ecto.Query
 
+  alias SukhiFedi.AccountRepo
   alias SukhiFedi.PullFederation.{Notify, Pull, Puller, Serve}
   alias SukhiFedi.PullTables
   alias SukhiFedi.Schema.Account
@@ -356,7 +357,7 @@ defmodule SukhiFedi.Integration.PullFederationTest do
     end
 
     test "nothing pending is idle and makes no request" do
-      Repo.delete_all("pull_pending")
+      AccountRepo.delete_all("pull_pending")
       assert :idle = Pull.run(@peer)
     end
   end
