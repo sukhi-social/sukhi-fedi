@@ -6,6 +6,10 @@ defmodule SukhiDelivery.Application do
 
   @impl true
   def start(_type, _args) do
+    SukhiDelivery.Store.check!()
+
+    # The queue connection, its tables, then Oban: the relay below
+    # enqueues as soon as it starts, so the queue has to be there first.
     children =
       [
         SukhiDelivery.PromEx,
@@ -22,8 +26,6 @@ defmodule SukhiDelivery.Application do
            default: Application.get_env(:sukhi_delivery, :finch_pool, size: 50, count: 4)
          }}
       ] ++
-        # The queue connection, its tables, then Oban: the relay below
-        # enqueues as soon as it starts, so the queue has to be there first.
         SukhiDelivery.Queue.children() ++
         [
           # Outbox relay: turns `outbox` rows (written by the
