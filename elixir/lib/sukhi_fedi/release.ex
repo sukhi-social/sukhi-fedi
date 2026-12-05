@@ -185,6 +185,10 @@ defmodule SukhiFedi.Release do
     Application.load(@app)
   end
 
+  defp name!(account) do
+    {:ok, _} = SukhiFedi.Names.ensure(account)
+  end
+
   @doc """
   Seed a per-site watcher actor for `domain`. Username is
   `watcher-<domain with dots → underscores>` (so `mastodon.social` →
@@ -233,10 +237,12 @@ defmodule SukhiFedi.Release do
             )
           )
           |> SukhiFedi.AccountRepo.insert!()
+          |> name!()
 
           :created
 
-        _existing ->
+        existing ->
+          name!(existing)
           :already_exists
       end
     end

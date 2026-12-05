@@ -10,7 +10,7 @@ defmodule SukhiFedi.Accounts do
   import Ecto.Query
 
   alias Ecto.Multi
-  alias SukhiFedi.{HotCache, Outbox, AccountRepo, Repo}
+  alias SukhiFedi.{HotCache, Names, Outbox, AccountRepo, Repo}
   alias SukhiFedi.Schema.{Account, Session}
   alias SukhiFedi.Views.{Follow, Note}
 
@@ -405,6 +405,8 @@ defmodule SukhiFedi.Accounts do
     |> AccountRepo.transaction()
     |> case do
       {:ok, %{account: a}} ->
+        # a bot is the name record's kind
+        if Map.has_key?(cs.changes, :is_bot), do: {:ok, _} = Names.ensure(a)
         HotCache.forget({:counts, a.id})
         {:ok, a}
 

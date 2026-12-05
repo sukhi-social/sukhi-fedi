@@ -23,7 +23,7 @@ defmodule SukhiFedi.LocalAccounts do
 
   alias SukhiFedi.Accounts
   alias Ecto.Multi
-  alias SukhiFedi.{InviteCodes, Keys, OAuth, AccountRepo}
+  alias SukhiFedi.{InviteCodes, Keys, Names, OAuth, AccountRepo}
   alias SukhiFedi.Schema.{Account, AdminAudit, OauthApp, Session}
 
   require Logger
@@ -82,11 +82,13 @@ defmodule SukhiFedi.LocalAccounts do
       |> AccountRepo.transaction()
       |> case do
         {:ok, %{account: a, invite: invite}} ->
+          {:ok, _} = Names.ensure(a)
           follow_inviter(a, invite)
           {:ok, a}
 
         # No code was given, and none was asked for.
         {:ok, %{account: a}} ->
+          {:ok, _} = Names.ensure(a)
           {:ok, a}
 
         {:error, :account, %Ecto.Changeset{} = cs, _} ->
@@ -139,7 +141,10 @@ defmodule SukhiFedi.LocalAccounts do
       |> Ecto.Changeset.put_change(:is_admin, true)
       |> AccountRepo.insert()
       |> case do
-        {:ok, a} -> {:ok, a}
+        {:ok, a} ->
+          {:ok, _} = Names.ensure(a)
+          {:ok, a}
+
         {:error, cs} -> {:error, {:validation, SukhiFedi.Changeset.errors(cs)}}
       end
     end
@@ -199,6 +204,7 @@ defmodule SukhiFedi.LocalAccounts do
     |> AccountRepo.transaction()
     |> case do
       {:ok, %{account: a, token: %{access_token: token}}} ->
+        {:ok, _} = Names.ensure(a)
         {:ok, %{account: a, token: token}}
 
       {:error, :account, %Ecto.Changeset{} = cs, _} ->

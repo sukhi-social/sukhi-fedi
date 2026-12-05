@@ -14,6 +14,7 @@ defmodule SukhiFedi.Federation.RemoteAccounts do
   alias SukhiFedi.Accounts
   alias SukhiFedi.AP.Emojis
   alias SukhiFedi.AccountRepo
+  alias SukhiFedi.Names
   alias SukhiFedi.Repo
   alias SukhiFedi.Schema.Account
 
@@ -83,17 +84,32 @@ defmodule SukhiFedi.Federation.RemoteAccounts do
           # New row: blanks are fine; restore the historical defaults so a
           # nameless actor still shows its handle and summary is "" not nil.
           attrs = Map.merge(identity, insert_defaults(mergeable, username))
-          %Account{} |> Account.changeset_remote(attrs) |> AccountRepo.insert() |> then_decorate(actor_json)
+          %Account{}
+          |> Account.changeset_remote(attrs)
+          |> AccountRepo.insert()
+          |> then_named()
+          |> then_decorate(actor_json)
 
         %Account{} = existing ->
           # Merge only the fields the fetched doc actually carries.
           attrs = Map.merge(identity, present_only(mergeable))
-          existing |> Account.changeset_remote(attrs) |> AccountRepo.update() |> then_decorate(actor_json)
+          existing
+          |> Account.changeset_remote(attrs)
+          |> AccountRepo.update()
+          |> then_named()
+          |> then_decorate(actor_json)
       end
     end
   end
 
   def upsert_from_actor_json(_, _), do: {:error, :invalid_actor}
+
+  # Nothing the actor makes can be stored before its name record is there.
+  defp then_named({:ok, account}) do
+    with {:ok, _} <- Names.ensure(account), do: {:ok, account}
+  end
+
+  defp then_named(other), do: other
 
   # Avatar decorations are not in the Person document; a Misskey-family origin
   # serves them from its own API. Read them in the background, only for actors

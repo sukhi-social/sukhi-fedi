@@ -18,7 +18,7 @@ defmodule SukhiFedi.Addons.NodeinfoMonitor do
   import Ecto.Query
   require Logger
 
-  alias SukhiFedi.{AccountRepo, Repo, Notes, Servers}
+  alias SukhiFedi.{AccountRepo, Names, Repo, Notes, Servers}
   alias SukhiFedi.Schema.Account
   alias SukhiFedi.Views.{Nodeinfo, Server}
 
@@ -32,7 +32,11 @@ defmodule SukhiFedi.Addons.NodeinfoMonitor do
 
     if valid_domain?(cleaned) do
       Ecto.Multi.new()
-      |> Ecto.Multi.run(:account, fn _repo, _ -> upsert_watcher_account(cleaned) end)
+      |> Ecto.Multi.run(:account, fn _repo, _ ->
+        with {:ok, a} <- upsert_watcher_account(cleaned),
+             {:ok, _} <- Names.ensure(a),
+             do: {:ok, a}
+      end)
       |> Ecto.Multi.run(:monitored_instance, fn _repo, %{account: a} ->
         watch(cleaned, a.id)
       end)

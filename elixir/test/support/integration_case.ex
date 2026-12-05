@@ -77,10 +77,21 @@ defmodule SukhiFedi.IntegrationCase do
   end
 
   @doc """
-  Writes an account row. The tests make their accounts here, so that where
-  accounts are kept is said in one place.
+  Writes an account row and its name record. The tests make their accounts here,
+  so that where accounts are kept is said in one place.
   """
-  def insert_account!(account), do: SukhiFedi.AccountRepo.insert!(account)
+  def insert_account!(account) do
+    account = SukhiFedi.AccountRepo.insert!(remote_uri(account))
+    {:ok, _} = SukhiFedi.Names.ensure(account)
+    account
+  end
+
+  # a remote row always has its actor URI (`Account.changeset_remote/2`)
+  defp remote_uri(%{domain: domain, actor_uri: nil, username: username} = account)
+       when is_binary(domain),
+       do: %{account | actor_uri: "https://#{domain}/users/#{username}"}
+
+  defp remote_uri(account), do: account
 
   @doc """
   Writes a note a test built as a struct, through `Note.changeset/3`: the note gets its id and
