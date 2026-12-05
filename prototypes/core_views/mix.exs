@@ -3,7 +3,7 @@ defmodule CoreViews.MixProject do
   use Mix.Project
 
   # hosigraph `main` with `ecto_hosi` 0.3.0-rc.3 (`ids: :uuidv7`).
-  @hosigraph "f15cf258b2ba27b8185c0bbedfced3350ab5aa68"
+  @hosigraph "b6381af3ec7bf80ca6dd2541e47cdfcb484d3d5a"
 
   def project do
     [

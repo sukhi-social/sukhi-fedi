@@ -47,7 +47,7 @@ defmodule CoreViews.MarksTest do
     {:ok, _} = mark(Mute, %{account_id: @alice, target_id: @bob})
     {:ok, theirs} = mark(Block, %{account_id: @bob, target_id: @alice})
 
-    {:ok, _} = Repo.erase_account(kept(@alice))
+    {:ok, _} = Repo.erase_account(@alice)
 
     assert {Repo.all(Bookmark), Repo.all(Mute)} == {[], []}
     assert [%{id: id, target_id: @alice}] = Repo.all(Block)

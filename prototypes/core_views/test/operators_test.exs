@@ -25,11 +25,11 @@ defmodule CoreViews.OperatorsTest do
 
     assert cs.errors[:status]
 
-    {:ok, _} = Repo.erase_account(kept(@alice))
-    {:ok, _} = Repo.erase_account(kept(@mod))
+    {:ok, _} = Repo.erase_account(@alice)
+    {:ok, _} = Repo.erase_account(@mod)
     assert %{account_id: nil, resolved_by_id: nil, target_id: @bob} = Repo.get(Report, r.id)
 
-    {:ok, _} = Repo.erase_account(kept(@bob))
+    {:ok, _} = Repo.erase_account(@bob)
     assert %{target_id: nil, note_id: nil, comment: "spam"} = Repo.get(Report, r.id)
   end
 
@@ -41,7 +41,7 @@ defmodule CoreViews.OperatorsTest do
         handled_by_id: @mod
       })
 
-    {:ok, _} = Repo.erase_account(kept(@alice))
+    {:ok, _} = Repo.erase_account(@alice)
     assert %{account_id: nil, handled_by_id: @mod, body: "hi"} = Repo.get(Feedback, f.id)
   end
 
@@ -80,7 +80,7 @@ defmodule CoreViews.OperatorsTest do
         | inbox_url: "https://other.test/inbox"
       })
 
-    {:ok, _} = Repo.erase_account(kept(@bob))
+    {:ok, _} = Repo.erase_account(@bob)
     assert Repo.all(InboundEvent) == []
     assert length(Repo.all(OutboundEvent)) == 2
   end

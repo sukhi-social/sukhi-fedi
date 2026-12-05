@@ -62,7 +62,7 @@ defmodule CoreViews.OwnTest do
     {:ok, theirs} = insert(%List{}, &List.changeset/2, %{account_id: @bob, title: "b"})
     {:ok, _} = theirs |> ListMember.for_list(@alice) |> Repo.insert()
 
-    {:ok, _} = Repo.erase_account(kept(@alice))
+    {:ok, _} = Repo.erase_account(@alice)
 
     assert [] == Repo.all(Draft) ++ Repo.all(Scheduled) ++ Repo.all(Marker)
     assert [theirs.id] == Repo.all(from l in List, select: l.id)

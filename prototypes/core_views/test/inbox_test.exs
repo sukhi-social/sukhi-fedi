@@ -46,7 +46,7 @@ defmodule CoreViews.InboxTest do
     {:ok, _} = Repo.delete(note)
     assert length(Repo.all(Notification)) == 2
 
-    {:ok, _} = Repo.erase_account(kept(@bob))
+    {:ok, _} = Repo.erase_account(@bob)
     assert [kept.id] == Repo.all(from n in Notification, select: n.id)
   end
 
@@ -85,10 +85,10 @@ defmodule CoreViews.InboxTest do
     {:ok, _} = req.(@carol, @alice)
     {:ok, _} = req.(@alice, @carol)
 
-    {:ok, _} = Repo.erase_account(kept(@bob))
+    {:ok, _} = Repo.erase_account(@bob)
     assert length(Repo.all(FollowRequest)) == 2
 
-    {:ok, _} = Repo.erase_account(kept(@carol))
+    {:ok, _} = Repo.erase_account(@carol)
     assert Repo.all(FollowRequest) == []
   end
 

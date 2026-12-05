@@ -2,7 +2,7 @@
 
 sukhi's records (name records and profiles, notes and their parts, what people do and mark, what
 it keeps about other servers) and home / public / tag timelines, written as **views of facts** on
-`ecto_hosi` 0.3 (hosigraph `f15cf25`, 0.3.0-rc.3), to grow into sukhi's vocabulary
+`ecto_hosi` 0.3 (hosigraph `b6381af`, 0.3.0-rc.3), to grow into sukhi's vocabulary
 before porting every schema. Nothing in `elixir/` uses it, and `elixir/` stays on `ecto_hosi` 0.2.1.
 
 ```sh
@@ -16,7 +16,7 @@ HOSI_REAL=1 PROBE_SIZE=20000 MIX_ENV=test mix run script/probe.exs
 The real-engine runs need libhosi (and `HOSI_JAVA` if `java` is older than 21). `ECTO_HOSI_PATH`
 and `HOSI_PATH` use a local hosigraph checkout. After changing `HOSI_BUILD`, run
 `mix deps.compile hosi --force`. All 66 tests passed on the native `dtlv` (Datalevin 1.2.10, Linux
-aarch64, libhosi of `f15cf25`); not run on the JVM.
+aarch64, libhosi of `b6381af`); not run on the JVM.
 
 ## Mapping
 
@@ -91,9 +91,9 @@ here, local or remote. The API gives it as it is. Code: `ids.ex`, `records.ex`.
 
 Open:
 
-1. **`insert_all` and direct writes make no stored time,** and `insert_all` cannot be given an
-   id. Only the changesets do it: a row without `registered_at` has no place in the (account,
-   time) index. Many records go through `Repo.write_batch/2` with their changesets.
+1. **`insert_all` and direct writes make no stored time.** Only the changesets do
+   it: a row without `registered_at` has no place in the (account, time) index. Many
+   records go through `Repo.write_batch/2` with their changesets.
 2. **The changesets accept `id` from their attributes** (an import, a test), so the app must not
    pass a client's parameters through for it.
 3. Not built: `ap/compat-id`, `ap/alt-id`, the `s0kin` / `s0kex` aliases, remote fetch, and
@@ -128,13 +128,11 @@ Open:
    From reading the code, 0.2.0 writes the same clause; not run on 0.2.0.
 6. **Attachments lose their order**: many values are a set.
 7. **A reference must name a record that is there**, on the real engine. The stand-in does not
-   check it. The engine's refusal says the id "is taken by another record", which misleads.
+   check it. The engine's refusal says the id "is taken by another record", which
+   misleads (sukhi-social/hosigraph#37).
 8. **Equal times slow the walk.** With 11,000 notes of one second, each further 2,000-place step
    of `highest_in` took longer, up to 5.06 s against a 5 s timeout (the same without the IDs). The
    test now spaces them a second apart.
-9. **`Repo.facts/1` and `Repo.erase_account/1` do not take UUID text** with `ids: :uuidv7`: they
-   take a struct or the id as kept (a 128-bit integer), and `facts` answers ids in that form. The
-   tests turn ids into it with `kept/1`. Yet `erase_account`'s `erased:` answers UUID text.
 
 ## Timings
 

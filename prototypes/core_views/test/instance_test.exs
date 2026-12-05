@@ -59,7 +59,7 @@ defmodule CoreViews.InstanceTest do
 
   test "who decided is forgotten when their account is closed" do
     {:ok, far} = server(%{domain: "far.test", block_severity: "silence", decided_by_id: @admin})
-    {:ok, _} = Repo.erase_account(kept(@admin))
+    {:ok, _} = Repo.erase_account(@admin)
 
     # the name record stays as a tombstone, and a reference to it with `on_delete: :nilify` goes
     assert %Tombstone{former_type: "actor"} = Repo.get(Tombstone, @admin)

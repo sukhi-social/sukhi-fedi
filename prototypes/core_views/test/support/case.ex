@@ -87,7 +87,7 @@ defmodule CoreViews.Case do
 
   @doc """
   Many records through their changesets, in batches of 2,000 (`insert_all` passes the changeset
-  by, so a row would have no stored time, and it cannot be given an id).
+  by, so a row would have no stored time).
   """
   def insert_many(struct, changeset, attrs_list) do
     attrs_list
@@ -99,15 +99,6 @@ defmodule CoreViews.Case do
       {:ok, written} = Repo.write_batch(steps, timeout: 120_000)
       for i <- 0..(length(chunk) - 1), do: Map.fetch!(written, i)
     end)
-  end
-
-  @doc """
-  A UUID as ecto_hosi keeps it, a 128-bit integer. `Repo.facts/1` answers ids in this form, and
-  it and `Repo.erase_account/1` take an id only in this form (README, "What does not fit").
-  """
-  def kept(uuid) do
-    {:ok, n} = Ecto.Type.dump(Ecto.Hosi.UUIDv7, uuid)
-    n
   end
 
   def uri(account_id), do: "https://here.test/users/#{account_id}"

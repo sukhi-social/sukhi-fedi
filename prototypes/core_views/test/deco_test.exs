@@ -41,7 +41,7 @@ defmodule CoreViews.DecoTest do
 
   test "a board stays when its maker leaves, who made it is forgotten" do
     town = deco!(%{topic: "today", topic_by_id: @alice})
-    {:ok, _} = Repo.erase_account(kept(@alice))
+    {:ok, _} = Repo.erase_account(@alice)
     assert %{created_by_id: nil, topic_by_id: nil, topic: "today"} = Repo.get(Deco, town.id)
   end
 

@@ -79,7 +79,7 @@ defmodule CoreViews.NotePartsTest do
 
     me = self()
     files = fn urls -> send(me, {:files, urls}) && :ok end
-    {:ok, _} = Repo.erase_account(kept(@alice), delete_files: files)
+    {:ok, _} = Repo.erase_account(@alice, delete_files: files)
 
     assert_received {:files, [url]}
     assert url == a.url

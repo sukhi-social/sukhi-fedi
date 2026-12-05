@@ -51,7 +51,7 @@ defmodule CoreViews.ProfileTest do
 
   test "closing the account erases the profile; the name stays" do
     p = profile!(@alice, %{display_name: "Alice", summary: "hi"})
-    {:ok, %{erased: erased}} = Repo.erase_account(kept(@alice))
+    {:ok, %{erased: erased}} = Repo.erase_account(@alice)
 
     assert p.id in erased
     assert Repo.get(Profile, p.id) == nil

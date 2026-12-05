@@ -30,7 +30,7 @@ defmodule CoreViews.BelongingTest do
 
     assert cs.errors[:state]
 
-    {:ok, _} = Repo.erase_account(kept(@group))
+    {:ok, _} = Repo.erase_account(@group)
     assert Repo.all(GroupMembership) == []
   end
 
@@ -125,7 +125,7 @@ defmodule CoreViews.BelongingTest do
         conversation_ap_id: "https://here.test/c/1"
       })
 
-    {:ok, _} = Repo.erase_account(kept(@alice))
+    {:ok, _} = Repo.erase_account(@alice)
 
     views = [GroupMembership, AnnouncementDismissal, CleanupEntry, PullHead, PullEntry]
     assert Enum.flat_map(views, &Repo.all/1) == []

@@ -12,13 +12,13 @@ defmodule CoreViews.RecordsTest do
     {:ok, reaction} = react(@bob, note, "⭐")
     follow = follow!(@bob, @alice)
 
-    alice = kept(@alice)
-    bob = kept(@bob)
+    alice = @alice
+    bob = @bob
 
     assert %{"ap/type": [:note], "ap/attributed-to": [^alice], "hosi/owner": [^alice]} =
              Repo.facts(note)
 
-    note_id = kept(note.id)
+    note_id = note.id
 
     assert %{"ap/type": [:announce], "ap/actor": [^bob], "ap/object": [^note_id]} =
              Repo.facts(boost)
@@ -105,10 +105,10 @@ defmodule CoreViews.RecordsTest do
     assert %{type: "tombstone", former_type: "note", account_id: @alice} =
              Repo.get_by(Tombstone, ap_id: "https://here.test/notes/9")
 
-    facts = Repo.facts(kept(note.id))
+    facts = Repo.facts(note.id)
     refute Map.has_key?(facts, :"ap/content")
     refute Map.has_key?(facts, :"ap/tag")
-    assert facts[:"hosi/owner"] == [kept(@alice)]
+    assert facts[:"hosi/owner"] == [@alice]
   end
 
   test "erasing by owner takes what a PostgreSQL account made" do
@@ -137,7 +137,7 @@ defmodule CoreViews.RecordsTest do
     theirs = note!(@bob)
     their_boost = boost!(@bob, mine)
 
-    assert {:ok, _} = Repo.erase_account(kept(@alice))
+    assert {:ok, _} = Repo.erase_account(@alice)
 
     assert [theirs.id] == Repo.all(from n in Note, select: n.id)
     assert Repo.get(Actor, @alice) == nil
