@@ -41,7 +41,8 @@ defmodule SukhiFedi.Web.PublicPreviewController do
 
   alias SukhiFedi.AP.ActorJson
   alias SukhiFedi.{Accounts, Notes}
-  alias SukhiFedi.Schema.{Account, Media, Note}
+  alias SukhiFedi.Schema.Account
+  alias SukhiFedi.Views.{Media, Note}
 
   # How many recent public posts the :full profile body lists. A single
   # static page — there is no "load more", no infinite scroll.
@@ -172,7 +173,7 @@ defmodule SukhiFedi.Web.PublicPreviewController do
     """
     <article class="post">
       <a class="permalink" href="#{permalink}">
-        <time datetime="#{DateTime.to_iso8601(note.created_at)}">#{date_label(note.created_at)}</time>
+        <time datetime="#{DateTime.to_iso8601(note.published_at)}">#{date_label(note.published_at)}</time>
       </a>
       #{cw_or_body(note)}
       #{note.media |> List.wrap() |> media_figures()}
@@ -198,7 +199,7 @@ defmodule SukhiFedi.Web.PublicPreviewController do
 
   defp render_note(conn, %Note{account: %Account{} = account} = note) do
     actor_uri = ActorJson.actor_uri(account)
-    note_uri = "#{actor_uri}/notes/#{note.id}"
+    note_uri = note.ap_id
     name = account.display_name || account.username
     handle = "@#{account.username}@#{domain()}"
     desc = note_description(note) |> truncate(200) |> fallback(handle)
@@ -221,7 +222,7 @@ defmodule SukhiFedi.Web.PublicPreviewController do
           <article class="post solo">
             <a class="author" href="#{actor_uri}"><strong>#{escape(name)}</strong> <span class="handle">#{escape(handle)}</span></a>
             <a class="permalink" href="#{note_uri}">
-              <time datetime="#{DateTime.to_iso8601(note.created_at)}">#{date_label(note.created_at)}</time>
+              <time datetime="#{DateTime.to_iso8601(note.published_at)}">#{date_label(note.published_at)}</time>
             </a>
             #{cw_or_body(note)}
             #{note.media |> List.wrap() |> media_figures()}
@@ -257,7 +258,7 @@ defmodule SukhiFedi.Web.PublicPreviewController do
       "@context" => "https://schema.org",
       "@type" => "Article",
       "author" => %{"@type" => "Person", "name" => name, "url" => actor_uri},
-      "datePublished" => DateTime.to_iso8601(note.created_at),
+      "datePublished" => DateTime.to_iso8601(note.published_at),
       "url" => note_uri,
       "headline" => note.title,
       "articleBody" => note_description(note)
@@ -347,7 +348,7 @@ defmodule SukhiFedi.Web.PublicPreviewController do
 
   defp media_figures(media) when is_list(media) do
     media
-    |> Enum.filter(&match?(%Media{type: "image"}, &1))
+    |> Enum.filter(&match?(%Media{kind: "image"}, &1))
     |> Enum.map(fn m ->
       ~s(<figure>#{img(media_url(m), m.description || "", "")}</figure>)
     end)
@@ -356,7 +357,7 @@ defmodule SukhiFedi.Web.PublicPreviewController do
 
   defp first_image_url(media) do
     media
-    |> Enum.find(&match?(%Media{type: "image"}, &1))
+    |> Enum.find(&match?(%Media{kind: "image"}, &1))
     |> case do
       %Media{} = m -> media_url(m)
       nil -> nil

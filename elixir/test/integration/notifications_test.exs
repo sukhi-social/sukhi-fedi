@@ -16,7 +16,8 @@ defmodule SukhiFedi.Integration.NotificationsTest do
   import Ecto.Query
 
   alias SukhiFedi.{Notes, Notifications, Social}
-  alias SukhiFedi.Schema.{Account, Note}
+  alias SukhiFedi.Schema.Account
+  alias SukhiFedi.Views.Note
 
   describe "Social.request_follow/2 (local target)" do
     test "emits a `follow` notification for the followee" do
@@ -257,6 +258,6 @@ defmodule SukhiFedi.Integration.NotificationsTest do
       content: content,
       visibility: "public"
     }
-    |> Repo.insert!()
+    |> insert_note!()
   end
 end

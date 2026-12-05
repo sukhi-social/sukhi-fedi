@@ -15,11 +15,9 @@ defmodule SukhiFedi.AP.MediaIngest do
 
   import SukhiShared.Uuid, only: [is_uuid: 1]
 
-  alias SukhiFedi.Schema.NoteMedia
-  import Ecto.Query
-
   alias SukhiFedi.Addons.Media
   alias SukhiFedi.Repo
+  alias SukhiFedi.Views.Note
 
   @max_attachments 20
 
@@ -29,11 +27,11 @@ defmodule SukhiFedi.AP.MediaIngest do
   note already has media. Best-effort: a malformed item is skipped, not
   fatal. Returns `:ok`.
   """
-  @spec attach(integer(), String.t(), term()) :: :ok
+  @spec attach(String.t(), String.t(), term()) :: :ok
   def attach(note_id, account_id, %{} = one), do: attach(note_id, account_id, [one])
 
   def attach(note_id, account_id, attachments)
-      when is_list(attachments) and is_integer(note_id) and is_uuid(account_id) do
+      when is_list(attachments) and is_uuid(note_id) and is_uuid(account_id) do
     if attachments != [] and not has_media?(note_id) do
       media_ids =
         attachments
@@ -57,10 +55,10 @@ defmodule SukhiFedi.AP.MediaIngest do
 
   def attach(_note_id, _account_id, _), do: :ok
 
-  @doc "True when the note already has at least one media row linked."
-  @spec has_media?(integer()) :: boolean()
+  @doc "True when the note already names at least one media."
+  @spec has_media?(String.t()) :: boolean()
   def has_media?(note_id) do
-    Repo.exists?(from(nm in NoteMedia, where: nm.note_id == ^note_id))
+    match?(%Note{media_ids: [_ | _]}, Repo.get(Note, note_id))
   end
 
   defp attrs(%{} = att, account_id) do
@@ -70,7 +68,7 @@ defmodule SukhiFedi.AP.MediaIngest do
         "account_id" => account_id,
         "url" => url,
         "remote_url" => url,
-        "type" => type,
+        "kind" => type,
         "description" => att["name"] || att["summary"],
         "blurhash" => att["blurhash"],
         "width" => att["width"],

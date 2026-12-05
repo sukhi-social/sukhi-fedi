@@ -8,7 +8,8 @@
 import Ecto.Query, only: [from: 2]
 
 alias SukhiFedi.{AccountRepo, Repo, Notes}
-alias SukhiFedi.Schema.{Account, Note}
+alias SukhiFedi.Schema.Account
+alias SukhiFedi.Views.Note
 
 watchers =
   AccountRepo.all(from(a in Account, where: not is_nil(a.monitored_domain), select: a.id))

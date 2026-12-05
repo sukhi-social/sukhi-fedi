@@ -39,7 +39,7 @@ defmodule SukhiFedi.DeliveryStatus do
 
   import SukhiShared.Uuid, only: [is_uuid: 1]
 
-  alias SukhiFedi.Schema.Note
+  alias SukhiFedi.Views.Note
   import Ecto.Query
 
   alias SukhiFedi.AccountRepo
@@ -82,7 +82,7 @@ defmodule SukhiFedi.DeliveryStatus do
       from(n in Note,
         where:
           n.id in ^note_ids and n.account_id == ^account_id and not is_nil(n.ap_id) and
-            n.created_at > ^since,
+            n.registered_at > ^since,
         select: {n.id, n.ap_id}
       )
       |> Repo.all()

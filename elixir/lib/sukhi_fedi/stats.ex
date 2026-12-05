@@ -13,14 +13,8 @@ defmodule SukhiFedi.Stats do
 
   alias SukhiFedi.{HotCache, AccountRepo, Repo}
 
-  alias SukhiFedi.Schema.{
-    Account,
-    Follow,
-    Note,
-    OauthAccessToken
-  }
-
-  alias SukhiFedi.Views.{Report, Server}
+  alias SukhiFedi.Schema.{Account, OauthAccessToken}
+  alias SukhiFedi.Views.{Follow, Note, Report, Server}
 
   @doc """
   Return a dashboard-shaped map. A call within 30 seconds of the last one
@@ -51,10 +45,10 @@ defmodule SukhiFedi.Stats do
     statuses_total = Repo.aggregate(Note, :count, :id)
 
     statuses_last_24h =
-      Repo.aggregate(from(n in Note, where: n.created_at > ^minus_1d), :count, :id)
+      Repo.aggregate(from(n in Note, where: n.registered_at > ^minus_1d), :count, :id)
 
     statuses_last_7d =
-      Repo.aggregate(from(n in Note, where: n.created_at > ^minus_7d), :count, :id)
+      Repo.aggregate(from(n in Note, where: n.registered_at > ^minus_7d), :count, :id)
 
     known_domains = count_known_domains()
 

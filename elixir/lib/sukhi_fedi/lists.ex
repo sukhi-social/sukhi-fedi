@@ -26,8 +26,9 @@ defmodule SukhiFedi.Lists do
   import Ecto.Query
 
   alias SukhiFedi.{Accounts, AccountRepo, Repo}
-  alias SukhiFedi.Schema.{Account, Note}
-  alias SukhiFedi.Views.List
+  alias SukhiFedi.Notes.{Ids, Parts}
+  alias SukhiFedi.Schema.Account
+  alias SukhiFedi.Views.{List, Note}
 
   # ── lists CRUD ──────────────────────────────────────────────────────────
 
@@ -181,7 +182,7 @@ defmodule SukhiFedi.Lists do
       |> order_by([n], desc: n.id)
       |> limit(^limit)
       |> Repo.all()
-      |> Repo.preload([:media, :tags, account: &Accounts.by_ids/1])
+      |> Parts.load()
 
     {:ok, results}
   end
@@ -286,8 +287,7 @@ defmodule SukhiFedi.Lists do
   defp clamp(_), do: 20
 
   # 表示フィルタ(timelines.ex と同じ判定)。メディア付きだけ / sensitive・CW を隠す。
-  defp maybe_only_media(q, true),
-    do: where(q, [n], fragment("EXISTS (SELECT 1 FROM note_media nm WHERE nm.note_id = ?)", n.id))
+  defp maybe_only_media(q, true), do: where(q, [n], not is_nil(n.media_ids))
 
   defp maybe_only_media(q, _), do: q
 
@@ -296,14 +296,16 @@ defmodule SukhiFedi.Lists do
 
   defp maybe_hide_sensitive(q, _), do: q
 
-  defp maybe_max_id(q, nil), do: q
-  defp maybe_max_id(q, v), do: where(q, [n], n.id < ^to_int(v))
+  # A cursor is a note id (a UUIDv7, so id order is time order); one that
+  # isn't one is no cursor.
+  defp maybe_max_id(q, v), do: cursor(q, v, fn q, id -> where(q, [n], n.id < ^id) end)
+  defp maybe_since_id(q, v), do: cursor(q, v, fn q, id -> where(q, [n], n.id > ^id) end)
+  defp maybe_min_id(q, v), do: cursor(q, v, fn q, id -> where(q, [n], n.id > ^id) end)
 
-  defp maybe_since_id(q, nil), do: q
-  defp maybe_since_id(q, v), do: where(q, [n], n.id > ^to_int(v))
-
-  defp maybe_min_id(q, nil), do: q
-  defp maybe_min_id(q, v), do: where(q, [n], n.id > ^to_int(v))
-
-  defp to_int(v), do: SukhiFedi.Coercion.to_int!(v)
+  defp cursor(q, v, fun) do
+    case Ids.parse_id(v) do
+      nil -> q
+      id -> fun.(q, id)
+    end
+  end
 end

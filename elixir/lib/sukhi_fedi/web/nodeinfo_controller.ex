@@ -16,7 +16,8 @@ defmodule SukhiFedi.Web.NodeinfoController do
   import Ecto.Query
 
   alias SukhiFedi.{AccountRepo, Repo}
-  alias SukhiFedi.Schema.{Account, Note}
+  alias SukhiFedi.Schema.Account
+  alias SukhiFedi.Views.Note
 
   def discovery(conn, _opts) do
     domain = SukhiFedi.Config.domain!()

@@ -1,10 +1,9 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 defmodule SukhiFedi.Views.Follow do
   @moduledoc """
-  A `Follow`. `followee_id` is `ap/object`.
-
-  New here: `follower_id` (`ap/actor`), the follower's account id. The owner of a follow is its
-  maker (D13), and an owner is an id; `SukhiFedi.Schema.Follow` has only `follower_uri`.
+  A `Follow`. `followee_id` is `ap/object`, `follower_id` (`ap/actor`) the follower's account
+  id: the owner of a follow is its maker (D13), and an owner is an id. `follower_uri` is the
+  follower's actor URI, what the follow edges are matched on.
   """
   use Ecto.Schema
   use Ecto.Hosi.View

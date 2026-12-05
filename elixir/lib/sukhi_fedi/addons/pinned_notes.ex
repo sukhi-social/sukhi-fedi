@@ -9,8 +9,7 @@ defmodule SukhiFedi.Addons.PinnedNotes do
 
   import Ecto.Query
   alias SukhiFedi.Repo
-  alias SukhiFedi.Schema.Note
-  alias SukhiFedi.Views.Pin
+  alias SukhiFedi.Views.{Note, Pin}
 
   def pin(account_id, note_id) do
     %Pin{}

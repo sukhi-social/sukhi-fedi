@@ -26,6 +26,8 @@ defmodule SukhiFedi.Views.Poll do
     field :expires_at, :utc_datetime, source: :"poll/expires-at"
     field :multiple, :boolean, default: false, source: :"poll/multiple"
     field :voters_count, :integer, default: 0, source: :"poll/voters-count"
+    # put on by `SukhiFedi.Polls` when it reads: the note the poll belongs to
+    field :note, :any, virtual: true
   end
 
   @doc "A new poll of `note`."

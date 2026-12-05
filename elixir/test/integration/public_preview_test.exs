@@ -20,7 +20,8 @@ defmodule SukhiFedi.Integration.PublicPreviewTest do
   @moduletag :integration
 
   alias SukhiFedi.Repo
-  alias SukhiFedi.Schema.{Account, Note}
+  alias SukhiFedi.Schema.Account
+  alias SukhiFedi.Views.Note
   alias SukhiFedi.Web.Router
 
   @opts Router.init([])
@@ -55,7 +56,7 @@ defmodule SukhiFedi.Integration.PublicPreviewTest do
 
   defp insert_note!(account_id, content, visibility) do
     %Note{account_id: account_id, content: content, visibility: visibility}
-    |> Repo.insert!()
+    |> insert_note!()
   end
 
   # ── AP consumers are untouched ───────────────────────────────────────────

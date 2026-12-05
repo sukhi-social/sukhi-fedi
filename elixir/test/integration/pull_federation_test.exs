@@ -13,7 +13,8 @@ defmodule SukhiFedi.Integration.PullFederationTest do
 
   alias SukhiFedi.PullFederation.{Notify, Pull, Puller, Serve}
   alias SukhiFedi.PullTables
-  alias SukhiFedi.Schema.{Account, Follow, Note}
+  alias SukhiFedi.Schema.Account
+  alias SukhiFedi.Views.{Follow, Note}
 
   @peer "peer.example"
 
@@ -44,7 +45,7 @@ defmodule SukhiFedi.Integration.PullFederationTest do
   end
 
   defp follow!(follower_uri, followee, state \\ "accepted"),
-    do: Repo.insert!(%Follow{follower_uri: follower_uri, followee_id: followee.id, state: state})
+    do: insert_view!(%Follow{follower_uri: follower_uri, followee_id: followee.id, state: state})
 
   defp log!(account, seq, body \\ %{"type" => "Create"}) do
     PullTables.put_head(account.id, seq)

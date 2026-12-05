@@ -22,7 +22,8 @@ defmodule SukhiFedi.Integration.RelaysTest do
   alias SukhiFedi.AP.Instructions
   alias SukhiFedi.AP.Instructions.{Follows, Relayed}
   alias SukhiFedi.Relays
-  alias SukhiFedi.Schema.{Account, Note}
+  alias SukhiFedi.Schema.Account
+  alias SukhiFedi.Views.Note
   alias SukhiFedi.Views.Notification
   alias SukhiFedi.Views.Relay
 
@@ -402,7 +403,7 @@ defmodule SukhiFedi.Integration.RelaysTest do
         actor_uri: "https://#{URI.parse(ap_id).host}/users/a"
       })
 
-    Repo.insert!(%Note{
+    insert_note!(%Note{
       account_id: author.id,
       content: "relayed",
       visibility: "public",

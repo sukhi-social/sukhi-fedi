@@ -20,7 +20,8 @@ defmodule SukhiFedi.Integration.QuoteFederationTest do
 
   alias SukhiFedi.{Config, Notes, Repo}
   alias SukhiFedi.AP.Instructions
-  alias SukhiFedi.Schema.{Account, Note, QuoteAuthorization}
+  alias SukhiFedi.Schema.{Account, QuoteAuthorization}
+  alias SukhiFedi.Views.Note
   alias SukhiFedi.Web.Router
 
   @opts Router.init([])
@@ -200,7 +201,7 @@ defmodule SukhiFedi.Integration.QuoteFederationTest do
   # A local note that quotes a remote post (our outbound quote), awaiting
   # the author's Accept.
   defp insert_quote_note!(%Account{id: aid}, quoted_uri) do
-    Repo.insert!(%Note{
+    insert_note!(%Note{
       account_id: aid,
       content: "quoting remote",
       visibility: "public",

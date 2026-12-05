@@ -5,7 +5,8 @@ defmodule SukhiFedi.Integration.TranslateTest do
   @moduletag :integration
 
   alias SukhiFedi.Notes
-  alias SukhiFedi.Schema.{Account, Follow}
+  alias SukhiFedi.Schema.Account
+  alias SukhiFedi.Views.Follow
   alias SukhiFedi.Translate
   alias SukhiFedi.Translate.Key
 
@@ -60,7 +61,7 @@ defmodule SukhiFedi.Integration.TranslateTest do
 
   defp follow!(follower, author) do
     uri = "https://#{Application.get_env(:sukhi_fedi, :domain, "localhost:4000")}/users/#{follower.username}"
-    Repo.insert!(%Follow{follower_uri: uri, followee_id: author.id, state: "accepted"})
+    insert_view!(%Follow{follower_uri: uri, followee_id: author.id, state: "accepted"})
   end
 
   test "a public post is translated by the server's own translator, and what comes back is sanitised" do

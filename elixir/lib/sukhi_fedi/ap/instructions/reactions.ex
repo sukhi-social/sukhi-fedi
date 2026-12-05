@@ -9,7 +9,8 @@ defmodule SukhiFedi.AP.Instructions.Reactions do
 
   alias SukhiFedi.AP.Instructions.{Extract, Resolve}
   alias SukhiFedi.{Notes, Notifications, Repo}
-  alias SukhiFedi.Schema.{Account, Note, Reaction}
+  alias SukhiFedi.Schema.Account
+  alias SukhiFedi.Views.{Note, Reaction}
 
   @doc """
   Inbound `Like` (Mastodon favourite) or `EmojiReact` (Misskey custom

@@ -12,7 +12,8 @@ defmodule SukhiFedi.PullFederation.Notify do
   the activities themselves arrive later, through `Puller` and `AP.Ingest`.
   """
 
-  alias SukhiFedi.Schema.{Follow, PullCursor, PullPending}
+  alias SukhiFedi.Schema.{PullCursor, PullPending}
+  alias SukhiFedi.Views.Follow
   import Ecto.Query
 
   alias SukhiFedi.AccountRepo

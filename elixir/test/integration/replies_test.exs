@@ -6,7 +6,8 @@ defmodule SukhiFedi.Integration.RepliesTest do
 
   alias SukhiFedi.Notes.{Ids, Replies}
   alias SukhiFedi.Repo
-  alias SukhiFedi.Schema.{Account, Note}
+  alias SukhiFedi.Schema.Account
+  alias SukhiFedi.Views.Note
 
   describe "public_reply_uris/1" do
     test "lists public replies pointing at the parent, skips non-public ones" do
@@ -44,6 +45,6 @@ defmodule SukhiFedi.Integration.RepliesTest do
       visibility: visibility,
       in_reply_to_ap_id: in_reply_to_ap_id
     }
-    |> Repo.insert!()
+    |> insert_note!()
   end
 end

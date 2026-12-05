@@ -19,17 +19,17 @@ defmodule SukhiFedi.Polls do
   alias Ecto.Multi
   alias SukhiFedi.Outbox
   alias SukhiFedi.Repo
-  alias SukhiFedi.Schema.{Poll, PollOption, PollVote}
+  alias SukhiFedi.Views.{Note, Poll, PollOption, PollVote}
 
   @doc "Whether a note already owns a poll (used by the archive backfill to stay idempotent)."
-  @spec has_poll?(integer()) :: boolean()
-  def has_poll?(note_id) when is_integer(note_id),
+  @spec has_poll?(String.t()) :: boolean()
+  def has_poll?(note_id) when is_uuid(note_id),
     do: Repo.exists?(from p in Poll, where: p.note_id == ^note_id)
 
-  @spec get_with_results(integer() | String.t(), integer() | nil) ::
+  @spec get_with_results(String.t(), String.t() | nil) ::
           {:ok, map()} | {:error, :not_found}
   def get_with_results(poll_id, viewer_id \\ nil) do
-    case SukhiFedi.Coercion.parse_id(poll_id) do
+    case SukhiFedi.Coercion.parse_uuid(poll_id) do
       nil ->
         {:error, :not_found}
 
@@ -42,7 +42,7 @@ defmodule SukhiFedi.Polls do
             {:error, :not_found}
 
           %Poll{} = poll ->
-            poll = Repo.preload(poll, :note)
+            poll = with_note(poll)
 
             if is_nil(poll.note) or SukhiFedi.Notes.visible_to?(poll.note, viewer_id),
               do: {:ok, results_for(poll, viewer_id)},
@@ -114,11 +114,12 @@ defmodule SukhiFedi.Polls do
   `replies.totalItems` is that option's running count. `endTime` (or
   `closed`) is the deadline; `votersCount` the distinct voter total.
   """
-  @spec ingest_remote_poll(integer(), map()) :: :ok
+  @spec ingest_remote_poll(String.t(), map()) :: :ok
   def ingest_remote_poll(note_id, %{} = object) do
     {choices, multiple?} = poll_choices(object)
+    note = Repo.get(Note, note_id)
 
-    if is_list(choices) and choices != [] do
+    if is_list(choices) and choices != [] and note != nil do
       rows =
         choices
         |> Enum.with_index()
@@ -128,17 +129,21 @@ defmodule SukhiFedi.Polls do
 
       total = Enum.reduce(rows, 0, fn r, acc -> acc + r.votes_count end)
 
-      {:ok, %Poll{id: pid}} =
-        %Poll{}
-        |> Poll.changeset(%{
-          note_id: note_id,
+      {:ok, poll} =
+        note
+        |> Poll.for_note(%{
           multiple: multiple?,
           expires_at: parse_end_time(object["endTime"] || object["closed"]),
           voters_count: parse_count(object["votersCount"]) || total
         })
         |> Repo.insert()
 
-      Repo.insert_all(PollOption, Enum.map(rows, &Map.put(&1, :poll_id, pid)))
+      {:ok, _} =
+        rows
+        |> Enum.with_index()
+        |> Enum.map(fn {row, i} -> {:insert, {{:option, i}, PollOption.for_poll(poll, row)}} end)
+        |> Repo.write_batch()
+
       :ok
     else
       :ok
@@ -155,7 +160,7 @@ defmodule SukhiFedi.Polls do
   `voters_count`, without touching the rows' identity. No-op when the note
   owns no poll or the object isn't a poll.
   """
-  @spec refresh_remote_poll_counts(integer(), map()) :: :ok | :no_poll | :no_poll_object
+  @spec refresh_remote_poll_counts(String.t(), map()) :: :ok | :no_poll | :no_poll_object
   def refresh_remote_poll_counts(note_id, %{} = object) do
     {choices, _multiple?} = poll_choices(object)
 
@@ -211,12 +216,12 @@ defmodule SukhiFedi.Polls do
 
   defp parse_end_time(_), do: nil
 
-  @spec vote(String.t(), integer() | String.t(), [integer() | String.t()]) ::
+  @spec vote(String.t(), String.t(), [integer() | String.t()]) ::
           :ok | {:error, :not_found | :expired | :too_many_choices}
   def vote(account_id, poll_id, choices) when is_uuid(account_id) do
-    with pid when not is_nil(pid) <- SukhiFedi.Coercion.parse_id(poll_id),
+    with pid when not is_nil(pid) <- SukhiFedi.Coercion.parse_uuid(poll_id),
          %Poll{} = poll <- Repo.get(Poll, pid),
-         poll = Repo.preload(poll, :note),
+         poll = with_note(poll),
          :ok <- check_poll_visible(poll, account_id),
          :ok <- check_not_expired(poll),
          option_ids when is_list(option_ids) <- normalize_choices(poll, choices) do
@@ -314,9 +319,7 @@ defmodule SukhiFedi.Polls do
   # A voter must be allowed to see the poll's owning note (same gate as
   # reading it), so a followers-only / direct poll can't be voted on by a
   # non-recipient who guessed the id.
-  defp check_poll_visible(%Poll{} = poll, account_id) do
-    note = Repo.preload(poll, :note).note
-
+  defp check_poll_visible(%Poll{note: note}, account_id) do
     if is_nil(note) or SukhiFedi.Notes.visible_to?(note, account_id),
       do: :ok,
       else: :hidden
@@ -347,7 +350,7 @@ defmodule SukhiFedi.Polls do
   end
 
   defp normalize_choices(%Poll{multiple: multiple, id: pid}, choices) do
-    ids = choices |> List.wrap() |> Enum.map(&SukhiFedi.Coercion.parse_id/1) |> Enum.reject(&is_nil/1)
+    ids = choices |> List.wrap() |> Enum.map(&choice/1) |> Enum.reject(&is_nil/1)
 
     cond do
       ids == [] -> []
@@ -356,9 +359,22 @@ defmodule SukhiFedi.Polls do
     end
   end
 
-  # Treat indices (0..N-1) the way Mastodon clients send them, but
-  # accept absolute PollOption ids for clients that already resolved
-  # the row. Indices look up by ordered position; ids look up by PK.
+  # A choice is an index (0..N-1, as Mastodon clients send it) or a PollOption's id (a client
+  # that already resolved the row).
+  defp choice(n) when is_integer(n), do: n
+
+  defp choice(s) when is_binary(s) do
+    case Integer.parse(s) do
+      {n, ""} -> n
+      _ -> SukhiFedi.Coercion.parse_uuid(s)
+    end
+  end
+
+  defp choice(_), do: nil
+
+  defp with_note(%Poll{} = poll), do: %{poll | note: Repo.get(Note, poll.note_id)}
+
+  # Indices look up by ordered position; ids look up by the option's id.
   defp filter_owned_options(poll_id, ids) do
     options =
       Repo.all(

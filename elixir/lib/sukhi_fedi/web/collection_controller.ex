@@ -10,7 +10,8 @@ defmodule SukhiFedi.Web.CollectionController do
   import Ecto.Query
   alias SukhiFedi.{Repo, Social}
   alias SukhiFedi.AP.{ActorJson, MediaSerialize}
-  alias SukhiFedi.Schema.{Account, Note}
+  alias SukhiFedi.Schema.Account
+  alias SukhiFedi.Views.Note
   alias SukhiFedi.Web.Auth.SessionCookie
 
   def followers(conn, _opts) do
@@ -144,10 +145,10 @@ defmodule SukhiFedi.Web.CollectionController do
       notes =
         from(n in Note,
           where: n.account_id == ^account.id and n.visibility == "public",
-          order_by: [desc: n.created_at]
+          order_by: [desc: n.id]
         )
         |> Repo.all()
-        |> Repo.preload(:media)
+        |> SukhiFedi.Notes.Parts.load([:media])
 
       items = Enum.map(notes, &note_to_create_activity(&1, actor_uri))
 
@@ -168,9 +169,9 @@ defmodule SukhiFedi.Web.CollectionController do
   end
 
   defp note_to_create_activity(%Note{} = n, actor_uri) do
-    note_ap_id = n.ap_id || "#{actor_uri}/notes/#{n.id}"
+    note_ap_id = n.ap_id
     activity_id = "#{note_ap_id}/activity"
-    published = DateTime.to_iso8601(n.created_at)
+    published = DateTime.to_iso8601(n.published_at)
     public_ns = "https://www.w3.org/ns/activitystreams#Public"
 
     %{

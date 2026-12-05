@@ -16,7 +16,8 @@
 import Ecto.Query, only: [from: 2]
 
 alias SukhiFedi.{AccountRepo, Repo}
-alias SukhiFedi.Schema.{Account, Follow}
+alias SukhiFedi.Schema.Account
+alias SukhiFedi.Views.Follow
 
 followed =
   Repo.all(from(f in Follow, where: f.state == "accepted", distinct: true, select: f.followee_id))

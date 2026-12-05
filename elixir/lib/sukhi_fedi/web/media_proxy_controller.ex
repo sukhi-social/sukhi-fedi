@@ -32,7 +32,7 @@ defmodule SukhiFedi.Web.MediaProxyController do
   alias SukhiShared.UrlGuard
   alias SukhiFedi.Repo
   alias SukhiFedi.Schema.Account
-  alias SukhiFedi.Schema.Media
+  alias SukhiFedi.Views.Media
   alias SukhiFedi.Web.MediaTranscode
 
   @max_bytes 50 * 1024 * 1024
@@ -62,7 +62,7 @@ defmodule SukhiFedi.Web.MediaProxyController do
   # 画像が多いので、変換(webp)には回さず、そのまま通す。
   def deco(conn, id_str, n_str) do
     with {:ok, id, _} <- parse_id(id_str),
-         {:ok, n, _} <- parse_id(n_str),
+         {n, _ext} when n >= 0 <- Integer.parse(n_str),
          %Account{domain: domain, avatar_decorations: decos} when is_binary(domain) <-
            Accounts.get(id),
          %{"url" => url} when is_binary(url) <- Enum.at(decos || [], n) do
@@ -91,12 +91,17 @@ defmodule SukhiFedi.Web.MediaProxyController do
   # ただし `.webp` だけは「この形式に変換して」の合図として
   # 読む(SPA が付け替えてくる。MediaTranscode の moduledoc を参照)。
   # 変換は URL 単位なので CF の cache key ともそのまま噛み合う。
+  # id はメディアもアカウントも UUID。
   defp parse_id(id_str) do
-    case Integer.parse(id_str) do
-      {id, ""} -> {:ok, id, nil}
-      {id, ".webp"} -> {:ok, id, :webp}
-      {id, "." <> _ext} -> {:ok, id, nil}
-      _ -> :error
+    {id, ext} =
+      case String.split(id_str, ".", parts: 2) do
+        [id, ext] -> {id, ext}
+        [id] -> {id, nil}
+      end
+
+    case SukhiFedi.Coercion.parse_uuid(id) do
+      nil -> :error
+      id -> {:ok, id, if(ext == "webp", do: :webp)}
     end
   end
 

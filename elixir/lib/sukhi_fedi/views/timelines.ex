@@ -1,10 +1,9 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 defmodule SukhiFedi.Views.Timelines do
   @moduledoc """
-  `SukhiFedi.Timelines` over the views: the home, public and tag queries and their gates.
-
-  Lists, blocks and mutes are not ported: the id lists they produce come in as options.
-  Preloads, boost wrappers' accounts, caching and `with_refs` are left out.
+  The timeline queries over the views: home, a set of authors' boosts, public, bubble and tag,
+  with their gates. `SukhiFedi.Timelines` is the door: it reads lists, blocks and mutes into the
+  id lists below, and puts on what a page is shown with (authors, media, refs, boosters).
 
     * `:hidden` – authors blocked, muted or silenced
     * `:excluded` – members of exclusive lists
@@ -86,7 +85,7 @@ defmodule SukhiFedi.Views.Timelines do
     )
   end
 
-  @doc "Boosts as `%{id: boost id, booster_id:, note:}`."
+  @doc "Boosts as `%{id: boost id, booster_id:, published_at:, note:}`."
   def boosts(account_ids, limit, opts, hidden),
     do: paged(opts, &boost_page(account_ids, limit, &1, hidden))
 
@@ -99,7 +98,7 @@ defmodule SukhiFedi.Views.Timelines do
         where: n.visibility in ["public", "unlisted"],
         order_by: [desc: b.id],
         limit: ^limit,
-        select: %{id: b.id, booster_id: b.account_id, note: n}
+        select: %{id: b.id, booster_id: b.account_id, published_at: b.published_at, note: n}
       )
       |> gate(hidden, fn q, m -> where(q, [_b, n], n.account_id not in ^m) end)
       |> page_bounds(opts)
@@ -117,6 +116,19 @@ defmodule SukhiFedi.Views.Timelines do
     |> page(opts)
     |> only_media(opts[:only_media])
     |> hide_sensitive(opts[:hide_sensitive])
+    |> Repo.all()
+  end
+
+  @doc "Public remote notes from `domains` (the bubble's trusted instances)."
+  def bubble(domains, opts \\ []), do: paged(opts, &bubble_page(domains, &1))
+
+  defp bubble_page(domains, opts) do
+    Note
+    |> where([n], n.visibility == "public" and n.domain in ^domains)
+    |> gate(Map.get(opts, :hidden, []), fn q, m -> where(q, [n], n.account_id not in ^m) end)
+    |> only_media(opts[:only_media])
+    |> hide_sensitive(opts[:hide_sensitive])
+    |> page(opts)
     |> Repo.all()
   end
 

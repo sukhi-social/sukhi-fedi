@@ -17,7 +17,8 @@ defmodule SukhiFedi.Integration.NoteFederationTest do
 
   alias SukhiFedi.{Config, Conversations, Notes}
   alias SukhiFedi.AP.Instructions
-  alias SukhiFedi.Schema.{Account, Note, Reaction}
+  alias SukhiFedi.Schema.Account
+  alias SukhiFedi.Views.{Note, Reaction}
   alias SukhiFedi.Views.{ConversationParticipant, Notification}
 
   describe "stage-0 smoke" do

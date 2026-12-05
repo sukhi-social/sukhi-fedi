@@ -43,6 +43,8 @@ defmodule SukhiFedi.Views.PreviewCard do
     card
     |> cast(attrs, [:id, :url, :title, :description, :image, :kind, :provider_name])
     |> validate_required([:account_id, :note_id, :url])
+    |> validate_length(:title, max: 500)
+    |> validate_length(:description, max: 1000)
     |> validate_inclusion(:kind, @kinds)
     |> SukhiFedi.Views.Ids.put_new_id(:registered_at)
     |> unique_constraint(:note_id, name: "preview_cards_preview-card/note_index")

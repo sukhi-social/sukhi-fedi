@@ -14,7 +14,8 @@ defmodule SukhiFedi.Integration.AccountDeletionTest do
   import Plug.Test
 
   alias SukhiFedi.{AccountDeletion, Accounts, LocalAccounts, Mailer}
-  alias SukhiFedi.Schema.{Account, Note, OutboxEvent, Session}
+  alias SukhiFedi.Schema.{Account, OutboxEvent, Session}
+  alias SukhiFedi.Views.Note
   alias SukhiFedi.Views.Mute
 
   setup do
@@ -34,7 +35,7 @@ defmodule SukhiFedi.Integration.AccountDeletionTest do
   end
 
   defp note!(account, visibility) do
-    Repo.insert!(%Note{account_id: account.id, content: "hi", visibility: visibility})
+    insert_note!(%Note{account_id: account.id, content: "hi", visibility: visibility})
   end
 
   defp proof_for(email) do

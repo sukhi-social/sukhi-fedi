@@ -12,8 +12,7 @@ defmodule SukhiFedi.Notes.Counts do
   import Ecto.Query
 
   alias SukhiFedi.Repo
-  alias SukhiFedi.Schema.{Boost, Note, Reaction}
-  alias SukhiFedi.Views.{Bookmark, Pin}
+  alias SukhiFedi.Views.{Bookmark, Boost, Note, Pin, Reaction}
 
   # The same ⭐ `SukhiFedi.Notes.Interactions` stores favourites as —
   # resolved at compile time so the queries below pin a plain string.
@@ -25,12 +24,12 @@ defmodule SukhiFedi.Notes.Counts do
   Returns `%{replies: int, reblogs: int, favourites: int}` for a
   single note in three cheap counts.
   """
-  @spec counts_for_note(integer()) :: %{
+  @spec counts_for_note(String.t()) :: %{
           replies: integer(),
           reblogs: integer(),
           favourites: integer()
         }
-  def counts_for_note(note_id) when is_integer(note_id) do
+  def counts_for_note(note_id) when is_binary(note_id) do
     note = Repo.get(Note, note_id)
     ap_id = note && note.ap_id
 
@@ -56,8 +55,8 @@ defmodule SukhiFedi.Notes.Counts do
   Bulk variant: counts for many notes in one DB roundtrip per
   dimension. Returns a map keyed by note_id.
   """
-  @spec counts_for_notes([integer()]) ::
-          %{integer() => %{replies: integer(), reblogs: integer(), favourites: integer()}}
+  @spec counts_for_notes([String.t()]) ::
+          %{String.t() => %{replies: integer(), reblogs: integer(), favourites: integer()}}
   def counts_for_notes([]), do: %{}
 
   def counts_for_notes(note_ids) when is_list(note_ids) do
@@ -120,8 +119,8 @@ defmodule SukhiFedi.Notes.Counts do
   Excludes the favourite emoji — those still flow through
   `favourites_count`/`favourited` to stay Mastodon-compatible.
   """
-  @spec reactions_for_notes([integer()], Ecto.UUID.t() | nil) :: %{
-          integer() => [%{name: String.t(), count: non_neg_integer(), me: boolean()}]
+  @spec reactions_for_notes([String.t()], Ecto.UUID.t() | nil) :: %{
+          String.t() => [%{name: String.t(), count: non_neg_integer(), me: boolean()}]
         }
   def reactions_for_notes(note_ids, viewer_id \\ nil)
   def reactions_for_notes([], _viewer_id), do: %{}
@@ -178,7 +177,7 @@ defmodule SukhiFedi.Notes.Counts do
   @doc """
   Per-note viewer-context flags: `%{favourited, reblogged, bookmarked, pinned}`.
   """
-  @spec viewer_flags(integer() | nil, integer()) :: %{
+  @spec viewer_flags(String.t() | nil, String.t()) :: %{
           favourited: boolean(),
           reblogged: boolean(),
           bookmarked: boolean(),
@@ -187,7 +186,7 @@ defmodule SukhiFedi.Notes.Counts do
   def viewer_flags(nil, _note_id),
     do: %{favourited: false, reblogged: false, bookmarked: false, pinned: false}
 
-  def viewer_flags(account_id, note_id) when is_uuid(account_id) and is_integer(note_id) do
+  def viewer_flags(account_id, note_id) when is_uuid(account_id) and is_binary(note_id) do
     %{
       favourited:
         Repo.exists?(
@@ -213,8 +212,8 @@ defmodule SukhiFedi.Notes.Counts do
   end
 
   @doc "Bulk variant of `viewer_flags/2`. Returns map keyed by note_id."
-  @spec viewer_flags_many(integer() | nil, [integer()]) :: %{
-          integer() => %{
+  @spec viewer_flags_many(String.t() | nil, [String.t()]) :: %{
+          String.t() => %{
             favourited: boolean(),
             reblogged: boolean(),
             bookmarked: boolean(),

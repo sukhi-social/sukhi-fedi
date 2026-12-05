@@ -8,7 +8,8 @@ defmodule SukhiFedi.AP.Instructions.Resolve do
   alias SukhiFedi.Accounts
   alias SukhiFedi.AP.Instructions.Extract
   alias SukhiFedi.Repo
-  alias SukhiFedi.Schema.{Account, Note}
+  alias SukhiFedi.Schema.Account
+  alias SukhiFedi.Views.Note
 
   @doc """
   Look up an existing shadow Account by actor_uri, otherwise fetch +
@@ -46,28 +47,13 @@ defmodule SukhiFedi.AP.Instructions.Resolve do
   end
 
   @doc """
-  Resolve the Note an inbound activity targets. Local notes are
-  addressed by their synthesized AP id (`…/users/<name>/notes/<id>`,
-  see `NoteController`) and carry no `ap_id` column, so the trailing
-  path segment is the row id. Remote (mirrored) notes are matched by
-  their stored `ap_id`.
+  Resolve the Note an inbound activity targets, by its AP id. Every note
+  keeps one, ours (`…/users/<name>/notes/<id>`) and mirrored ones alike.
   """
   def resolve_target_note(object) do
     case Extract.extract_object_id(object) do
-      uri when is_binary(uri) ->
-        if String.contains?(uri, SukhiFedi.Config.domain!()) do
-          last = (URI.parse(uri).path || "") |> String.split("/") |> List.last()
-
-          case Integer.parse(last || "") do
-            {id, ""} -> Repo.get(Note, id)
-            _ -> nil
-          end
-        else
-          Repo.get_by(Note, ap_id: uri)
-        end
-
-      _ ->
-        nil
+      uri when is_binary(uri) -> Repo.get_by(Note, ap_id: uri)
+      _ -> nil
     end
   end
 

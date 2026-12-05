@@ -9,17 +9,14 @@ defmodule SukhiFedi.Notes.Create do
 
   import SukhiShared.Uuid, only: [is_uuid: 1]
 
-  alias SukhiFedi.Schema.{NoteMedia, PollOption}
   import Ecto.Query
 
   alias SukhiFedi.Accounts
   alias Ecto.Multi
-  alias SukhiFedi.Notes.{Ids, Read}
+  alias SukhiFedi.Notes.{Ids, Parts, Read}
   alias SukhiFedi.{Notifications, Outbox, Repo}
-  alias SukhiFedi.Schema.{Media, Note}
-  alias SukhiFedi.Views.ConversationParticipant
   alias SukhiFedi.Schema.Account
-  alias SukhiFedi.Views.CleanupEntry
+  alias SukhiFedi.Views.{CleanupEntry, ConversationParticipant, Media, Note, Poll, PollOption}
 
   require Logger
 
@@ -34,11 +31,10 @@ defmodule SukhiFedi.Notes.Create do
   atomic write (`SukhiFedi.Outbox`).
   """
   def create_note(attrs) do
-    attrs = maybe_extract_emojis(attrs)
+    attrs = attrs |> maybe_extract_emojis() |> put_local_identity()
 
     Multi.new()
     |> Multi.insert(:note, Note.changeset(%Note{}, attrs))
-    |> stamp_local_ap_id()
     |> Outbox.enqueue_multi(
       :outbox_event,
       "sns.outbox.note.created",
@@ -57,7 +53,7 @@ defmodule SukhiFedi.Notes.Create do
     )
     |> Repo.transaction()
     |> case do
-      {:ok, %{note: note}} -> {:ok, Repo.preload(note, [:media, account: &Accounts.by_ids/1])}
+      {:ok, %{note: note}} -> {:ok, Parts.load(note)}
       {:error, :note, %Ecto.Changeset{} = cs, _} -> {:error, {:validation, SukhiFedi.Changeset.errors(cs)}}
       {:error, _step, reason, _} -> {:error, reason}
     end
@@ -68,9 +64,9 @@ defmodule SukhiFedi.Notes.Create do
 
   Translates:
     * `spoiler_text` → `cw`
-    * `media_ids[]`  → resolves Media rows owned by the same account,
-      attaches via `note_media` and stamps `attached_at` in the same
-      `Ecto.Multi`
+    * `media_ids[]`  → checks the Media records are the same account's,
+      puts them on the note (`media_ids`) and stamps `attached_at` in the
+      same `Ecto.Multi`
     * `in_reply_to_id` → either a local Note id or an http(s) URI; in
       the URI case `Federation.NoteFetcher` mirrors the remote note
       first so we can store its `ap_id`
@@ -85,7 +81,7 @@ defmodule SukhiFedi.Notes.Create do
   via `sns.outbox.dm.created`. Returns `{:error, :dm_no_recipients}`
   when no mention resolves.
   """
-  @spec create_status(Account.t() | integer(), map()) ::
+  @spec create_status(Account.t() | String.t(), map()) ::
           {:ok, Note.t()} | {:error, atom() | {:validation, map()}}
   def create_status(%Account{id: aid}, params), do: create_status(aid, params)
 
@@ -185,6 +181,7 @@ defmodule SukhiFedi.Notes.Create do
         |> resolve_in_reply_to(params)
         |> resolve_quote(params)
         |> maybe_extract_emojis()
+        |> put_local_identity()
 
       media_ids = list_media_ids(params)
       media = attachment_descriptors(media_ids, account_id)
@@ -192,12 +189,7 @@ defmodule SukhiFedi.Notes.Create do
       # 画像だけの投稿: 本文が空でも、添付があれば通す。添付が自分のもの
       # かは `attach_media` が同じ transaction の中で確かめる。
       Multi.new()
-      |> Multi.insert(:note, Note.changeset(%Note{}, attrs, allow_blank_content: media_ids != []))
-      |> stamp_local_ap_id()
-      |> attach_media(media_ids, account_id)
-      |> Multi.run(:tags, fn _repo, %{note: n} ->
-        {:ok, SukhiFedi.Tags.upsert_for_note(n.id, n.content)}
-      end)
+      |> attach_media(media_ids, account_id, attrs, allow_blank_content: media_ids != [])
       |> attach_poll(params)
       |> Outbox.enqueue_multi(
         :outbox_event,
@@ -242,7 +234,7 @@ defmodule SukhiFedi.Notes.Create do
           maybe_request_quote(note)
           maybe_enqueue_preview(note)
           notify_local_mentions(note)
-          {:ok, Repo.preload(note, [:media, account: &Accounts.by_ids/1]) |> Read.with_refs()}
+          {:ok, note |> Parts.load() |> Read.with_refs()}
 
         {:error, :note, %Ecto.Changeset{} = cs, _} ->
           {:error, {:validation, SukhiFedi.Changeset.errors(cs)}}
@@ -343,7 +335,7 @@ defmodule SukhiFedi.Notes.Create do
   def enqueue_update(note_id) do
     case Repo.get(Note, note_id) do
       %Note{} = note ->
-        note = Repo.preload(note, :media)
+        note = Parts.load(note, [:media])
 
         Outbox.enqueue("sns.outbox.note.updated", "note", to_string(note.id), %{
           note_id: note.id,
@@ -352,7 +344,7 @@ defmodule SukhiFedi.Notes.Create do
           misskey_content: SukhiFedi.HTML.unescape(note.content),
           cw: note.cw,
           sensitive: note.sensitive,
-          published: DateTime.to_iso8601(note.created_at),
+          published: DateTime.to_iso8601(note.published_at),
           media: SukhiFedi.AP.MediaSerialize.descriptors(note.media),
           quote_of_ap_id: note.quote_of_ap_id,
           quote_authorization_ap_id: note.quote_authorization_ap_id,
@@ -436,7 +428,7 @@ defmodule SukhiFedi.Notes.Create do
   defp create_direct_status(account_id, params) do
     content = params[:status] || params["status"] || ""
 
-    with {:ok, sender} <- SukhiFedi.Accounts.get_account(account_id),
+    with {:ok, _sender} <- SukhiFedi.Accounts.get_account(account_id),
          recipients when recipients != [] <- resolve_mention_recipients(content) do
       remote_uris = for r <- recipients, not r.local?, do: r.actor_uri
 
@@ -450,21 +442,16 @@ defmodule SukhiFedi.Notes.Create do
         }
         |> resolve_in_reply_to(params)
         |> maybe_extract_emojis()
+        |> put_local_identity()
 
-      inherited_cid = reply_parent_conversation(params)
+      # A new thread is named by its first note's own AP id; a reply keeps its parent's.
+      cid = reply_parent_conversation(params) || base_attrs[:ap_id]
+      base_attrs = Map.put(base_attrs, :conversation_ap_id, cid)
       media_ids = list_media_ids(params)
 
       Multi.new()
-      |> Multi.insert(:note, Note.changeset(%Note{}, base_attrs))
-      |> attach_media(media_ids, account_id)
+      |> attach_media(media_ids, account_id, base_attrs)
       |> Multi.run(:dm, fn repo, %{note: note} ->
-        cid = inherited_cid || dm_conversation_ap_id(sender.username, note.id)
-
-        {:ok, note} =
-          note
-          |> Ecto.Changeset.change(conversation_ap_id: cid, ap_id: Ids.note_ap_id(note.id))
-          |> repo.update()
-
         # Record every participant so the conversation's `accounts` is
         # complete (remote recipients have shadow accounts too). The
         # sender's own row stays read; a local recipient is unread;
@@ -492,7 +479,7 @@ defmodule SukhiFedi.Notes.Create do
       |> case do
         {:ok, %{dm: note}} ->
           notify_local_mentions(note)
-          {:ok, Repo.preload(note, [:media, account: &Accounts.by_ids/1]) |> Read.with_refs()}
+          {:ok, note |> Parts.load() |> Read.with_refs()}
 
         {:error, :note, %Ecto.Changeset{} = cs, _} ->
           {:error, {:validation, SukhiFedi.Changeset.errors(cs)}}
@@ -548,9 +535,6 @@ defmodule SukhiFedi.Notes.Create do
     )
   end
 
-  # A new DM thread is identified by the root note's own synthesized AP
-  # id (local notes don't persist `ap_id`; it's derived on demand, same
-  # convention the delivery node and AP controllers use).
   # 線の上の引用ヘッダに添える、書いた人。ローカルの人だけを相手に
   # するので domain は自分のもの ── 取り込んだ note がここを通ることは
   # ない(出前は自分の投稿だけ)。
@@ -568,14 +552,10 @@ defmodule SukhiFedi.Notes.Create do
     end
   end
 
-  defp dm_conversation_ap_id(username, note_id),
-    do: "https://#{SukhiFedi.Config.domain!()}/users/#{username}/notes/#{note_id}"
-
   # A DM reply inherits the parent's conversation so the whole thread
   # shares one `conversation_ap_id`. Resolved straight from the reply
-  # target (a local note id or a remote note's AP URI) rather than via
-  # `in_reply_to_ap_id`, which is null for local parents (local notes
-  # don't persist an `ap_id`). Falls back to a new thread on a miss.
+  # target (a local note id or a remote note's AP URI). Falls back to a
+  # new thread on a miss.
   defp reply_parent_conversation(params) do
     case params[:in_reply_to_id] || params["in_reply_to_id"] do
       nil -> nil
@@ -583,17 +563,14 @@ defmodule SukhiFedi.Notes.Create do
     end
   end
 
-  defp parent_note_conversation(id) when is_integer(id),
-    do: parent_note_conversation(to_string(id))
-
   defp parent_note_conversation(id) when is_binary(id) do
     query =
       if String.starts_with?(id, "http") do
         from(n in Note, where: n.ap_id == ^id, select: n.conversation_ap_id)
       else
-        case Ids.parse_int(id) do
+        case Ids.parse_id(id) do
           nil -> nil
-          int -> from(n in Note, where: n.id == ^int, select: n.conversation_ap_id)
+          nid -> from(n in Note, where: n.id == ^nid, select: n.conversation_ap_id)
         end
       end
 
@@ -732,26 +709,16 @@ defmodule SukhiFedi.Notes.Create do
           end
 
         multi
-        |> Multi.run(:poll, fn repo, %{note: %SukhiFedi.Schema.Note{id: nid}} ->
-          poll_cs =
-            SukhiFedi.Schema.Poll.changeset(%SukhiFedi.Schema.Poll{}, %{
-              note_id: nid,
-              multiple: !!multiple,
-              expires_at: expires_at
-            })
-
-          repo.insert(poll_cs)
+        |> Multi.insert(:poll, fn %{note: note} ->
+          Poll.for_note(note, %{multiple: !!multiple, expires_at: expires_at})
         end)
-        |> Multi.run(:poll_options, fn repo, %{poll: %{id: pid}} ->
-          rows =
-            options
-            |> Enum.with_index()
-            |> Enum.map(fn {title, idx} ->
-              %{title: title, position: idx, poll_id: pid}
-            end)
-
-          {n, _} = repo.insert_all(PollOption, rows)
-          {:ok, n}
+        |> Multi.run(:poll_options, fn repo, %{poll: poll} ->
+          options
+          |> Enum.with_index()
+          |> Enum.map(fn {title, idx} ->
+            {:insert, {{:option, idx}, PollOption.for_poll(poll, %{title: title, position: idx})}}
+          end)
+          |> repo.write_batch()
         end)
 
       _ ->
@@ -817,10 +784,7 @@ defmodule SukhiFedi.Notes.Create do
   end
 
   # Three shapes accepted:
-  #   1. A local Note id (integer or numeric string) — its AP id, which for
-  #      a local note (NULL `ap_id`) is the synthesized URL, same as a quote
-  #      target. Returning NULL here would drop the threading link for a
-  #      local→local reply, so go through `Ids.note_ap_id/1`.
+  #   1. A local Note id — its AP id (`Ids.note_ap_id/1`).
   #   2. An http(s) URI for a remote note already mirrored locally
   #      (`notes.ap_id` match) — return as-is.
   #   3. An http(s) URI we've never seen — fetch + mirror via
@@ -838,15 +802,11 @@ defmodule SukhiFedi.Notes.Create do
         end
 
       true ->
-        case Ids.parse_int(id) do
+        case Ids.parse_id(id) do
           nil -> nil
-          int_id -> Ids.note_ap_id(int_id)
+          nid -> Ids.note_ap_id(nid)
         end
     end
-  end
-
-  defp resolve_in_reply_to_ap_id(id) when is_integer(id) do
-    Ids.note_ap_id(id)
   end
 
   defp resolve_in_reply_to_ap_id(_), do: nil
@@ -870,8 +830,7 @@ defmodule SukhiFedi.Notes.Create do
   end
 
   # A quote target is an http(s) URI (fetched + mirrored on a miss) or
-  # a local Note id. Local notes carry no `ap_id`, so synthesize the AP
-  # URL the way `NoteController` publishes it.
+  # a Note id here.
   defp quote_ap_id(id) when is_binary(id) do
     if String.starts_with?(id, "http://") or String.starts_with?(id, "https://") do
       case SukhiFedi.Federation.NoteFetcher.fetch_and_mirror(id) do
@@ -879,14 +838,12 @@ defmodule SukhiFedi.Notes.Create do
         _ -> nil
       end
     else
-      case Ids.parse_int(id) do
+      case Ids.parse_id(id) do
         nil -> nil
-        int_id -> Ids.note_ap_id(int_id)
+        nid -> Ids.note_ap_id(nid)
       end
     end
   end
-
-  defp quote_ap_id(id) when is_integer(id), do: Ids.note_ap_id(id)
   defp quote_ap_id(_), do: nil
 
   # AP `attachment` descriptors for the outbox event, kept in `media_ids`
@@ -913,13 +870,19 @@ defmodule SukhiFedi.Notes.Create do
 
     raw
     |> List.wrap()
-    |> Enum.map(&Ids.parse_int/1)
+    |> Enum.map(&Ids.parse_id/1)
     |> Enum.reject(&is_nil/1)
   end
 
-  defp attach_media(multi, [], _account_id), do: multi
+  # Writes the note (`:note`) with the media it names. The media must be the author's: checked in
+  # the same transaction, before the note is written; then each is stamped `attached_at`, so
+  # later `update_media/3` calls are refused.
+  defp attach_media(multi, media_ids, account_id, attrs, opts \\ [])
 
-  defp attach_media(multi, media_ids, account_id) do
+  defp attach_media(multi, [], _account_id, attrs, opts),
+    do: Multi.insert(multi, :note, Note.changeset(%Note{}, attrs, opts))
+
+  defp attach_media(multi, media_ids, account_id, attrs, opts) do
     multi
     |> Multi.run(:media_check, fn repo, _changes ->
       owned =
@@ -932,23 +895,28 @@ defmodule SukhiFedi.Notes.Create do
         {:error, :not_owned}
       end
     end)
-    |> Multi.run(:media_attached, fn repo, %{note: note, media_check: media_ids} ->
-      # note_media is a pure join table — no timestamps in the schema.
-      rows = Enum.map(media_ids, fn mid -> %{note_id: note.id, media_id: mid} end)
-      {n, _} = repo.insert_all(NoteMedia, rows)
-
-      # Stamp attached_at so subsequent attach attempts (or the
-      # idempotency check in MediaCtx.attach/3) treat these rows as
-      # claimed. Only flips rows that haven't been claimed yet.
+    |> Multi.insert(:note, Note.changeset(%Note{}, Map.put(attrs, :media_ids, media_ids), opts))
+    |> Multi.run(:media_attached, fn repo, _changes ->
       now = DateTime.utc_now() |> DateTime.truncate(:second)
 
-      repo.update_all(
-        from(m in Media, where: m.id in ^media_ids and is_nil(m.attached_at)),
-        set: [attached_at: now]
-      )
+      {n, _} =
+        repo.update_all(
+          from(m in Media, where: m.id in ^media_ids and is_nil(m.attached_at)),
+          set: [attached_at: now]
+        )
 
       {:ok, n}
     end)
+  end
+
+  # A note written here gets its id and AP id before it is written (`Ids.new_local/1`).
+  defp put_local_identity(attrs) do
+    account_id = attrs[:account_id] || attrs["account_id"]
+
+    case Ids.new_local(account_id) do
+      nil -> attrs
+      identity -> Map.merge(attrs, identity)
+    end
   end
 
   @doc """
@@ -958,12 +926,12 @@ defmodule SukhiFedi.Notes.Create do
   Emits `sns.outbox.note.deleted` carrying the AP id so federated
   peers can scrub their cached copies.
   """
-  @spec delete_note(Account.t() | integer(), integer() | binary()) ::
+  @spec delete_note(Account.t() | String.t(), String.t()) ::
           {:ok, Note.t()} | {:error, :not_found | :forbidden}
   def delete_note(%Account{id: aid}, note_id), do: delete_note(aid, note_id)
 
   def delete_note(account_id, note_id) when is_uuid(account_id) do
-    case Ids.parse_int(note_id) do
+    case Ids.parse_id(note_id) do
       nil ->
         {:error, :not_found}
 
@@ -979,17 +947,6 @@ defmodule SukhiFedi.Notes.Create do
             {:error, :forbidden}
         end
     end
-  end
-
-  # Stamp a freshly-inserted local note with its canonical ap_id. A local
-  # note is created without one (the id isn't known until insert), so we
-  # derive and persist it right after — every later reader (delete, refs,
-  # the boomerang guard) then just reads the column. change/3, not
-  # changeset/2, so domain derivation isn't re-run (the note stays local).
-  defp stamp_local_ap_id(multi) do
-    Multi.update(multi, :stamp_ap_id, fn %{note: note} ->
-      Ecto.Changeset.change(note, ap_id: Ids.note_ap_id(note.id))
-    end)
   end
 
   defp do_delete(%Note{} = note) do
@@ -1024,7 +981,7 @@ defmodule SukhiFedi.Notes.Create do
       CleanupEntry.changeset(%CleanupEntry{}, %{
         account_id: note.account_id,
         note_id: note.id,
-        note_created_at: note.created_at,
+        note_created_at: note.registered_at,
         deleted_at: now,
         reason: reason
       })
@@ -1038,13 +995,11 @@ defmodule SukhiFedi.Notes.Create do
   end
 
   # The one federated-Delete enqueue, shared by hard delete and soft archive.
-  # ap_id is persisted now, but fall back to deriving it so a row created
-  # before the backfill still federates its Delete (nil here is exactly the
-  # bug that left deletes stuck — see Ids.note_ap_id). The delivery node's
-  # `handle_note_deleted` needs only account_id + ap_id; it never re-reads the
-  # row, so a kept-but-archived row federates its Delete identically.
+  # The delivery node's `handle_note_deleted` needs only account_id + ap_id;
+  # it never re-reads the row, so a kept-but-archived row federates its
+  # Delete identically.
   defp enqueue_note_delete(multi, %Note{} = note) do
-    ap_id = note.ap_id || Ids.note_ap_id(note.id)
+    ap_id = note.ap_id
 
     Outbox.enqueue_multi(
       multi,

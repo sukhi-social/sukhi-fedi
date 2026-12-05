@@ -75,7 +75,7 @@ defmodule SukhiFedi.Integration.DecoTest do
       assert :ok = Deco.delete_deco(deco.slug)
 
       assert {:error, :not_found} = Deco.get_deco(deco.slug)
-      refute SukhiFedi.Repo.get(SukhiFedi.Schema.Note, post.id)
+      refute SukhiFedi.Repo.get(SukhiFedi.Views.Note, post.id)
     end
 
     test "無い板を畳もうとしても :not_found" do
@@ -372,7 +372,7 @@ defmodule SukhiFedi.Integration.DecoTest do
 
       # notes.visibility 自体は "public" のまま ── 見える範囲は変えず、
       # 連合に出すかどうかだけを変える。
-      note = SukhiFedi.Repo.get(SukhiFedi.Schema.Note, post.id)
+      note = SukhiFedi.Repo.get(SukhiFedi.Views.Note, post.id)
       assert note.visibility == "public"
     end
 
@@ -544,7 +544,7 @@ defmodule SukhiFedi.Integration.DecoTest do
       assert :ok = Deco.delete_post(author, post.id)
 
       assert {:error, :not_found} = Deco.get_post(post.id)
-      refute SukhiFedi.Repo.get(SukhiFedi.Schema.Note, post.id)
+      refute SukhiFedi.Repo.get(SukhiFedi.Views.Note, post.id)
       refute SukhiFedi.Repo.get_by(SukhiFedi.Schema.DecoNote, note_id: post.id)
     end
 

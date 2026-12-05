@@ -21,10 +21,9 @@ defmodule SukhiFedi.Conversations do
 
   import Ecto.Query
 
-  alias SukhiFedi.Notes.Read
+  alias SukhiFedi.Notes.{Ids, Parts, Read}
   alias SukhiFedi.{Accounts, Repo}
-  alias SukhiFedi.Schema.Note
-  alias SukhiFedi.Views.ConversationParticipant
+  alias SukhiFedi.Views.{ConversationParticipant, Note}
 
   @default_limit 20
   @max_limit 40
@@ -86,7 +85,7 @@ defmodule SukhiFedi.Conversations do
           |> order_by([n], desc: n.id)
           |> limit(^limit)
           |> Repo.all()
-          |> Repo.preload([:media, :tags, account: &Accounts.by_ids/1])
+          |> Parts.load()
           |> Read.with_refs(viewer_id)
 
         {:ok, notes}
@@ -224,7 +223,7 @@ defmodule SukhiFedi.Conversations do
     |> order_by([n], desc: n.id)
     |> limit(^limit)
     |> Repo.all()
-    |> Repo.preload([:media, :tags, account: &Accounts.by_ids/1])
+    |> Parts.load()
     # `last_status` は Mastodon の契約では完全な Status。`with_refs/2` を
     # 通さないと in_reply_to_id / 引用 / 投票が落ちたまま互換クライアントへ
     # 出ていく(単体の GET /api/v1/statuses/:id は通しているので、同じ note が
@@ -239,10 +238,7 @@ defmodule SukhiFedi.Conversations do
       limit: 1
     )
     |> Repo.one()
-    |> case do
-      nil -> nil
-      note -> Repo.preload(note, [:media, :tags, account: &Accounts.by_ids/1])
-    end
+    |> Parts.load()
   end
 
   # What a conversation shows of each participant.
@@ -280,11 +276,21 @@ defmodule SukhiFedi.Conversations do
 
   defp participant(account), do: Map.take(account, @participant_fields)
 
-  defp maybe_max_id(q, nil), do: q
-  defp maybe_max_id(q, v), do: where(q, [n], n.id < ^to_int(v))
+  # A cursor is a note id (a UUIDv7, so id order is time order); one that
+  # isn't one is no cursor.
+  defp maybe_max_id(q, v) do
+    case Ids.parse_id(v) do
+      nil -> q
+      id -> where(q, [n], n.id < ^id)
+    end
+  end
 
-  defp maybe_since_id(q, nil), do: q
-  defp maybe_since_id(q, v), do: where(q, [n], n.id > ^to_int(v))
+  defp maybe_since_id(q, v) do
+    case Ids.parse_id(v) do
+      nil -> q
+      id -> where(q, [n], n.id > ^id)
+    end
+  end
 
   # Clips の「全文検索」。件数の小さい単一会話が相手なので、GIN index も
   # 形態素解析も要らない ── ILIKE の部分一致で足りる(サイト全体の全文検索は
@@ -298,8 +304,6 @@ defmodule SukhiFedi.Conversations do
     escaped = term |> String.replace("\\", "\\\\") |> String.replace("%", "\\%") |> String.replace("_", "\\_")
     where(q, [n], ilike(n.content, ^"%#{escaped}%"))
   end
-
-  defp to_int(v), do: SukhiFedi.Coercion.to_int!(v)
 
   defp clamp(n) when is_integer(n) and n > 0 and n <= @max_limit, do: n
   defp clamp(_), do: @default_limit

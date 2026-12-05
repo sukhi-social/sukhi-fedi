@@ -54,8 +54,15 @@ defmodule SukhiFedi.Views.Media do
       :tags,
       :attached_at
     ])
-    |> validate_required([:account_id])
+    |> validate_required([:account_id, :url])
     |> validate_inclusion(:kind, @kinds)
     |> SukhiFedi.Views.Ids.put_new_id(:registered_at)
+  end
+
+  @doc "The description and tags only: what `PUT /api/v1/media/:id` may change."
+  def changeset_update(media, attrs) do
+    media
+    |> cast(attrs, [:description, :tags])
+    |> validate_length(:description, max: 1500)
   end
 end

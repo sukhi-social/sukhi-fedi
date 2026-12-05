@@ -5,7 +5,8 @@ defmodule SukhiFedi.Hosi.BackupRestoreTest do
 
   import Ecto.Query
   import SukhiFedi.HosiCase, only: [account!: 0]
-  alias SukhiFedi.{Repo, Schema}
+  alias SukhiFedi.Repo
+  alias SukhiFedi.Views.Note
   alias SukhiFedi.Maintenance.Backup
   alias SukhiFedi.Store.Config
 
@@ -31,8 +32,11 @@ defmodule SukhiFedi.Hosi.BackupRestoreTest do
 
   defp close!, do: :ok = stop_supervised!(Repo)
 
-  defp note!(author, content),
-    do: Repo.insert!(%Schema.Note{account_id: author.id, content: content})
+  defp note!(author, content) do
+    %Note{}
+    |> Note.changeset(%{account_id: author.id, content: content})
+    |> Repo.insert!()
+  end
 
   # Restore as docs/OPS_DRAIN_BACKUP.ja.md §6 says: the copy's `datalevin/` becomes DATALEVIN_DIR.
   defp restore!(backup, to, ctx) do
@@ -66,9 +70,9 @@ defmodule SukhiFedi.Hosi.BackupRestoreTest do
 
     restore!(backup, Path.join(tmp, "restored"), ctx)
 
-    assert Repo.aggregate(Schema.Note, :count) == 19
-    assert Repo.get(Schema.Note, hd(notes).id) == nil
-    assert Repo.get!(Schema.Note, List.last(notes).id).content == "note 20"
+    assert Repo.aggregate(Note, :count) == 19
+    assert Repo.get(Note, hd(notes).id) == nil
+    assert Repo.get!(Note, List.last(notes).id).content == "note 20"
     assert note!(author, "new").id > List.last(notes).id
     close!()
   end
@@ -98,7 +102,7 @@ defmodule SukhiFedi.Hosi.BackupRestoreTest do
 
     for {backup, n} <- Enum.with_index(backups) do
       restore!(backup, Path.join(tmp, "restored#{n}"), ctx)
-      ids = MapSet.new(Repo.all(from(note in Schema.Note, select: note.id)))
+      ids = MapSet.new(Repo.all(from(note in Note, select: note.id)))
       here = Enum.take_while(during, &MapSet.member?(ids, &1))
 
       assert MapSet.size(ids) == 2_500 + length(here)

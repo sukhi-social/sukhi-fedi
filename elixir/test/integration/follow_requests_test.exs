@@ -10,7 +10,8 @@ defmodule SukhiFedi.Integration.FollowRequestsTest do
   alias SukhiFedi.AP.Instructions.Follows
   alias SukhiFedi.FollowInvites
   alias SukhiFedi.Repo
-  alias SukhiFedi.Schema.{Account, Follow, FollowRequest}
+  alias SukhiFedi.Schema.{Account, FollowRequest}
+  alias SukhiFedi.Views.Follow
 
   describe "inbound follow to a locked account" do
     test "waits as a request instead of becoming an accepted follow" do

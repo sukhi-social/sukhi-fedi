@@ -48,8 +48,8 @@ defmodule SukhiFedi.Notifications do
   alias SukhiFedi.{Accounts, AccountRepo, Repo}
   alias SukhiFedi.Addons.Moderation
   alias SukhiFedi.Addons.WebPush
-  alias SukhiFedi.Schema.{Account, Note}
-  alias SukhiFedi.Views.Notification
+  alias SukhiFedi.Schema.Account
+  alias SukhiFedi.Views.{Note, Notification}
 
   @default_limit 15
   @max_limit 30
@@ -212,11 +212,14 @@ defmodule SukhiFedi.Notifications do
     end)
   end
 
-  # A notification holds only ids. The senders (PostgreSQL) and the notes (the store) are read
-  # once for the whole page and put on each row.
-  defp with_names([]), do: []
+  @doc """
+  A notification holds only ids. Put on its sender (PostgreSQL) and its note (the store), read
+  once for the whole page. Takes a list or one notification.
+  """
+  def with_names(%Notification{} = row), do: [row] |> with_names() |> hd()
+  def with_names([]), do: []
 
-  defp with_names(rows) do
+  def with_names(rows) do
     accounts = rows |> Enum.map(& &1.from_account_id) |> Enum.reject(&is_nil/1) |> Accounts.map_by_ids()
 
     notes =
@@ -227,7 +230,7 @@ defmodule SukhiFedi.Notifications do
         ids ->
           from(n in Note, where: n.id in ^ids)
           |> Repo.all()
-          |> Repo.preload([:media, :tags, account: &Accounts.by_ids/1])
+          |> SukhiFedi.Notes.Parts.load()
           |> Map.new(&{&1.id, &1})
       end
 

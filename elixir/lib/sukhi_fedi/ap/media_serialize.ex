@@ -19,7 +19,7 @@ defmodule SukhiFedi.AP.MediaSerialize do
   that round-trips through another server and back keeps its media.
   """
 
-  alias SukhiFedi.Schema.Media
+  alias SukhiFedi.Views.Media
 
   @doc "Plain-map descriptors for the outbox event payload, in `media_ids` order."
   @spec descriptors([Media.t()]) :: [map()]
@@ -47,7 +47,7 @@ defmodule SukhiFedi.AP.MediaSerialize do
     descriptor(m) |> Map.put("type", "Document")
   end
 
-  # `Media.type` is the coarse class ("image"/"video"/...), not a real
+  # `Media.kind` is the coarse class ("image"/"video"/...), not a real
   # MIME. Outbound media is always a local upload, whose key keeps the
   # original extension, so reconstruct the precise `mediaType` from the
   # URL — same mapping the upload proxy (router `serve_upload`) serves

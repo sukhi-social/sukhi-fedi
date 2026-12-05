@@ -16,7 +16,8 @@ defmodule SukhiFedi.AP.Instructions.Follows do
   alias SukhiFedi.AP.{ActorJson, FollowAcceptWorker}
   alias SukhiFedi.AP.Instructions.{Extract, Resolve}
   alias SukhiFedi.{Notifications, Outbox, Relays, Repo}
-  alias SukhiFedi.Schema.{Account, Follow, FollowRequest, Note}
+  alias SukhiFedi.Schema.{Account, FollowRequest}
+  alias SukhiFedi.Views.{Follow, Note}
 
   # How many recent public posts to replay to a brand-new follower so
   # their timeline isn't blank until our next outbound post.
@@ -123,12 +124,13 @@ defmodule SukhiFedi.AP.Instructions.Follows do
   # local followee or no follower there is nothing to record.
   defp record_follow(%Account{id: followee_id}, follower_uri) when is_binary(follower_uri) do
     with {:ok, %Account{id: follower_id}} <- Resolve.resolve_or_ingest_actor(follower_uri) do
-      %Follow{
+      %Follow{}
+      |> Follow.changeset(%{
         follower_uri: follower_uri,
         follower_id: follower_id,
         followee_id: followee_id,
         state: "accepted"
-      }
+      })
       |> Repo.insert(on_conflict: :nothing)
 
       Notifications.create(%{
@@ -244,12 +246,13 @@ defmodule SukhiFedi.AP.Instructions.Follows do
       actor_uri = ActorJson.actor_uri(followee.username)
       deliver_follow_reply("Accept", actor_uri, req.follow_activity, req.follower_inbox)
 
-      %Follow{
+      %Follow{}
+      |> Follow.changeset(%{
         follower_uri: req.follower_uri,
         follower_id: follower_account_id,
         followee_id: followee_id,
         state: "accepted"
-      }
+      })
       |> Repo.insert(on_conflict: :nothing)
 
       Repo.delete(req)
@@ -381,7 +384,8 @@ defmodule SukhiFedi.AP.Instructions.Follows do
     prefix = "https://#{SukhiFedi.Config.domain!()}/follows/"
 
     with true <- String.starts_with?(follow_id, prefix),
-         {id, ""} <- follow_id |> String.replace_prefix(prefix, "") |> Integer.parse(),
+         id when is_binary(id) <-
+           follow_id |> String.replace_prefix(prefix, "") |> SukhiFedi.Coercion.parse_uuid(),
          %Follow{follower_uri: follower_uri, followee_id: followee_id} <- Repo.get(Follow, id),
          %Account{actor_uri: followee_uri} when is_binary(followee_uri) <-
            Accounts.get(followee_id),
@@ -479,7 +483,7 @@ defmodule SukhiFedi.AP.Instructions.Follows do
       %Account{id: account_id} ->
         from(n in Note,
           where: n.account_id == ^account_id and n.visibility == "public",
-          order_by: [desc: n.created_at],
+          order_by: [desc: n.id],
           limit: ^@backfill_limit,
           select: %{
             id: n.id,

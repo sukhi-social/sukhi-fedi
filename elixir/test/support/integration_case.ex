@@ -83,6 +83,32 @@ defmodule SukhiFedi.IntegrationCase do
   def insert_account!(account), do: SukhiFedi.AccountRepo.insert!(account)
 
   @doc """
+  Writes a note a test built as a struct, through `Note.changeset/3`: the note gets its id and
+  `registered_at` there, and its content is escaped or sanitized as any note's is.
+  """
+  def insert_note!(%SukhiFedi.Views.Note{} = note) do
+    %SukhiFedi.Views.Note{}
+    |> SukhiFedi.Views.Note.changeset(set_fields(note), allow_blank_content: true)
+    |> SukhiFedi.Repo.insert!()
+  end
+
+  @doc """
+  Writes a record a test built as a struct (a boost, a reaction, a follow, a media...) through
+  its view's `changeset/2`, where it gets its id and `registered_at`.
+  """
+  def insert_view!(%SukhiFedi.Views.Note{} = note), do: insert_note!(note)
+
+  def insert_view!(%mod{} = record),
+    do: mod |> struct() |> mod.changeset(set_fields(record)) |> SukhiFedi.Repo.insert!()
+
+  defp set_fields(record) do
+    record
+    |> Map.from_struct()
+    |> Map.drop([:__meta__])
+    |> Map.reject(fn {_, v} -> is_nil(v) end)
+  end
+
+  @doc """
   Build the URL of a mock remote actor's inbox. Useful when writing
   delivery tests.
   """

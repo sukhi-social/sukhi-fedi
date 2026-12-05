@@ -15,7 +15,8 @@ defmodule SukhiFedi.Integration.InteractionsTest do
   import Ecto.Query
 
   alias SukhiFedi.Notes
-  alias SukhiFedi.Schema.{Account, Boost, OutboxEvent, Reaction}
+  alias SukhiFedi.Schema.{Account, OutboxEvent}
+  alias SukhiFedi.Views.{Boost, Reaction}
   alias SukhiFedi.Views.{Bookmark, Pin}
 
   describe "favourite/2" do

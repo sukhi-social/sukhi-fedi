@@ -18,7 +18,8 @@ defmodule SukhiFedi.Integration.BackfillTest do
 
   alias SukhiFedi.Federation.OutboxBackfill
   alias SukhiFedi.Repo
-  alias SukhiFedi.Schema.{Account, Follow}
+  alias SukhiFedi.Schema.Account
+  alias SukhiFedi.Views.Follow
 
   test "list/counts は follow している remote だけを数える" do
     me = create_account!("bf_me")
@@ -58,12 +59,12 @@ defmodule SukhiFedi.Integration.BackfillTest do
 
   defp accept_follow!(follower, followee) do
     %Follow{follower_uri: actor_uri(follower), followee_id: followee.id, state: "accepted"}
-    |> Repo.insert!()
+    |> insert_view!()
   end
 
   defp pending_follow!(follower, followee) do
     %Follow{follower_uri: actor_uri(follower), followee_id: followee.id, state: "pending"}
-    |> Repo.insert!()
+    |> insert_view!()
   end
 
   defp actor_uri(account), do: "https://#{SukhiFedi.Config.domain!()}/users/#{account.username}"

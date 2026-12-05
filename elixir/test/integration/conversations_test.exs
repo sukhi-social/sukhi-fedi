@@ -5,7 +5,8 @@ defmodule SukhiFedi.Integration.ConversationsTest do
   @moduletag :integration
 
   alias SukhiFedi.{Conversations, Notes}
-  alias SukhiFedi.Schema.{Account, Note}
+  alias SukhiFedi.Schema.Account
+  alias SukhiFedi.Views.Note
   alias SukhiFedi.Views.ConversationParticipant
 
   describe "list/2" do
@@ -291,6 +292,6 @@ defmodule SukhiFedi.Integration.ConversationsTest do
       visibility: "direct",
       conversation_ap_id: conversation_ap_id
     }
-    |> Repo.insert!()
+    |> insert_note!()
   end
 end

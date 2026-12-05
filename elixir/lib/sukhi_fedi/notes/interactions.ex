@@ -12,10 +12,10 @@ defmodule SukhiFedi.Notes.Interactions do
   import Ecto.Query
 
   alias Ecto.Multi
-  alias SukhiFedi.Notes.{Ids, Read}
-  alias SukhiFedi.{Accounts, Outbox, Repo}
-  alias SukhiFedi.Schema.{Account, Boost, Note, Reaction}
-  alias SukhiFedi.Views.{Bookmark, Pin}
+  alias SukhiFedi.Notes.{Ids, Parts, Read}
+  alias SukhiFedi.{Outbox, Repo}
+  alias SukhiFedi.Schema.Account
+  alias SukhiFedi.Views.{Bookmark, Boost, Note, Pin, Reaction}
 
   @favourite_emoji "⭐"
 
@@ -32,7 +32,7 @@ defmodule SukhiFedi.Notes.Interactions do
   a no-op. Emits `sns.outbox.like.created` on first insert (delivery
   node will translate to `Like` AP activity).
   """
-  @spec favourite(Account.t() | integer(), integer() | binary()) ::
+  @spec favourite(Account.t() | String.t(), String.t()) ::
           {:ok, Note.t()} | {:error, :not_found}
   def favourite(%Account{id: aid}, note_id), do: favourite(aid, note_id)
 
@@ -92,7 +92,7 @@ defmodule SukhiFedi.Notes.Interactions do
   end
 
   @doc "Remove favourite. Idempotent. Emits `sns.outbox.like.undone` on actual delete."
-  @spec unfavourite(Account.t() | integer(), integer() | binary()) ::
+  @spec unfavourite(Account.t() | String.t(), String.t()) ::
           {:ok, Note.t()} | {:error, :not_found}
   def unfavourite(%Account{id: aid}, note_id), do: unfavourite(aid, note_id)
 
@@ -144,7 +144,7 @@ defmodule SukhiFedi.Notes.Interactions do
   it yet; the Misskey client API that would is parked (OPEN_QUESTIONS
   Q3).
   """
-  @spec react(Account.t() | integer(), integer() | binary(), String.t()) ::
+  @spec react(Account.t() | String.t(), String.t(), String.t()) ::
           {:ok, Note.t()} | {:error, :not_found | term()}
   def react(%Account{id: aid}, note_id, emoji), do: react(aid, note_id, emoji)
 
@@ -201,7 +201,7 @@ defmodule SukhiFedi.Notes.Interactions do
   end
 
   @doc "Remove a custom emoji reaction. Idempotent. Emits `sns.outbox.reaction.undone` on actual delete."
-  @spec unreact(Account.t() | integer(), integer() | binary(), String.t() | nil) ::
+  @spec unreact(Account.t() | String.t(), String.t(), String.t() | nil) ::
           {:ok, Note.t()} | {:error, :not_found | term()}
   def unreact(account, note_id, emoji \\ nil)
   def unreact(%Account{id: aid}, note_id, emoji), do: unreact(aid, note_id, emoji)
@@ -253,7 +253,7 @@ defmodule SukhiFedi.Notes.Interactions do
   end
 
   @doc "Reblog (Mastodon) / Boost (internal). Idempotent. Emits `sns.outbox.announce.created`."
-  @spec reblog(Account.t() | integer(), integer() | binary()) ::
+  @spec reblog(Account.t() | String.t(), String.t()) ::
           {:ok, Note.t()} | {:error, :not_found}
   def reblog(%Account{id: aid}, note_id), do: reblog(aid, note_id)
 
@@ -304,7 +304,7 @@ defmodule SukhiFedi.Notes.Interactions do
   end
 
   @doc "Undo reblog. Idempotent. Emits `sns.outbox.announce.undone` on actual delete."
-  @spec unreblog(Account.t() | integer(), integer() | binary()) ::
+  @spec unreblog(Account.t() | String.t(), String.t()) ::
           {:ok, Note.t()} | {:error, :not_found}
   def unreblog(%Account{id: aid}, note_id), do: unreblog(aid, note_id)
 
@@ -342,7 +342,7 @@ defmodule SukhiFedi.Notes.Interactions do
   end
 
   @doc "Bookmark a note. Local-only — no outbox event. Idempotent."
-  @spec bookmark(Account.t() | integer(), integer() | binary()) ::
+  @spec bookmark(Account.t() | String.t(), String.t()) ::
           {:ok, Note.t()} | {:error, :not_found}
   def bookmark(%Account{id: aid}, note_id), do: bookmark(aid, note_id)
 
@@ -357,7 +357,7 @@ defmodule SukhiFedi.Notes.Interactions do
     end)
   end
 
-  @spec unbookmark(Account.t() | integer(), integer() | binary()) ::
+  @spec unbookmark(Account.t() | String.t(), String.t()) ::
           {:ok, Note.t()} | {:error, :not_found}
   def unbookmark(%Account{id: aid}, note_id), do: unbookmark(aid, note_id)
 
@@ -377,7 +377,7 @@ defmodule SukhiFedi.Notes.Interactions do
   can only pin your own notes). Emits `sns.outbox.add.created` so
   remote followers can update their featured collection cache.
   """
-  @spec pin(Account.t() | integer(), integer() | binary()) ::
+  @spec pin(Account.t() | String.t(), String.t()) ::
           {:ok, Note.t()} | {:error, :not_found | :forbidden}
   def pin(%Account{id: aid}, note_id), do: pin(aid, note_id)
 
@@ -420,7 +420,7 @@ defmodule SukhiFedi.Notes.Interactions do
     end
   end
 
-  @spec unpin(Account.t() | integer(), integer() | binary()) ::
+  @spec unpin(Account.t() | String.t(), String.t()) ::
           {:ok, Note.t()} | {:error, :not_found | :forbidden}
   def unpin(%Account{id: aid}, note_id), do: unpin(aid, note_id)
 
@@ -464,7 +464,7 @@ defmodule SukhiFedi.Notes.Interactions do
   List the viewer's bookmarked notes (newest bookmark first, Mastodon
   pagination opts).
   """
-  @spec list_bookmarks(Account.t() | integer(), keyword() | map()) :: [Note.t()]
+  @spec list_bookmarks(Account.t() | String.t(), keyword() | map()) :: [Note.t()]
   def list_bookmarks(%Account{id: aid}, opts), do: list_bookmarks(aid, opts)
 
   def list_bookmarks(account_id, opts) when is_uuid(account_id) do
@@ -480,12 +480,12 @@ defmodule SukhiFedi.Notes.Interactions do
       select: n
     )
     |> Repo.all()
-    |> Repo.preload([:media, :tags, account: &Accounts.by_ids/1])
+    |> Parts.load()
     |> Read.with_refs()
   end
 
   @doc "Same as list_bookmarks but for favourites (Reactions with the favourite emoji)."
-  @spec list_favourites(Account.t() | integer(), keyword() | map()) :: [Note.t()]
+  @spec list_favourites(Account.t() | String.t(), keyword() | map()) :: [Note.t()]
   def list_favourites(%Account{id: aid}, opts), do: list_favourites(aid, opts)
 
   def list_favourites(account_id, opts) when is_uuid(account_id) do
@@ -501,17 +501,17 @@ defmodule SukhiFedi.Notes.Interactions do
       select: n
     )
     |> Repo.all()
-    |> Repo.preload([:media, :tags, account: &Accounts.by_ids/1])
+    |> Parts.load()
     |> Read.with_refs()
   end
 
   # The status the caller renders comes straight from `fun`, so it needs
   # the same associations a timeline row has. Without `:account` the API
   # view falls back to "unknown @unknown" for the author.
-  defp hydrate(note), do: note |> Repo.preload([:media, :tags, account: &Accounts.by_ids/1]) |> Read.with_refs()
+  defp hydrate(note), do: note |> Parts.load() |> Read.with_refs()
 
   defp with_loaded_note(note_id, fun) do
-    case Ids.parse_int(note_id) do
+    case Ids.parse_id(note_id) do
       nil ->
         {:error, :not_found}
 
@@ -528,7 +528,7 @@ defmodule SukhiFedi.Notes.Interactions do
   # boost / bookmark / react interactions so a caller can't act on a
   # followers-only or direct note they aren't a party to.
   defp with_visible_note(account_id, note_id, fun) do
-    case Ids.parse_int(note_id) do
+    case Ids.parse_id(note_id) do
       nil ->
         {:error, :not_found}
 
@@ -546,7 +546,7 @@ defmodule SukhiFedi.Notes.Interactions do
   end
 
   defp load_owned_note(account_id, note_id) do
-    case Ids.parse_int(note_id) do
+    case Ids.parse_id(note_id) do
       nil ->
         {:error, :not_found}
 

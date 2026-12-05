@@ -29,7 +29,7 @@ defmodule SukhiFedi.Web.MapController do
   alias SukhiFedi.Metrics
   alias SukhiFedi.Outbox
   alias SukhiFedi.{AccountRepo, Repo}
-  alias SukhiFedi.Schema.Note
+  alias SukhiFedi.Views.Note
   @window_hours 24
 
   def show(conn, _opts) do
@@ -66,7 +66,7 @@ defmodule SukhiFedi.Web.MapController do
         %{}
       else
         from(n in Note,
-          where: n.created_at > ^since and n.domain in ^domains,
+          where: n.registered_at > ^since and n.domain in ^domains,
           group_by: n.domain,
           select: {n.domain, count(n.id)}
         )
@@ -102,7 +102,7 @@ defmodule SukhiFedi.Web.MapController do
   defp recent_notes(since) do
     rows =
       from(n in Note,
-        where: n.created_at > ^since,
+        where: n.registered_at > ^since,
         group_by: is_nil(n.domain),
         select: {is_nil(n.domain), count(n.id)}
       )

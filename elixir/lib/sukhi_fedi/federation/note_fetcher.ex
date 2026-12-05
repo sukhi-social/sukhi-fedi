@@ -19,7 +19,8 @@ defmodule SukhiFedi.Federation.NoteFetcher do
   alias SukhiFedi.AP.{Emojis, MediaIngest, Published}
   alias SukhiFedi.AP.Instructions.Extract
   alias SukhiFedi.{Polls, Repo}
-  alias SukhiFedi.Schema.{Account, Note}
+  alias SukhiFedi.Schema.Account
+  alias SukhiFedi.Views.Note
   alias SukhiFedi.Federation.{ActorFetcher, FedifyClient, RemoteAccounts}
 
   @public_ns "https://www.w3.org/ns/activitystreams#Public"
@@ -165,20 +166,20 @@ defmodule SukhiFedi.Federation.NoteFetcher do
     %Note{}
     |> Note.changeset(attrs)
     |> Published.stamp(note_json)
-    |> Repo.insert(on_conflict: :nothing, conflict_target: :ap_id)
+    |> Repo.insert()
     |> case do
-      {:ok, %Note{id: nil}} ->
-        # on_conflict :nothing on a hit returns the struct without an id;
-        # re-fetch.
-        {:ok, Repo.get_by(Note, ap_id: uri)}
-
       {:ok, %Note{} = n} ->
         MediaIngest.attach(n.id, account_id, note_json["attachment"])
         Polls.ingest_remote_poll(n.id, note_json)
         {:ok, n}
 
+      # Someone else mirrored it since we looked: the `ap_id` unique
+      # constraint refused this one, so hand back the note we hold.
       {:error, _} = err ->
-        err
+        case Repo.get_by(Note, ap_id: uri) do
+          %Note{} = n -> {:ok, n}
+          nil -> err
+        end
     end
   end
 

@@ -59,7 +59,8 @@ defmodule SukhiFedi.Federation.OutboxBackfill do
   alias SukhiFedi.Maintenance.RebuildFromArchive
   alias SukhiFedi.AccountRepo
   alias SukhiFedi.Repo
-  alias SukhiFedi.Schema.{Account, Follow}
+  alias SukhiFedi.Schema.Account
+  alias SukhiFedi.Views.Follow
 
   # 1 回で辿る頁と件数の上限。相手の outbox は数千件あることもあるので
   # 頭から数十件だけ。もっと要るならもう一度 enqueue する。

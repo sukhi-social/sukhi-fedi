@@ -30,7 +30,7 @@ defmodule SukhiFedi.Maintenance.RebuildDirectVisibility do
   alias SukhiFedi.Federation.FedifyClient
   alias SukhiFedi.Maintenance.Progress
   alias SukhiFedi.Repo
-  alias SukhiFedi.Schema.Note
+  alias SukhiFedi.Views.Note
 
   @spec run(:dry_run | :execute) :: map()
   def run(mode \\ :dry_run) do

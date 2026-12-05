@@ -7,7 +7,8 @@ defmodule SukhiFedi.Integration.PollsTest do
   import Ecto.Query
 
   alias SukhiFedi.{Notes, Polls}
-  alias SukhiFedi.Schema.{Account, Note, OutboxEvent, Poll, PollOption}
+  alias SukhiFedi.Schema.{Account, OutboxEvent}
+  alias SukhiFedi.Views.{Note, Poll, PollOption}
 
   describe "create_status with poll[…]" do
     test "JSON shape: poll: %{options, expires_in, multiple}" do
@@ -66,7 +67,7 @@ defmodule SukhiFedi.Integration.PollsTest do
                })
 
       # No note was inserted either — the Multi rollback should be atomic.
-      assert Repo.aggregate(from(n in SukhiFedi.Schema.Note, where: n.account_id == ^a.id), :count, :id) == 0
+      assert Repo.aggregate(from(n in SukhiFedi.Views.Note, where: n.account_id == ^a.id), :count, :id) == 0
     end
   end
 
@@ -339,6 +340,6 @@ defmodule SukhiFedi.Integration.PollsTest do
       ap_id: ap_id,
       domain: URI.parse(ap_id).host
     }
-    |> Repo.insert!()
+    |> insert_note!()
   end
 end

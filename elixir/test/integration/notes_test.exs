@@ -17,7 +17,8 @@ defmodule SukhiFedi.Integration.NotesTest do
   import Ecto.Query
 
   alias SukhiFedi.{Notes, Timelines}
-  alias SukhiFedi.Schema.{Account, Follow, GroupMembership, Media, Note, OutboxEvent}
+  alias SukhiFedi.Schema.{Account, GroupMembership, OutboxEvent}
+  alias SukhiFedi.Views.{Follow, Media, Note}
   alias SukhiFedi.Views.ConversationParticipant
 
   describe "create_status/2" do
@@ -464,7 +465,7 @@ defmodule SukhiFedi.Integration.NotesTest do
           visibility: "public",
           ap_id: "https://remote.example/notes/ctx_root"
         }
-        |> Repo.insert!()
+        |> insert_note!()
 
       {:ok, mid} =
         Notes.create_status(alice, %{
@@ -482,7 +483,7 @@ defmodule SukhiFedi.Integration.NotesTest do
           ap_id: "https://remote.example/notes/ctx_reply",
           in_reply_to_ap_id: mid_uri
         }
-        |> Repo.insert!()
+        |> insert_note!()
 
       # Opening the reply surfaces the whole chain, oldest first — the
       # local mid (NULL ap_id) resolved by its synthesized URL.
@@ -524,7 +525,7 @@ defmodule SukhiFedi.Integration.NotesTest do
       follower = create_account!("vis_follower")
       stranger = create_account!("vis_stranger")
 
-      Repo.insert!(%Follow{
+      insert_view!(%Follow{
         follower_uri: local_uri(follower.username),
         followee_id: author.id,
         state: "accepted"
@@ -593,7 +594,7 @@ defmodule SukhiFedi.Integration.NotesTest do
       follower = create_account!("vis_ls_follower")
       stranger = create_account!("vis_ls_stranger")
 
-      Repo.insert!(%Follow{
+      insert_view!(%Follow{
         follower_uri: local_uri(follower.username),
         followee_id: author.id,
         state: "accepted"
@@ -602,7 +603,7 @@ defmodule SukhiFedi.Integration.NotesTest do
       # Insert one note per visibility directly — exercises the list-level
       # filter regardless of which visibilities the local create path accepts.
       for v <- ["public", "unlisted", "followers", "direct"] do
-        Repo.insert!(%Note{account_id: author.id, content: v, visibility: v})
+        insert_note!(%Note{account_id: author.id, content: v, visibility: v})
       end
 
       vis = fn viewer_id ->
@@ -672,7 +673,7 @@ defmodule SukhiFedi.Integration.NotesTest do
       carol = create_account!("mute_home_carol")
 
       for followee <- [bob, carol] do
-        Repo.insert!(%Follow{
+        insert_view!(%Follow{
           follower_uri: local_uri("mute_home_alice"),
           followee_id: followee.id,
           state: "accepted"
@@ -697,7 +698,7 @@ defmodule SukhiFedi.Integration.NotesTest do
       dave = create_account!("mute_boost_dave")
 
       # alice follows only bob, the booster — not the authors he boosts.
-      Repo.insert!(%Follow{
+      insert_view!(%Follow{
         follower_uri: local_uri("mute_boost_alice"),
         followee_id: bob.id,
         state: "accepted"
@@ -749,7 +750,7 @@ defmodule SukhiFedi.Integration.NotesTest do
       domain = Application.get_env(:sukhi_fedi, :domain, "localhost:4000")
       alice_uri = "https://#{domain}/users/alice_tl_home"
 
-      Repo.insert!(%Follow{
+      insert_view!(%Follow{
         follower_uri: alice_uri,
         followee_id: bob.id,
         state: "accepted"
@@ -904,7 +905,7 @@ defmodule SukhiFedi.Integration.NotesTest do
       type: "image",
       account_id: account.id
     }
-    |> Repo.insert!()
+    |> insert_view!()
   end
 
   describe "locality: notes.domain + persisted local ap_id" do

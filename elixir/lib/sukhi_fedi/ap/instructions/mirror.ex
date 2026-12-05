@@ -2,7 +2,7 @@
 defmodule SukhiFedi.AP.Instructions.Mirror do
   @moduledoc """
   Mirroring remote notes: inbound `Create(Note)` → a `notes` row (with
-  tags, media, mention notifications and reference prefetch), and the
+  media, mention notifications and reference prefetch), and the
   inbound `Delete` that tombstones a mirror again.
   """
 
@@ -11,7 +11,8 @@ defmodule SukhiFedi.AP.Instructions.Mirror do
   alias SukhiFedi.AP.Instructions.{Extract, Resolve}
   alias SukhiFedi.AP.{Emojis, MediaIngest, Published}
   alias SukhiFedi.{Notifications, Polls, Repo}
-  alias SukhiFedi.Schema.{Account, Note}
+  alias SukhiFedi.Schema.Account
+  alias SukhiFedi.Views.Note
 
   @doc """
   Replay an archived `Create` activity to recreate a remote note that is
@@ -57,11 +58,10 @@ defmodule SukhiFedi.AP.Instructions.Mirror do
       # forging a post attributed to a local user.
       with true <- is_binary(ap_id),
            true <- is_binary(attributed_to),
-           # A note id on our own host is never a mirror: the real row
-           # already exists locally (with ap_id NULL, so the unique index
-           # below can't catch it) or was deliberately deleted. Without
-           # this gate our own Create — delivered to a local follower's
-           # inbox, or bounced back by a relay — lands as a duplicate row.
+           # A note id on our own host is never a mirror: the real note
+           # exists here or was deliberately deleted. Without this gate our
+           # own Create — delivered to a local follower's inbox, or bounced
+           # back by a relay — would be written as someone else's note.
            false <- Extract.own_host?(ap_id),
            true <- Extract.same_host?(ap_id, attributed_to),
            true <- Extract.same_host?(attributed_to, activity["actor"]),
@@ -80,12 +80,14 @@ defmodule SukhiFedi.AP.Instructions.Mirror do
           "mfm" => Extract.extract_mfm(note)
         }
 
+        # A note we already hold fails the `ap_id` unique constraint and comes back as an error:
+        # nothing more to do. (Not `on_conflict: :nothing`: the id is made in the changeset, so a
+        # skipped insert would still return one.) Its hashtags come from `content` in the changeset.
         case %Note{}
              |> Note.changeset(attrs)
              |> Published.stamp(note)
-             |> Repo.insert(on_conflict: :nothing, conflict_target: :ap_id) do
-          {:ok, %Note{id: nid}} when not is_nil(nid) ->
-            SukhiFedi.Tags.upsert_for_note(nid, note["content"])
+             |> Repo.insert() do
+          {:ok, %Note{id: nid}} ->
             MediaIngest.attach(nid, account_id, note["attachment"])
             Polls.ingest_remote_poll(nid, note)
             if notify?, do: notify_mentions(note, nid, account_id)
@@ -164,8 +166,8 @@ defmodule SukhiFedi.AP.Instructions.Mirror do
   # Inbound `Update(Note)` / `Update(Article)`: a remote post (or
   # hackers.pub article) was edited. Refresh the mirror's text in place —
   # body (with the Article title re-folded), title column, content
-  # warning, sensitivity, custom emoji, MFM source — and re-extract
-  # hashtags. We rebuild every field from the incoming object rather than
+  # warning, sensitivity, custom emoji, MFM source — and the hashtags
+  # with it (the changeset takes them from `content`). We rebuild every field from the incoming object rather than
   # diffing, so the title can't double-prepend. Same host binding as
   # Delete; only the object's own origin may edit it. Attached media and
   # polls are not re-synced on edit.
@@ -189,10 +191,7 @@ defmodule SukhiFedi.AP.Instructions.Mirror do
         }
         |> keep_existing_when_blank_body()
 
-      case note |> Note.changeset(attrs) |> Repo.update() do
-        {:ok, %Note{id: nid}} -> SukhiFedi.Tags.upsert_for_note(nid, object["content"])
-        _ -> :ok
-      end
+      note |> Note.changeset(attrs) |> Repo.update()
     end
 
     :ok

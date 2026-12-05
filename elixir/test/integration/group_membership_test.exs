@@ -14,7 +14,8 @@ defmodule SukhiFedi.Integration.GroupMembershipTest do
 
   alias SukhiFedi.{Repo, Social}
   alias SukhiFedi.AP.Instructions.{Boosts, Follows, Memberships}
-  alias SukhiFedi.Schema.{Account, Follow, GroupMembership, Note, OutboxEvent}
+  alias SukhiFedi.Schema.{Account, GroupMembership, OutboxEvent}
+  alias SukhiFedi.Views.{Follow, Note}
 
   @group_uri "https://bonfire.test/pub/group/libs"
 

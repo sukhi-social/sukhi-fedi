@@ -11,7 +11,8 @@ defmodule SukhiFedi.AP.Instructions.DMs do
   alias SukhiFedi.AP.Instructions.{Extract, Resolve}
   alias SukhiFedi.AP.{Emojis, MediaIngest, Published}
   alias SukhiFedi.Repo
-  alias SukhiFedi.Schema.{Account, Note}
+  alias SukhiFedi.Schema.Account
+  alias SukhiFedi.Views.Note
   alias SukhiFedi.Views.ConversationParticipant
 
   @doc """
@@ -61,32 +62,13 @@ defmodule SukhiFedi.AP.Instructions.DMs do
   def maybe_handle_dm(_), do: :ok
 
   # Resolve the `conversation_ap_id` of the note an inbound DM replies to,
-  # so the reply threads with it. A local parent synthesizes its AP id
-  # (its `ap_id` column is NULL), so pull the note id out of our own
-  # `/notes/<id>` URL and match on that; a remote parent matches on
-  # `ap_id`. nil when there's no parent or we don't hold it.
+  # so the reply threads with it. Every note keeps its AP id, ours and
+  # mirrored ones alike. nil when there's no parent or we don't hold it.
   defp dm_parent_conversation(uri) when is_binary(uri) do
-    query =
-      case local_note_id(uri) do
-        nil -> from(n in Note, where: n.ap_id == ^uri, select: n.conversation_ap_id)
-        id -> from(n in Note, where: n.id == ^id, select: n.conversation_ap_id)
-      end
-
-    Repo.one(query)
+    Repo.one(from(n in Note, where: n.ap_id == ^uri, select: n.conversation_ap_id))
   end
 
   defp dm_parent_conversation(_), do: nil
-
-  # The numeric note id from one of our own synthesized note URLs
-  # (`https://<domain>/users/<u>/notes/<id>`); nil for anything else.
-  defp local_note_id(uri) do
-    domain = SukhiFedi.Config.domain!()
-
-    case Regex.run(~r{^https://#{Regex.escape(domain)}/users/[^/]+/notes/(\d+)$}, uri) do
-      [_, id] -> String.to_integer(id)
-      _ -> nil
-    end
-  end
 
   defp record_participant(conversation_ap_id, actor_uri) when is_binary(conversation_ap_id) do
     domain = SukhiFedi.Config.domain!()
@@ -149,7 +131,10 @@ defmodule SukhiFedi.AP.Instructions.DMs do
   defp record_sender_participant(_, _), do: :ok
 
   # Mirror the inbound DM into `notes`, authored by the sender. Keyed on
-  # the note's AP id so threading resolves and re-delivery is a no-op.
+  # the note's AP id so threading resolves and re-delivery is a no-op: a
+  # note we already hold fails the `ap_id` unique constraint (not
+  # `on_conflict: :nothing`, whose skipped insert would still carry the id
+  # the changeset made).
   defp save_inbound_dm_note(object, %Account{id: account_id}, conversation_ap_id) do
     attrs = %{
       "account_id" => account_id,
@@ -171,9 +156,9 @@ defmodule SukhiFedi.AP.Instructions.DMs do
     %Note{}
     |> Note.changeset(attrs)
     |> Published.stamp(object)
-    |> Repo.insert(on_conflict: :nothing, conflict_target: :ap_id)
+    |> Repo.insert()
     |> tap(fn
-      {:ok, %Note{id: nid}} when not is_nil(nid) ->
+      {:ok, %Note{id: nid}} ->
         MediaIngest.attach(nid, account_id, object["attachment"])
 
       _ ->

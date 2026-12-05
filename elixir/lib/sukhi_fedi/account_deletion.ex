@@ -33,7 +33,8 @@ defmodule SukhiFedi.AccountDeletion do
   alias SukhiFedi.Accounts
   alias SukhiFedi.{AccountRepo, Mailer, Outbox, Repo}
   alias SukhiFedi.Notes.Create
-  alias SukhiFedi.Schema.{Account, AccountDeletion, Note}
+  alias SukhiFedi.Schema.{Account, AccountDeletion}
+  alias SukhiFedi.Views.Note
 
   @grace_seconds 86_400
   @batch 50

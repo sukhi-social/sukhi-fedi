@@ -16,7 +16,8 @@ defmodule SukhiFedi.Integration.SocialTest do
   import Ecto.Query
 
   alias SukhiFedi.{Accounts, Social}
-  alias SukhiFedi.Schema.{Account, Follow, OutboxEvent}
+  alias SukhiFedi.Schema.{Account, OutboxEvent}
+  alias SukhiFedi.Views.Follow
 
   describe "request_follow/2 (remote target)" do
     test "inserts pending Follow + sns.outbox.follow.requested" do
@@ -101,9 +102,9 @@ defmodule SukhiFedi.Integration.SocialTest do
       bob_remote = create_remote_account!("bob_lf", "social.example")
 
       local_uri = "https://#{SukhiFedi.Config.domain!()}/users/nyanrus_lf"
-      Repo.insert!(%Follow{follower_uri: local_uri, followee_id: potato.id, state: "accepted"})
+      insert_view!(%Follow{follower_uri: local_uri, followee_id: potato.id, state: "accepted"})
 
-      Repo.insert!(%Follow{
+      insert_view!(%Follow{
         follower_uri: bob_remote.actor_uri,
         followee_id: potato.id,
         state: "accepted"
@@ -120,7 +121,7 @@ defmodule SukhiFedi.Integration.SocialTest do
     test "an unresolved follower URI falls through as %{actor_uri: uri}" do
       potato = create_account!("potato_unres")
       ghost = "https://gone.example/users/ghost"
-      Repo.insert!(%Follow{follower_uri: ghost, followee_id: potato.id, state: "accepted"})
+      insert_view!(%Follow{follower_uri: ghost, followee_id: potato.id, state: "accepted"})
 
       assert [%{actor_uri: ^ghost} = item] = Social.list_followers(potato.id)
       refute Map.has_key?(item, :id)
@@ -130,7 +131,7 @@ defmodule SukhiFedi.Integration.SocialTest do
       potato = create_account!("potato_lfo")
       nyanrus = create_account!("nyanrus_lfo")
       local_uri = "https://#{SukhiFedi.Config.domain!()}/users/nyanrus_lfo"
-      Repo.insert!(%Follow{follower_uri: local_uri, followee_id: potato.id, state: "accepted"})
+      insert_view!(%Follow{follower_uri: local_uri, followee_id: potato.id, state: "accepted"})
 
       assert [%{id: id, username: "nyanrus_lfo", domain: nil}] = Social.list_followers(potato.id)
       assert id == nyanrus.id
@@ -144,8 +145,8 @@ defmodule SukhiFedi.Integration.SocialTest do
       potato = create_account!("potato_lfg")
 
       alice_uri = "https://#{SukhiFedi.Config.domain!()}/users/alice_lfg"
-      Repo.insert!(%Follow{follower_uri: alice_uri, followee_id: bob_remote.id, state: "accepted"})
-      Repo.insert!(%Follow{follower_uri: alice_uri, followee_id: potato.id, state: "accepted"})
+      insert_view!(%Follow{follower_uri: alice_uri, followee_id: bob_remote.id, state: "accepted"})
+      insert_view!(%Follow{follower_uri: alice_uri, followee_id: potato.id, state: "accepted"})
 
       by_id = Social.list_following(alice_uri) |> Map.new(fn f -> {f[:id], f} end)
 

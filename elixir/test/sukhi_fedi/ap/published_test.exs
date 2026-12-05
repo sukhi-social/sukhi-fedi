@@ -3,7 +3,7 @@ defmodule SukhiFedi.AP.PublishedTest do
   use ExUnit.Case, async: true
 
   alias SukhiFedi.AP.Published
-  alias SukhiFedi.Schema.Note
+  alias SukhiFedi.Views.Note
 
   describe "at/1" do
     test "parses an ISO8601 published into a second-precision DateTime" do

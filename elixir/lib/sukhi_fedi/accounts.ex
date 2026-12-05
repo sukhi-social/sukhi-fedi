@@ -11,7 +11,8 @@ defmodule SukhiFedi.Accounts do
 
   alias Ecto.Multi
   alias SukhiFedi.{HotCache, Outbox, AccountRepo, Repo}
-  alias SukhiFedi.Schema.{Account, Follow, Note, Session}
+  alias SukhiFedi.Schema.{Account, Session}
+  alias SukhiFedi.Views.{Follow, Note}
 
   # ── origin ────────────────────────────────────────────────────────────────
 
@@ -672,7 +673,7 @@ defmodule SukhiFedi.Accounts do
       query
       |> limit(^limit)
       |> Repo.all()
-      |> Repo.preload([:media, :tags, account: &by_ids/1])
+      |> SukhiFedi.Notes.Parts.load()
       |> SukhiFedi.Notes.with_refs()
 
     cond do

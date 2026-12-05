@@ -17,14 +17,14 @@ defmodule SukhiFedi.Notes do
       pin + the viewer's lists
     * `Notes.Counts`       — interaction counts, reaction breakdowns,
       viewer flags
-    * `Notes.Ids`          — note ids ⇄ AP URLs (local notes carry no
-      `ap_id`; it's synthesized on demand)
+    * `Notes.Ids`          — note ids ⇄ AP URLs
+    * `Notes.Parts`        — what a note is read with (author, media, poll, reactions)
   """
 
   import Ecto.Query
 
   alias SukhiFedi.Notes.{Counts, Create, Interactions, Read, Thread, Parents}
-  alias SukhiFedi.Schema.Note
+  alias SukhiFedi.Views.Note
 
   # ── origin ───────────────────────────────────────────────────────────────
 

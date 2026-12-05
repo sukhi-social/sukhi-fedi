@@ -13,8 +13,8 @@ defmodule SukhiFedi.Social do
   alias Ecto.Multi
   alias SukhiFedi.{Outbox, AccountRepo, Repo}
   alias SukhiFedi.Addons.Moderation
-  alias SukhiFedi.Schema.{Account, Follow, GroupMembership}
-  alias SukhiFedi.Views.AccountNote
+  alias SukhiFedi.Schema.{Account, GroupMembership}
+  alias SukhiFedi.Views.{AccountNote, Follow}
 
   # ── reads ─────────────────────────────────────────────────────────────────
 
@@ -203,7 +203,7 @@ defmodule SukhiFedi.Social do
       |> Multi.insert(
         :follow,
         %Follow{}
-        |> Ecto.Changeset.change(%{
+        |> Follow.changeset(%{
           follower_uri: actor_uri,
           follower_id: follower_id,
           followee_id: target.id,

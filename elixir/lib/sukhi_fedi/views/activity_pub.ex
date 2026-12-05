@@ -4,8 +4,9 @@ defmodule SukhiFedi.Views.ActivityPub do
   The shared `ap/` attributes the core records use. A rule here holds for every record that has
   the attribute, whichever view wrote it.
 
-  `ap/actor`, `ap/object` and `ap/content` are ActivityStreams names that the hosigraph plan's
-  table (section 2.4) does not list yet.
+  `ap/actor`, `ap/object`, `ap/content` and the note's own words below (`ap/name` to
+  `ap/quote-authorization`) are ActivityStreams names that the hosigraph plan's table
+  (section 2.4) does not list yet.
   """
   use Ecto.Hosi.Vocabulary, prefix: "ap"
 
@@ -75,4 +76,17 @@ defmodule SukhiFedi.Views.ActivityPub do
   # when its server says it was published. Shown, never sorted by.
   attribute(:published, :utc_datetime)
   attribute(:deleted, :utc_datetime_usec)
+  # what a note says of itself, in ActivityStreams' words: its title (`name`), its content
+  # warning (`summary`), whether it is `sensitive`, the note it answers (`inReplyTo`), its
+  # thread (`context`), the group it was posted to (`audience`, FEP-1b12), and the note it
+  # quotes with the stamp that allows it (FEP-044f `quote`, `quoteAuthorization`). The URIs
+  # are kept as they came, so they can point at notes this server has not seen.
+  attribute(:name, :string)
+  attribute(:summary, :string)
+  attribute(:sensitive, :boolean)
+  attribute(:in_reply_to, :string)
+  attribute(:context, :string)
+  attribute(:audience, :string)
+  attribute(:quote, :string)
+  attribute(:quote_authorization, :string)
 end

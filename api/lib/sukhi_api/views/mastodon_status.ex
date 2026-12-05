@@ -46,7 +46,7 @@ defmodule SukhiApi.Views.MastodonStatus do
 
     %{
       id: Id.encode(note.id),
-      created_at: Timestamp.iso8601(Map.get(note, :created_at)),
+      created_at: Timestamp.iso8601(Map.get(note, :published_at)),
       in_reply_to_id: encode_id(Map.get(note, :in_reply_to_id)),
       in_reply_to_account_id: encode_id(Map.get(note, :in_reply_to_account_id)),
       # The real NSFW flag, or implied by a content warning (Mastodon marks
@@ -173,7 +173,7 @@ defmodule SukhiApi.Views.MastodonStatus do
 
     %{
       id: Id.encode(Map.get(boost, :id)),
-      created_at: Timestamp.iso8601(Map.get(boost, :created_at)),
+      created_at: Timestamp.iso8601(Map.get(boost, :published_at)),
       in_reply_to_id: nil,
       in_reply_to_account_id: nil,
       sensitive: false,
@@ -388,8 +388,8 @@ defmodule SukhiApi.Views.MastodonStatus do
 
     case Map.get(note, :tags) do
       tags when is_list(tags) ->
-        Enum.map(tags, fn t ->
-          %{name: t.name, url: "https://#{domain}/tags/#{t.name}"}
+        Enum.map(tags, fn name ->
+          %{name: name, url: "https://#{domain}/tags/#{name}"}
         end)
 
       _ ->
@@ -403,9 +403,9 @@ defmodule SukhiApi.Views.MastodonStatus do
   # 無ければ `notes/<id>` だけでも返す ─ 形式が崩れていても non-null
   # の文字列であることが優先。
   # `url` は人が開く頁。local の投稿は AP Note の `"url"` と同じ
-  # `/@name/<id>`(ap_id を持たない行が local)。remote はその ap_id のまま。
+  # `/@name/<id>`(`domain` を持たない note が local)。remote はその ap_id のまま。
   defp human_url(note, uri) do
-    with nil <- Map.get(note, :ap_id),
+    with nil <- Map.get(note, :domain),
          %{username: u} when is_binary(u) <- Map.get(note, :account) do
       "https://#{SukhiApi.Config.domain!()}/@#{u}/#{Map.get(note, :id)}"
     else

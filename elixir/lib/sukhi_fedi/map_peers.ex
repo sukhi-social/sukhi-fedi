@@ -15,7 +15,7 @@ defmodule SukhiFedi.MapPeers do
   import Ecto.Query
 
   alias SukhiFedi.{Repo, Servers}
-  alias SukhiFedi.Schema.Note
+  alias SukhiFedi.Views.Note
   alias SukhiFedi.Views.Server
 
   @spec list() :: [%Server{}]

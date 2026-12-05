@@ -15,7 +15,7 @@ defmodule SukhiFedi.Integration.NoteFetcherTest do
 
   alias SukhiFedi.Federation.NoteFetcher
   alias SukhiFedi.Repo
-  alias SukhiFedi.Schema.Note
+  alias SukhiFedi.Views.Note
 
   setup do
     Application.put_env(:sukhi_shared, :disable_url_guard, true)

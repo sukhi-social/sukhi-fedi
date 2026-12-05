@@ -6,7 +6,8 @@ defmodule SukhiFedi.Integration.TimelinesTest do
 
   alias SukhiFedi.{Lists, Notes, Social, Timelines}
   alias SukhiFedi.Addons.Moderation
-  alias SukhiFedi.Schema.{Account, Follow, Note}
+  alias SukhiFedi.Schema.Account
+  alias SukhiFedi.Views.{Follow, Note}
 
   describe "home/2 with circles" do
     test "an exclusive circle's members leave home but stay in the circle feed" do
@@ -353,7 +354,7 @@ defmodule SukhiFedi.Integration.TimelinesTest do
       noisy = create_remote_account!("noisy", "loud.example")
 
       # alice follows the remote author, who posts → normally home + public
-      Repo.insert!(%Follow{
+      insert_view!(%Follow{
         follower_uri: local_uri(alice.username),
         followee_id: noisy.id,
         state: "accepted"

@@ -17,7 +17,8 @@ defmodule SukhiFedi.Integration.PullFederationHttpTest do
   alias SukhiShared.{HttpSignature, JWK}
   alias SukhiFedi.FediGolden
   alias SukhiFedi.PullTables
-  alias SukhiFedi.Schema.{Account, Follow}
+  alias SukhiFedi.Schema.Account
+  alias SukhiFedi.Views.Follow
   alias SukhiFedi.Web.Router
 
   @opts Router.init([])
@@ -106,7 +107,7 @@ defmodule SukhiFedi.Integration.PullFederationHttpTest do
         inbox_url: FediGolden.actor() <> "/inbox"
       })
 
-    Repo.insert!(%Follow{
+    insert_view!(%Follow{
       follower_uri: "https://#{@domain}/users/#{reader.username}",
       followee_id: shiro.id,
       state: "accepted"
@@ -221,7 +222,7 @@ defmodule SukhiFedi.Integration.PullFederationHttpTest do
     setup do
       alice = insert_account!(%Account{username: "alice", display_name: "a", summary: ""})
 
-      Repo.insert!(%Follow{
+      insert_view!(%Follow{
         follower_uri: FediGolden.actor(),
         followee_id: alice.id,
         state: "accepted"

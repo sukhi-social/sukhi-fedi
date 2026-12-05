@@ -8,7 +8,8 @@ defmodule SukhiFedi.Integration.RebuildFromArchiveTest do
 
   alias SukhiFedi.Maintenance.RebuildFromArchive
   alias SukhiFedi.Polls
-  alias SukhiFedi.Schema.{Account, Note}
+  alias SukhiFedi.Schema.Account
+  alias SukhiFedi.Views.Note
 
   describe "rebuild_note/2" do
     test "backfills cw and created_at from the archived note object" do
@@ -122,7 +123,7 @@ defmodule SukhiFedi.Integration.RebuildFromArchiveTest do
       assert :attached = RebuildFromArchive.backfill_poll(question, :execute)
 
       [pid] =
-        Repo.all(from p in SukhiFedi.Schema.Poll, where: p.note_id == ^note.id, select: p.id)
+        Repo.all(from p in SukhiFedi.Views.Poll, where: p.note_id == ^note.id, select: p.id)
 
       {:ok, ctx} = Polls.get_with_results(pid, nil)
       assert Enum.map(ctx.options, & &1.title) == ["yes", "no"]
@@ -163,7 +164,7 @@ defmodule SukhiFedi.Integration.RebuildFromArchiveTest do
         actor_uri: "https://remote.example/users/arch"
       })
 
-    Repo.insert!(%Note{
+    insert_note!(%Note{
       account_id: author.id,
       content: "body",
       visibility: "public",

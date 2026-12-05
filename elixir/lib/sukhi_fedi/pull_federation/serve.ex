@@ -14,7 +14,7 @@ defmodule SukhiFedi.PullFederation.Serve do
   signature itself was checked at the edge (`Web.SignedRequest`).
   """
 
-  alias SukhiFedi.Schema.Follow
+  alias SukhiFedi.Views.Follow
   alias SukhiFedi.Views.{PullEntry, PullHead}
   import Ecto.Query
 

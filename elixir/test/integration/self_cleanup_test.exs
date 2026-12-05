@@ -17,7 +17,8 @@ defmodule SukhiFedi.Integration.SelfCleanupTest do
   import Ecto.Query
 
   alias SukhiFedi.{Notes, SelfCleanup, Timelines}
-  alias SukhiFedi.Schema.{Account, Follow, Note, OutboxEvent}
+  alias SukhiFedi.Schema.{Account, OutboxEvent}
+  alias SukhiFedi.Views.{Follow, Note}
   alias SukhiFedi.Views.{CleanupEntry, Pin}
 
   describe "run/3 :dry_run" do
@@ -113,7 +114,7 @@ defmodule SukhiFedi.Integration.SelfCleanupTest do
 
       domain = SukhiFedi.Config.domain!()
 
-      Repo.insert!(%Follow{
+      insert_view!(%Follow{
         follower_uri: "https://#{domain}/users/#{viewer.username}",
         followee_id: author.id,
         state: "accepted"

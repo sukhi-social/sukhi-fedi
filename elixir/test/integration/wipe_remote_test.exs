@@ -5,7 +5,8 @@ defmodule SukhiFedi.Integration.WipeRemoteTest do
   @moduletag :integration
 
   alias SukhiFedi.Maintenance.WipeRemote
-  alias SukhiFedi.Schema.{Account, Note, Reaction}
+  alias SukhiFedi.Schema.Account
+  alias SukhiFedi.Views.{Note, Reaction}
 
   describe "run/2" do
     test "dry_run reports the remote-note count and deletes nothing" do
@@ -29,7 +30,7 @@ defmodule SukhiFedi.Integration.WipeRemoteTest do
       local_note = create_local_note!(local, "a local post that must survive")
 
       # A local user's reaction on the remote note — cascades away with it.
-      Repo.insert!(%Reaction{emoji: "🐾", account_id: local.id, note_id: remote.id})
+      insert_view!(%Reaction{emoji: "🐾", account_id: local.id, note_id: remote.id})
 
       accounts_before = SukhiFedi.AccountRepo.aggregate(Account, :count, :id)
 
@@ -78,7 +79,7 @@ defmodule SukhiFedi.Integration.WipeRemoteTest do
   end
 
   defp create_remote_note!(%Account{id: account_id}, ap_id) do
-    Repo.insert!(%Note{
+    insert_note!(%Note{
       account_id: account_id,
       content: "remote body",
       visibility: "public",
@@ -88,7 +89,7 @@ defmodule SukhiFedi.Integration.WipeRemoteTest do
   end
 
   defp create_local_note!(%Account{id: account_id}, content) do
-    Repo.insert!(%Note{
+    insert_note!(%Note{
       account_id: account_id,
       content: content,
       visibility: "public"

@@ -10,7 +10,7 @@
 # is written to $LOAD_TOKEN_FILE. Not for production: it creates accounts with a known
 # password.
 alias SukhiFedi.{LocalAccounts, Notes, Repo}
-alias SukhiFedi.Schema.Follow
+alias SukhiFedi.Views.Follow
 
 accounts_n = String.to_integer(System.get_env("SEED_ACCOUNTS", "100"))
 posts_each = String.to_integer(System.get_env("SEED_POSTS", "10"))
@@ -30,7 +30,6 @@ end
 # home timeline has work to do, and each has its own token (the api counts
 # 300 requests per token per 5 minutes, which one shared token would hit).
 domain = SukhiFedi.Config.domain!()
-now = DateTime.utc_now() |> DateTime.truncate(:second)
 count = length(accounts)
 follow_n = div(count * 2, 3)
 indexed = Enum.with_index(accounts)
@@ -39,15 +38,21 @@ rows =
   for {viewer, i} <- indexed, j <- 1..follow_n do
     {followee, _} = Enum.at(indexed, rem(i + j, count))
 
-    %{
+    Follow.changeset(%Follow{}, %{
       follower_uri: "https://#{domain}/users/#{viewer.username}",
+      follower_id: viewer.id,
       followee_id: followee.id,
-      state: "accepted",
-      created_at: now
-    }
+      state: "accepted"
+    })
   end
 
-rows |> Enum.chunk_every(1000) |> Enum.each(&Repo.insert_all(Follow, &1))
+# One write per thousand follows; a record gets its id in the changeset.
+rows
+|> Enum.with_index()
+|> Enum.chunk_every(1000)
+|> Enum.each(fn chunk ->
+  {:ok, _} = chunk |> Enum.map(fn {cs, i} -> {:insert, {{:follow, i}, cs}} end) |> Repo.write_batch()
+end)
 
 tokens =
   for a <- accounts do
