@@ -79,6 +79,12 @@ defmodule SukhiFedi.Views.Ids do
     id
   end
 
+  @doc "The least ID at `at`: no UUIDv7 made at or after `at` sorts below it. A bound, not an id."
+  def first_at(%DateTime{} = at) do
+    {:ok, id} = Ecto.UUID.load(<<DateTime.to_unix(at, :millisecond)::48, 0::80>>)
+    id
+  end
+
   @doc "A queried ID as it is searched (draft section 2.6). Only `s1k` is changed."
   def normalize(id) when is_binary(id) do
     case String.downcase(id) do

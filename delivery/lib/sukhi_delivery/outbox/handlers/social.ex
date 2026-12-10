@@ -197,8 +197,9 @@ defmodule SukhiDelivery.Outbox.Handlers.Social do
   def reaction(_, _), do: :missing_fields
 
   # 板が新しく立った話を配る。人の boost と同じ `announce` translator を
-  # 通すが、actor も配り先も板のもの ── 板は accounts に居ないので、
-  # 下の `account_id` 前提の節には落ちない。
+  # 通すが、actor も配り先も板のもの ── 配り先は板を追う人(gateway が
+  # 数えて渡す)で、人の followers ではないので、下の `account_id` 前提の
+  # 節には落ちない。
   #
   # 形は `Announce(<note の URI>)`。FEP-1b12 は `Announce(Create(…))` を
   # 本筋と書いているが、Mastodon の Announce は object がオブジェクトで

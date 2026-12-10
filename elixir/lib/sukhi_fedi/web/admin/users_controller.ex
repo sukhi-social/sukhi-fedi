@@ -23,8 +23,7 @@ defmodule SukhiFedi.Web.Admin.UsersController do
     page = parse_page(conn.params["page"])
 
     base =
-      from a in Account,
-        where: is_nil(a.domain),
+      from a in Accounts.local_people(),
         order_by: [asc: a.username]
 
     base =

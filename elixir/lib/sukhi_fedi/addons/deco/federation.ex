@@ -18,9 +18,11 @@ defmodule SukhiFedi.Addons.Deco.Federation do
 
   alias SukhiFedi.Accounts
   alias SukhiFedi.{Outbox, Repo}
+  alias SukhiFedi.AP.Instructions.Resolve
   alias SukhiFedi.Addons.Deco.{Boards, Posts}
   alias SukhiFedi.Federation.CollectionFetcher
-  alias SukhiFedi.Schema.{Account, Deco, DecoFollower, DecoNote, Note}
+  alias SukhiFedi.Schema.Account
+  alias SukhiFedi.Views.{Deco, DecoFollower, DecoNote, Note}
 
   # ── ベランダ（外の板を見に行く） ─────────────────────────────
 
@@ -119,17 +121,14 @@ defmodule SukhiFedi.Addons.Deco.Federation do
 
   `local_only` の投稿は配らない。表札の無い板は追われようがない。
   """
-  @spec announce_new_post(integer(), integer()) :: :ok
-  def announce_new_post(deco_id, note_id) when is_integer(deco_id) and is_integer(note_id) do
-    with %Note{} = note <- Repo.get(Note, note_id),
+  @spec announce_new_post(Ecto.UUID.t(), Ecto.UUID.t()) :: :ok
+  def announce_new_post(deco_id, note_id) when is_binary(deco_id) and is_binary(note_id) do
+    with %Note{ap_id: object} = note when is_binary(object) <- Repo.get(Note, note_id),
          true <- is_nil(note.in_reply_to_ap_id),
          %DecoNote{local_only: false} <- Repo.get_by(DecoNote, note_id: note_id),
-         {slug, true} <-
-           Repo.one(from(d in Deco, where: d.id == ^deco_id, select: {d.slug, d.has_actor})),
-         [_ | _] = inboxes <- follower_inboxes(deco_id),
-         %Account{username: username} <- Accounts.get(note.account_id) do
+         %Deco{slug: slug, actor_id: actor_id} when is_binary(actor_id) <- Repo.get(Deco, deco_id),
+         [_ | _] = inboxes <- follower_inboxes(deco_id) do
       actor = SukhiFedi.AP.GroupJson.actor_uri(slug)
-      object = SukhiFedi.Notes.Ids.note_ap_id(note_id) || local_note_uri(username, note_id)
 
       Outbox.enqueue("sns.outbox.announce.created", "deco", deco_id, %{
         deco_actor: actor,
@@ -144,71 +143,73 @@ defmodule SukhiFedi.Addons.Deco.Federation do
     _ -> :ok
   end
 
-  defp local_note_uri(username, note_id),
-    do: "https://#{SukhiFedi.Config.domain!()}/users/#{username}/notes/#{note_id}"
-
   @doc """
   板への `Follow` を控える。`manuallyApprovesFollowers` は false と
   名乗っているので、受けた時点で通っている ── 待たせる状態は持たない。
 
   板の actor URI(`{slug}-deco`)で受け取る。表札を出していない板は
   そもそも引けないので、ここには来ない。
+
+  追ってきた相手は名前の記録で持つ(取り込んでから)。inbox は相手の
+  `accounts` の行にあるので、`inbox_url` は受けるが控えない。
   """
   @spec record_follow(String.t(), String.t(), String.t() | nil) :: :ok | {:error, :not_found}
-  def record_follow(deco_actor_uri, follower_uri, inbox_url) do
-    case deco_id_from_audience(deco_actor_uri) do
-      nil ->
-        {:error, :not_found}
+  def record_follow(deco_actor_uri, follower_uri, _inbox_url) do
+    with deco_id when is_binary(deco_id) <- deco_id_from_audience(deco_actor_uri),
+         {:ok, %Account{id: follower_id}} <- Resolve.resolve_or_ingest_actor(follower_uri) do
+      # もう追っているなら一意の規則が断る。それで同じこと。
+      %DecoFollower{}
+      |> DecoFollower.changeset(%{deco_id: deco_id, follower_id: follower_id})
+      |> Repo.insert()
 
-      deco_id ->
-        %DecoFollower{}
-        |> DecoFollower.changeset(%{
-          "deco_id" => deco_id,
-          "follower_uri" => follower_uri,
-          "inbox_url" => inbox_url
-        })
-        |> Repo.insert(on_conflict: :nothing, conflict_target: [:deco_id, :follower_uri])
-
-        :ok
+      :ok
+    else
+      _ -> {:error, :not_found}
     end
   end
 
   @doc "板を追うのをやめた人を落とす（`Undo(Follow)`）。"
   @spec drop_follow(String.t(), String.t()) :: :ok
   def drop_follow(deco_actor_uri, follower_uri) do
-    case deco_id_from_audience(deco_actor_uri) do
-      nil ->
-        :ok
-
-      deco_id ->
-        from(f in DecoFollower,
-          where: f.deco_id == ^deco_id and f.follower_uri == ^follower_uri
-        )
-        |> Repo.delete_all()
-
-        :ok
+    with deco_id when is_binary(deco_id) <- deco_id_from_audience(deco_actor_uri),
+         %Account{id: follower_id} <- Accounts.by_actor_uri(follower_uri) do
+      from(f in DecoFollower, where: f.deco_id == ^deco_id and f.follower_id == ^follower_id)
+      |> Repo.delete_all()
     end
+
+    :ok
   end
 
-  @doc "その板を追っている相手の inbox。Announce の配り先。"
-  @spec follower_inboxes(integer()) :: [String.t()]
-  def follower_inboxes(deco_id) when is_integer(deco_id) do
-    from(f in DecoFollower,
-      where: f.deco_id == ^deco_id and not is_nil(f.inbox_url),
-      select: f.inbox_url,
-      distinct: true
-    )
-    |> Repo.all()
+  @doc "その板を追っている相手の inbox(共有 inbox があればそちら)。Announce の配り先。"
+  @spec follower_inboxes(Ecto.UUID.t()) :: [String.t()]
+  def follower_inboxes(deco_id) when is_binary(deco_id) do
+    deco_id
+    |> followers()
+    |> Enum.map(&(&1.shared_inbox_url || &1.inbox_url))
+    |> Enum.reject(&is_nil/1)
+    |> Enum.uniq()
   end
 
-  @doc "板を追っている相手の actor URI（followers コレクション用）。"
+  @doc "板を追っている相手の actor URI（followers コレクション用）。追ってきた順。"
   @spec follower_uris(String.t()) :: {:ok, [String.t()]} | {:error, :not_found}
   def follower_uris(slug) when is_binary(slug) do
-    with {:ok, %Deco{id: id}} <- Boards.get_actor_record(slug) do
-      {:ok,
-       from(f in DecoFollower, where: f.deco_id == ^id, select: f.follower_uri, order_by: f.id)
-       |> Repo.all()}
+    with {:ok, %Deco{id: id}, _actor} <- Boards.get_actor_record(slug) do
+      {:ok, id |> followers() |> Enum.map(& &1.actor_uri) |> Enum.reject(&is_nil/1)}
     end
+  end
+
+  # 追っている人の `accounts` の行、追ってきた順。
+  defp followers(deco_id) do
+    ids =
+      from(f in DecoFollower,
+        where: f.deco_id == ^deco_id,
+        order_by: f.id,
+        select: f.follower_id
+      )
+      |> Repo.all()
+
+    by_id = Accounts.map_by_ids(ids)
+    for id <- ids, %Account{} = a <- [by_id[id]], do: a
   end
 
   @doc """
@@ -219,17 +220,17 @@ defmodule SukhiFedi.Addons.Deco.Federation do
   に載って行くが、GET は note 行しか手元に無いので、ここで訊く。
   板に属さない note は両方 nil/false。
   """
-  @spec wire_info(integer()) :: %{audience: String.t() | nil, as_article: boolean()}
-  def wire_info(note_id) when is_integer(note_id) do
+  @spec wire_info(Ecto.UUID.t()) :: %{audience: String.t() | nil, as_article: boolean()}
+  def wire_info(note_id) when is_binary(note_id) do
     case Repo.one(
            from(dn in DecoNote,
              join: d in Deco,
              on: d.id == dn.deco_id,
              where: dn.note_id == ^note_id,
-             select: {d.slug, d.has_actor, dn.as_article}
+             select: {d.slug, d.actor_id, dn.as_article}
            )
          ) do
-      {slug, true, article?} ->
+      {slug, actor_id, article?} when is_binary(actor_id) ->
         %{audience: SukhiFedi.AP.GroupJson.actor_uri(slug), as_article: !!article?}
 
       {_slug, _no_actor, article?} ->
@@ -254,13 +255,12 @@ defmodule SukhiFedi.Addons.Deco.Federation do
 
   結べなかったものは、そのまま置く。板の外の会話として普通に流れる。
   """
-  @spec bind_inbound(integer(), map()) :: :ok
-  def bind_inbound(note_id, raw) when is_integer(note_id) and is_map(raw) do
+  @spec bind_inbound(Ecto.UUID.t(), map()) :: :ok
+  def bind_inbound(note_id, raw) when is_binary(note_id) and is_map(raw) do
+    # 結ばれていれば、note の一意の規則が断る。それで同じこと。
     with %Note{} = note <- Repo.get(Note, note_id),
-         deco_id when is_integer(deco_id) <- inbound_deco_id(note, raw) do
-      %DecoNote{}
-      |> DecoNote.changeset(%{"deco_id" => deco_id, "note_id" => note_id})
-      |> Repo.insert(on_conflict: :nothing, conflict_target: :note_id)
+         deco_id when is_binary(deco_id) <- inbound_deco_id(note, raw) do
+      DecoNote.for_note(%Deco{id: deco_id}, note, %{}) |> Repo.insert()
     end
 
     :ok
@@ -278,7 +278,7 @@ defmodule SukhiFedi.Addons.Deco.Federation do
   # `{slug}-deco` の actor URI から板を引く。他所の板の audience は
   # ここで外れる（自分の domain の形にしか合わないので）。
   # actor URI から板を引く。`audience` と Follow の宛先が同じ形なので
-  # 一本で足りる。
+  # 一本で足りる。表札を出していない板は、外からは無いのと同じ。
   defp deco_id_from_audience(uri) when is_binary(uri) do
     prefix = "https://#{SukhiFedi.Config.domain!()}/users/"
 
@@ -286,7 +286,7 @@ defmodule SukhiFedi.Addons.Deco.Federation do
          name <- String.trim_leading(uri, prefix),
          true <- String.ends_with?(name, "-deco"),
          slug <- String.trim_trailing(name, "-deco"),
-         %Deco{id: id} <- Repo.get_by(Deco, slug: slug) do
+         %Deco{id: id, actor_id: actor_id} when is_binary(actor_id) <- Repo.get_by(Deco, slug: slug) do
       id
     else
       _ -> nil

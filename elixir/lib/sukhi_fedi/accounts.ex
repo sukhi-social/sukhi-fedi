@@ -28,6 +28,15 @@ defmodule SukhiFedi.Accounts do
   @spec local_accounts(Ecto.Queryable.t()) :: Ecto.Query.t()
   def local_accounts(query \\ Account), do: from(a in query, where: is_nil(a.domain))
 
+  @doc """
+  The local accounts that are people: a board's Group actor (`{slug}-deco`) is a local row too,
+  but it is not someone who signed up, so counts and the admin's list of users leave it out.
+  """
+  @spec local_people(Ecto.Queryable.t()) :: Ecto.Query.t()
+  def local_people(query \\ Account) do
+    from(a in local_accounts(query), where: is_nil(a.actor_type) or a.actor_type != "Group")
+  end
+
   @spec remote_accounts(Ecto.Queryable.t()) :: Ecto.Query.t()
   def remote_accounts(query \\ Account), do: from(a in query, where: not is_nil(a.domain))
 

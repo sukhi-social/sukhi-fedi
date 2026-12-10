@@ -15,7 +15,6 @@ defmodule SukhiFedi.Addons.Deco.Posts do
 
   import SukhiShared.Uuid, only: [is_uuid: 1]
 
-  alias SukhiFedi.Schema.NoteTag
   import Ecto.Query
 
   alias SukhiFedi.Accounts
@@ -24,8 +23,8 @@ defmodule SukhiFedi.Addons.Deco.Posts do
   alias SukhiFedi.Addons.Moderation
   alias SukhiFedi.Notes.Create, as: NotesCreate
   alias SukhiFedi.Notes.Ids
-  alias SukhiFedi.Schema.{Account, Deco, DecoNote, Note, Tag}
-  alias SukhiFedi.Views.Report
+  alias SukhiFedi.Schema.Account
+  alias SukhiFedi.Views.{Deco, DecoNote, Note, Report}
 
   # 何人から知らせが届いたら、いったんたたむか。人数で数える(同じ人が
   # 何度言っても一人)。運営が見るまでのあいだの、読む人の側の手当て。
@@ -73,15 +72,15 @@ defmodule SukhiFedi.Addons.Deco.Posts do
   返信先自身に deco_notes の行が無い(連合越しの mirror)ときは、
   親をたどってどの板の話かを探す。
   """
-  @spec reply(Account.t() | Ecto.UUID.t(), integer() | String.t(), map()) ::
+  @spec reply(Account.t() | Ecto.UUID.t(), String.t(), map()) ::
           {:ok, map()} | {:error, :not_found | atom() | {:validation, map()}}
   def reply(author, note_id, params) do
-    with %Note{} = target <- Repo.get(Note, to_int(note_id)),
+    with %Note{} = target <- get_note(note_id),
          deco_id when not is_nil(deco_id) <- deco_id_for_thread(target) do
       write(
         id_of(author),
         deco_id,
-        Map.put(stringify(params), "in_reply_to_id", parent_ref(target)),
+        Map.put(stringify(params), "in_reply_to_id", target.ap_id),
         # 返事の既定は、板ではなく親に従う。ローカルに置かれた話へ
         # 黙って外向きの返事が付くと、部屋の中の話がそこから出ていく。
         # 書く人が選べば、そちらが通るのは変わらない。
@@ -188,17 +187,10 @@ defmodule SukhiFedi.Addons.Deco.Posts do
       # 結びに失敗したら note は消す ── どこにも属さない投稿を残さない。
       case Notes.create_status(account_id, Map.put(note_params, "visibility", "public")) do
         {:ok, note} ->
-          %DecoNote{}
-          |> DecoNote.changeset(
-            Map.merge(
-              %{
-                "deco_id" => deco_id,
-                "note_id" => note.id,
-                "local_only" => local_only?,
-                "as_article" => as_article?
-              },
-              overlay
-            )
+          %Deco{id: deco_id}
+          |> DecoNote.for_note(
+            note,
+            Map.merge(%{"local_only" => local_only?, "as_article" => as_article?}, overlay)
           )
           |> Repo.insert()
           |> case do
@@ -206,9 +198,8 @@ defmodule SukhiFedi.Addons.Deco.Posts do
               # 板を追っている相手に、新しく立った話を配る（開き手だけ）。
               Federation.announce_new_post(deco_id, note.id)
 
-              # `create_status/2` は `:account` を preload して返すので、
-              # 書いた人をもう一度引きに行かなくていい。
-              {:ok, note |> post_view(dn, note.account) |> List.wrap() |> with_tags() |> hd()}
+              # `create_status/2` は書いた人を載せて返すので、もう一度引きに行かなくていい。
+              {:ok, post_view(note, dn, note.account)}
 
             {:error, cs} ->
               Notes.delete_note(account_id, note.id)
@@ -236,15 +227,14 @@ defmodule SukhiFedi.Addons.Deco.Posts do
     DateTime.diff(DateTime.utc_now(), created_at, :hour) < @new_account_window_h
   end
 
+  # 板の一件は書いた人のもの、id は書いた順。
   defp last_post_at(account_id) do
     Repo.one(
       from(dn in DecoNote,
-        join: n in Note,
-        on: n.id == dn.note_id,
-        where: n.account_id == ^account_id,
-        order_by: [desc: n.id],
+        where: dn.account_id == ^account_id,
+        order_by: [desc: dn.id],
         limit: 1,
-        select: n.created_at
+        select: dn.registered_at
       )
     )
   end
@@ -259,12 +249,12 @@ defmodule SukhiFedi.Addons.Deco.Posts do
   連合に出ている(local_only でない)ものは `Notes.enqueue_update/1` で
   Update(Note) を配り直す ── フォロワー側の控えも新しくなる。
   """
-  @spec update_post(Account.t() | Ecto.UUID.t(), integer() | String.t(), map()) ::
+  @spec update_post(Account.t() | Ecto.UUID.t(), String.t(), map()) ::
           {:ok, map()} | {:error, :not_found | :forbidden | {:validation, map()}}
   def update_post(author, note_id, params) do
     account_id = id_of(author)
 
-    case fetch_owned(to_int(note_id), account_id) do
+    case fetch_owned(Ids.parse_id(note_id), account_id) do
       {:ok, {note, dn, account}} -> do_update(note, dn, account, stringify(params))
       {:error, _} = err -> err
     end
@@ -275,10 +265,10 @@ defmodule SukhiFedi.Addons.Deco.Posts do
   `deco_notes` の行は外部キー(`on_delete: :delete_all`)で一緒に消える。
   federated Delete の配達は `Notes.delete_note/2` がそのまま持っている。
   """
-  @spec delete_post(Account.t() | Ecto.UUID.t(), integer() | String.t()) ::
+  @spec delete_post(Account.t() | Ecto.UUID.t(), String.t()) ::
           :ok | {:error, :not_found | :forbidden}
   def delete_post(author, note_id) do
-    with {:ok, {note, _dn, _account}} <- fetch_owned(to_int(note_id), id_of(author)),
+    with {:ok, {note, _dn, _account}} <- fetch_owned(Ids.parse_id(note_id), id_of(author)),
          {:ok, _deleted} <- Notes.delete_note(note.account_id, note.id) do
       :ok
     end
@@ -300,13 +290,13 @@ defmodule SukhiFedi.Addons.Deco.Posts do
   `folded`)。ここで消したり隠したりはしない ── 決めるのは運営で、
   たたむのは決まるまでの手当て。
   """
-  @spec report_post(Account.t() | Ecto.UUID.t(), integer() | String.t(), String.t() | nil) ::
+  @spec report_post(Account.t() | Ecto.UUID.t(), String.t(), String.t() | nil) ::
           {:ok, %{folded: boolean()}} | {:error, :not_found | :forbidden}
   def report_post(reporter, note_id, comment \\ nil) do
     reporter_id = id_of(reporter)
-    id = to_int(note_id)
+    id = Ids.parse_id(note_id)
 
-    case Repo.get(Note, id) do
+    case id && Repo.get(Note, id) do
       nil ->
         {:error, :not_found}
 
@@ -359,6 +349,8 @@ defmodule SukhiFedi.Addons.Deco.Posts do
     Enum.map(views, fn v -> %{v | folded: MapSet.member?(folded, v.id)} end)
   end
 
+  defp fetch_owned(nil, _account_id), do: {:error, :not_found}
+
   defp fetch_owned(id, account_id) do
     row =
       Repo.one(
@@ -401,16 +393,10 @@ defmodule SukhiFedi.Addons.Deco.Posts do
       end)
       |> case do
         {:ok, {updated_note, updated_dn}} ->
-          # 本文が変わったなら、`#タグ` の付きかたも本文に合わせる。
-          if Map.has_key?(note_attrs, "content"),
-            do: SukhiFedi.Tags.sync_for_note(updated_note.id, updated_note.content)
-
+          # `#タグ` は本文から changeset が付けなおしている。
           unless updated_dn.local_only, do: NotesCreate.enqueue_update(updated_note.id)
 
-          view =
-            updated_note |> post_view(updated_dn, account) |> List.wrap() |> with_tags() |> hd()
-
-          {:ok, view}
+          {:ok, post_view(updated_note, updated_dn, account)}
 
         {:error, %Ecto.Changeset{} = cs} ->
           {:error, {:validation, SukhiFedi.Changeset.errors(cs)}}
@@ -458,7 +444,7 @@ defmodule SukhiFedi.Addons.Deco.Posts do
           join: n in Note,
           on: n.id == dn.note_id,
           where: dn.deco_id == ^deco_id and is_nil(n.in_reply_to_ap_id),
-          select: {n.id, n.ap_id, n.created_at}
+          select: {n.id, n.ap_id, n.registered_at}
         )
         |> with_tag(opts[:tag])
         |> Repo.all()
@@ -472,7 +458,7 @@ defmodule SukhiFedi.Addons.Deco.Posts do
           from(r in Note,
             where: r.in_reply_to_ap_id in ^ap_ids and r.visibility == "public",
             group_by: r.in_reply_to_ap_id,
-            select: {r.in_reply_to_ap_id, max(r.created_at)}
+            select: {r.in_reply_to_ap_id, max(r.registered_at)}
           )
           |> Repo.all()
           |> Map.new(fn {ap, at} -> {ap, to_utc(at)} end)
@@ -480,7 +466,7 @@ defmodule SukhiFedi.Addons.Deco.Posts do
 
       cursor =
         if before_activity_at && before_id,
-          do: {DateTime.to_unix(to_utc(before_activity_at), :microsecond), to_int(before_id)}
+          do: {DateTime.to_unix(to_utc(before_activity_at), :microsecond), Ids.parse_id(before_id)}
 
       ranked =
         heads
@@ -515,7 +501,6 @@ defmodule SukhiFedi.Addons.Deco.Posts do
          Map.put(post_view(n, dn, a), :last_activity_at, to_utc(at))
        end)
        |> with_reactions(opts[:viewer_id])
-       |> with_tags()
        |> with_folded()}
     end
   end
@@ -558,7 +543,10 @@ defmodule SukhiFedi.Addons.Deco.Posts do
       q = with_tag(q, opts[:tag])
 
       q =
-        if before_id = opts[:before_id], do: where(q, [dn, n], n.id < ^to_int(before_id)), else: q
+        case Ids.parse_id(opts[:before_id]) do
+          nil -> q
+          before_id -> where(q, [dn, n], n.id < ^before_id)
+        end
 
       q =
         case since_bound(opts) do
@@ -575,41 +563,28 @@ defmodule SukhiFedi.Addons.Deco.Posts do
       {:ok,
        views
        |> with_reactions(opts[:viewer_id])
-       |> with_tags()
        |> with_folded()
        |> with_parents()}
     end
   end
 
   # `#タグ` で絞る。板の「カテゴリ」は書かれたタグから自然に立つので、
-  # ここは note_tags を引くだけ ── 板の側に列は増えない。
+  # ここは note のタグを見るだけ ── 板の側に列は増えない。
   defp with_tag(q, nil), do: q
   defp with_tag(q, ""), do: q
 
   defp with_tag(q, tag) when is_binary(tag) do
     name = tag |> String.trim_leading("#") |> String.trim() |> String.downcase()
-
-    # read first, then `in ^ids`: the store has no subquery in a where
-    tagged =
-      Repo.all(
-        from(nt in NoteTag,
-          join: t in Tag,
-          on: t.id == nt.tag_id,
-          where: t.name == ^name,
-          select: nt.note_id
-        )
-      )
-
-    where(q, [dn, n], n.id in ^tagged)
+    where(q, [dn, n], ^name in n.tags)
   end
 
-  # 下限。id で言われればそのまま、時刻で言われれば snowflake に直す。
+  # 下限。id で言われればそのまま、時刻で言われればその時刻のいちばん小さい id に直す。
   # 両方来たら id のほうが具体的なので、そちらを採る。
   defp since_bound(opts) do
     case {opts[:since_id], opts[:since]} do
-      {nil, %DateTime{} = dt} -> SukhiFedi.Store.Ids.encode(DateTime.to_unix(dt, :millisecond), 0)
+      {nil, %DateTime{} = dt} -> SukhiFedi.Views.Ids.first_at(dt)
       {nil, _} -> nil
-      {id, _} -> to_int(id)
+      {id, _} -> Ids.parse_id(id)
     end
   end
 
@@ -624,9 +599,8 @@ defmodule SukhiFedi.Addons.Deco.Posts do
     end)
   end
 
-  # `coalesce(la.at, n.created_at)` の型が subquery を跨ぐと Ecto に
-  # :utc_datetime として伝わらず、NaiveDateTime で返ってくることがある
-  # ── notes.created_at は常に UTC で入っているので、その前提で戻す。
+  # 集計(max)の時刻は NaiveDateTime で返ってくることがある ──
+  # `registered_at` は常に UTC で入っているので、その前提で戻す。
   defp to_utc(%NaiveDateTime{} = t), do: DateTime.from_naive!(t, "Etc/UTC")
   defp to_utc(%DateTime{} = t), do: t
 
@@ -637,33 +611,30 @@ defmodule SukhiFedi.Addons.Deco.Posts do
   `Accept: application/activity+json` で来た `/posts/:id` をここへ
   回す(router.ex)。公開の板の投稿だけ答える。
   """
-  @spec ap_id_for_post(integer() | String.t()) :: {:ok, String.t()} | {:error, :not_found}
+  @spec ap_id_for_post(String.t()) :: {:ok, String.t()} | {:error, :not_found}
   def ap_id_for_post(note_id) do
-    id = to_int(note_id)
-
-    result =
-      Repo.one(
-        from(dn in DecoNote,
-          join: n in Note,
-          on: n.id == dn.note_id,
-          where: dn.note_id == ^id and n.visibility == "public",
-          select: n
-        )
-      )
-
-    case result && ap_id_of(result) do
-      nil -> {:error, :not_found}
-      ap_id -> {:ok, ap_id}
+    with id when is_binary(id) <- Ids.parse_id(note_id),
+         ap_id when is_binary(ap_id) <-
+           Repo.one(
+             from(dn in DecoNote,
+               join: n in Note,
+               on: n.id == dn.note_id,
+               where: dn.note_id == ^id and n.visibility == "public",
+               select: n.ap_id
+             )
+           ) do
+      {:ok, ap_id}
+    else
+      _ -> {:error, :not_found}
     end
   end
 
   @doc "一件と、そのレス（古い順 ── 掲示板は上から下へ読むので）。"
-  @spec get_post(integer() | String.t(), integer() | nil) ::
+  @spec get_post(String.t(), Ecto.UUID.t() | nil) ::
           {:ok, map()} | {:error, :not_found}
   def get_post(note_id, viewer_id \\ nil) do
-    id = to_int(note_id)
-
-    with {note, dn, slug} <-
+    with id when is_binary(id) <- Ids.parse_id(note_id),
+         {note, dn, slug} <-
            Repo.one(
              from(dn in DecoNote,
                join: n in Note,
@@ -680,7 +651,6 @@ defmodule SukhiFedi.Addons.Deco.Posts do
       [post | replies] =
         [post_view(note, dn, author) | replies_of(note, dn.deco_id)]
         |> with_reactions(viewer_id)
-        |> with_tags()
         |> with_folded()
 
       # 住所は `/d/<slug>/p/<id>`。id だけで来た人(`/posts/<id>`)が
@@ -692,20 +662,21 @@ defmodule SukhiFedi.Addons.Deco.Posts do
   end
 
   @doc "投稿の板の slug。id だけの住所(`/posts/:id`、`/@alice/:id`)を `/d/<slug>/p/:id` へ回すため。"
-  @spec slug_for_post(integer() | String.t()) :: {:ok, String.t()} | {:error, :not_found}
+  @spec slug_for_post(String.t()) :: {:ok, String.t()} | {:error, :not_found}
   def slug_for_post(note_id) do
-    id = to_int(note_id)
-
-    case Repo.one(
-           from(dn in DecoNote,
-             join: d in Deco,
-             on: d.id == dn.deco_id,
-             where: dn.note_id == ^id,
-             select: d.slug
-           )
-         ) do
-      nil -> {:error, :not_found}
-      slug -> {:ok, slug}
+    with id when is_binary(id) <- Ids.parse_id(note_id),
+         slug when is_binary(slug) <-
+           Repo.one(
+             from(dn in DecoNote,
+               join: d in Deco,
+               on: d.id == dn.deco_id,
+               where: dn.note_id == ^id,
+               select: d.slug
+             )
+           ) do
+      {:ok, slug}
+    else
+      _ -> {:error, :not_found}
     end
   end
 
@@ -714,8 +685,8 @@ defmodule SukhiFedi.Addons.Deco.Posts do
   # 書かれたものでも、他所のサーバーから普通に届いた返信(inbox 経由の
   # mirror、deco_notes の行は無い)でも、同じスレッドとして並べる。
   # 公開でないもの(フォロワー限定・DM)は板には出さない。
-  defp replies_of(%Note{} = parent, deco_id) do
-    case ap_id_of(parent) do
+  defp replies_of(%Note{ap_id: ap_id}, deco_id) do
+    case ap_id do
       nil ->
         []
 
@@ -751,8 +722,8 @@ defmodule SukhiFedi.Addons.Deco.Posts do
 
   # その板の、公開範囲の既定。無い板は外に出る側（移行前の振る舞い）。
   defp put_audience(params, deco_id) do
-    case Repo.one(from(d in Deco, where: d.id == ^deco_id, select: {d.slug, d.has_actor})) do
-      {slug, true} -> Map.put(params, "audience", SukhiFedi.AP.GroupJson.actor_uri(slug))
+    case Repo.one(from(d in Deco, where: d.id == ^deco_id, select: {d.slug, d.actor_id})) do
+      {slug, actor_id} when is_binary(actor_id) -> Map.put(params, "audience", SukhiFedi.AP.GroupJson.actor_uri(slug))
       _ -> params
     end
   end
@@ -776,26 +747,6 @@ defmodule SukhiFedi.Addons.Deco.Posts do
     Enum.map(views, fn v -> %{v | reactions: Map.get(by_id, v.id, [])} end)
   end
 
-  # 本文に書かれた `#タグ`。頁ぶんまとめて一度に引く(反応と同じ形)。
-  defp with_tags([]), do: []
-
-  defp with_tags(views) do
-    ids = Enum.map(views, & &1.id)
-
-    by_id =
-      from(nt in NoteTag,
-        join: t in Tag,
-        on: t.id == nt.tag_id,
-        where: nt.note_id in ^ids,
-        order_by: [asc: t.name],
-        select: {nt.note_id, t.name}
-      )
-      |> Repo.all()
-      |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
-
-    Enum.map(views, fn v -> %{v | tags: Map.get(by_id, v.id, [])} end)
-  end
-
   defp post_view(note, dn, author, fallback_deco_id \\ nil)
 
   defp post_view(%Note{} = n, %DecoNote{} = dn, %Account{} = author, _fallback) do
@@ -815,7 +766,7 @@ defmodule SukhiFedi.Addons.Deco.Posts do
       content_html_i18n: render_i18n_html(dn.content_i18n),
       emojis: n.emojis || [],
       author: View.author(author),
-      created_at: n.created_at,
+      created_at: n.published_at,
       reply_count: reply_count(n),
       # 誰に向けた言葉か。話す板の流れで親を抱えるときの鍵になる。
       in_reply_to_ap_id: n.in_reply_to_ap_id,
@@ -823,8 +774,8 @@ defmodule SukhiFedi.Addons.Deco.Posts do
       # でここを上書きする ── 書いたばかりの投稿は本当に空なので、
       # 書く口はそのままでいい。
       reactions: [],
-      # 本文の `#タグ`。反応と同じで、読む口が `with_tags/1` で埋める。
-      tags: [],
+      # 本文の `#タグ`(note の多値の事実)。
+      tags: Enum.sort(n.tags || []),
       local_only: dn.local_only || false,
       as_article: dn.as_article || false,
       # どこのことか(あれば)。
@@ -846,11 +797,11 @@ defmodule SukhiFedi.Addons.Deco.Posts do
       content_html_i18n: %{},
       emojis: n.emojis || [],
       author: View.author(author),
-      created_at: n.created_at,
+      created_at: n.published_at,
       reply_count: reply_count(n),
       in_reply_to_ap_id: n.in_reply_to_ap_id,
       reactions: [],
-      tags: [],
+      tags: Enum.sort(n.tags || []),
       local_only: false,
       as_article: false,
       place: nil,
@@ -873,8 +824,8 @@ defmodule SukhiFedi.Addons.Deco.Posts do
   # がつかないので、`acct`（ハンドル）も一緒に返す ── どちらを大きく
   # 出すかは、見せる側で決められるように。
   # replies_of/2 と同じ範囲(deco_notes の有無を問わない、公開のみ)。
-  defp reply_count(%Note{} = n) do
-    case ap_id_of(n) do
+  defp reply_count(%Note{ap_id: ap_id}) do
+    case ap_id do
       nil ->
         0
 
@@ -888,29 +839,17 @@ defmodule SukhiFedi.Addons.Deco.Posts do
     end
   end
 
-  # 作りたてを返すとき、`notes.ap_id` はまだ載っていないことがある
-  # （Notes 側が insert のあとに別の段で焼くので、返ってくる構造体は
-  # 焼く前の姿）。ぶら下がりを数える相手は、その ap_id なので、
-  # 手元で組み直しておく ── 「レス0件」に見えてしまうため。
-  defp ap_id_of(%Note{ap_id: ap_id}) when is_binary(ap_id), do: ap_id
-  defp ap_id_of(%Note{id: id}) when is_integer(id), do: Ids.note_ap_id(id)
-  defp ap_id_of(_), do: nil
-
-  # ap_id があればそれを渡す ── bare id だと resolve_in_reply_to_ap_id/1
-  # が「ローカルの note」と決め打ちして合成してしまい、連合越しの
-  # mirror(レス先が実は他所の投稿)を取り違える。ap_id なら、それが
-  # 自分のドメインの URL でも NoteFetcher.fetch_and_mirror/1 が
-  # notes.ap_id を先に引くので、余計な fetch にはならない。
-  defp parent_ref(%Note{ap_id: ap_id}) when is_binary(ap_id), do: ap_id
-  defp parent_ref(%Note{id: id}), do: id
-
   # 呼び出し側は Account を持っていたり、id だけ持っていたりする
   # （`Notes.favourite/2` などの兄弟と同じ受け方に揃えてある）。
   defp id_of(%Account{id: id}), do: id
   defp id_of(id) when is_uuid(id), do: id
 
-  defp to_int(v) when is_integer(v), do: v
-  defp to_int(v) when is_binary(v), do: String.to_integer(v)
+  defp get_note(note_id) do
+    case Ids.parse_id(note_id) do
+      nil -> nil
+      id -> Repo.get(Note, id)
+    end
+  end
 
   defp stringify(map) do
     Map.new(map, fn
