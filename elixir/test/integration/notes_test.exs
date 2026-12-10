@@ -17,7 +17,8 @@ defmodule SukhiFedi.Integration.NotesTest do
   import Ecto.Query
 
   alias SukhiFedi.{Notes, Timelines}
-  alias SukhiFedi.Schema.{Account, GroupMembership, OutboxEvent}
+  alias SukhiFedi.Schema.{Account, OutboxEvent}
+  alias SukhiFedi.Views.GroupMembership
   alias SukhiFedi.Views.{Follow, Media, Note}
   alias SukhiFedi.Views.ConversationParticipant
 
@@ -882,11 +883,8 @@ defmodule SukhiFedi.Integration.NotesTest do
   end
 
   defp member!(account, group, state) do
-    %GroupMembership{
-      member_uri: "https://#{SukhiFedi.Config.domain!()}/users/#{account.username}",
-      group_id: group.id,
-      state: state
-    }
+    %GroupMembership{}
+    |> GroupMembership.changeset(%{member_id: account.id, group_id: group.id, state: state})
     |> Repo.insert!()
   end
 

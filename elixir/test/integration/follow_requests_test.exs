@@ -10,17 +10,19 @@ defmodule SukhiFedi.Integration.FollowRequestsTest do
   alias SukhiFedi.AP.Instructions.Follows
   alias SukhiFedi.FollowInvites
   alias SukhiFedi.Repo
-  alias SukhiFedi.Schema.{Account, FollowRequest}
+  alias SukhiFedi.Schema.Account
+  alias SukhiFedi.Views.FollowRequest
   alias SukhiFedi.Views.Follow
 
   describe "inbound follow to a locked account" do
     test "waits as a request instead of becoming an accepted follow" do
       alice = locked_account!("alice_fr")
-      _bob = remote_follower!("bob_fr", "https://remote.test/users/bob_fr")
+      bob = remote_follower!("bob_fr", "https://remote.test/users/bob_fr")
 
       handle_follow(alice, "https://remote.test/users/bob_fr")
 
-      assert [%FollowRequest{follower_uri: "https://remote.test/users/bob_fr"}] = requests(alice.id)
+      bob_id = bob.id
+      assert [%FollowRequest{follower_id: ^bob_id}] = requests(alice.id)
       assert follows(alice.id) == []
     end
 

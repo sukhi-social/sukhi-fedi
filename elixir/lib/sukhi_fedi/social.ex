@@ -13,8 +13,8 @@ defmodule SukhiFedi.Social do
   alias Ecto.Multi
   alias SukhiFedi.{Outbox, AccountRepo, Repo}
   alias SukhiFedi.Addons.Moderation
-  alias SukhiFedi.Schema.{Account, GroupMembership}
-  alias SukhiFedi.Views.{AccountNote, Follow}
+  alias SukhiFedi.Schema.Account
+  alias SukhiFedi.Views.{AccountNote, Follow, GroupMembership}
 
   # ── reads ─────────────────────────────────────────────────────────────────
 
@@ -332,12 +332,10 @@ defmodule SukhiFedi.Social do
         {:error, :not_remote}
 
       %Account{} = group ->
-        actor_uri = local_actor_uri(member)
-
         with :ok <- joinable_group(group),
              {:ok, _follow} <- request_follow(member, group.id) do
-          case existing_membership(actor_uri, group.id) do
-            nil -> insert_membership_with_outbox(actor_uri, group)
+          case existing_membership(member.id, group.id) do
+            nil -> insert_membership_with_outbox(member, group)
             %GroupMembership{} = m -> {:ok, m}
           end
         end
@@ -355,12 +353,12 @@ defmodule SukhiFedi.Social do
   defp joinable_group(%Account{group_accepts_joins: false}), do: {:error, :joins_closed}
   defp joinable_group(%Account{}), do: :ok
 
-  defp insert_membership_with_outbox(actor_uri, %Account{id: group_id}) do
+  defp insert_membership_with_outbox(%Account{} = member, %Account{id: group_id}) do
     Multi.new()
     |> Multi.insert(
       :membership,
       GroupMembership.changeset(%GroupMembership{}, %{
-        member_uri: actor_uri,
+        member_id: member.id,
         group_id: group_id,
         state: "pending"
       })
@@ -370,7 +368,7 @@ defmodule SukhiFedi.Social do
       "sns.outbox.join.requested",
       "group_membership",
       & &1.membership.id,
-      &membership_payload/1
+      &membership_payload(&1, member)
     )
     |> Repo.transaction()
     |> case do
@@ -390,7 +388,7 @@ defmodule SukhiFedi.Social do
   @spec leave_group(Account.t(), String.t()) ::
           {:ok, GroupMembership.t()} | {:error, :not_found | term()}
   def leave_group(%Account{} = member, group_id) when is_uuid(group_id) do
-    case existing_membership(local_actor_uri(member), group_id) do
+    case existing_membership(member.id, group_id) do
       nil ->
         {:error, :not_found}
 
@@ -402,7 +400,7 @@ defmodule SukhiFedi.Social do
           "sns.outbox.join.undone",
           "group_membership",
           & &1.membership.id,
-          &membership_payload/1
+          &membership_payload(&1, member)
         )
         |> Repo.transaction()
         |> case do
@@ -412,8 +410,9 @@ defmodule SukhiFedi.Social do
     end
   end
 
-  defp membership_payload(%{membership: m}),
-    do: %{membership_id: m.id, member_uri: m.member_uri, group_id: m.group_id}
+  # The delivery node names the member by its actor URI in the `Join`.
+  defp membership_payload(%{membership: m}, member),
+    do: %{membership_id: m.id, member_uri: local_actor_uri(member), group_id: m.group_id}
 
   # ── relationships ────────────────────────────────────────────────────────
 
@@ -491,7 +490,7 @@ defmodule SukhiFedi.Social do
       # Group membership beside following: one query for the whole batch.
       membership_set =
         from(m in GroupMembership,
-          where: m.member_uri == ^actor_uri and m.group_id in ^target_ids,
+          where: m.member_id == ^viewer.id and m.group_id in ^target_ids,
           select: {m.group_id, m.state}
         )
         |> Repo.all()
@@ -567,8 +566,8 @@ defmodule SukhiFedi.Social do
     Repo.get_by(Follow, follower_uri: actor_uri, followee_id: target_id)
   end
 
-  defp existing_membership(actor_uri, group_id) do
-    Repo.get_by(GroupMembership, member_uri: actor_uri, group_id: group_id)
+  defp existing_membership(member_id, group_id) do
+    Repo.get_by(GroupMembership, member_id: member_id, group_id: group_id)
   end
 
   # Bonfire's Relationship carries `group: {member, role}` for a group; ours

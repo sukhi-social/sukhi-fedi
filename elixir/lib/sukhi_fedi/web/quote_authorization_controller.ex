@@ -18,14 +18,14 @@ defmodule SukhiFedi.Web.QuoteAuthorizationController do
   alias SukhiFedi.AP.ActorJson
   alias SukhiFedi.Notes.Ids
   alias SukhiFedi.Repo
-  alias SukhiFedi.Schema.{Account, QuoteAuthorization}
-  alias SukhiFedi.Views.Note
+  alias SukhiFedi.Schema.Account
+  alias SukhiFedi.Views.{Note, QuoteAuthorization}
 
   def show(conn, _opts) do
     username = conn.path_params["name"]
     id_raw = conn.path_params["id"]
 
-    with {id, ""} <- Integer.parse(id_raw || ""),
+    with id when is_binary(id) <- SukhiFedi.Coercion.parse_uuid(id_raw),
          %Account{id: aid} <- SukhiFedi.Accounts.by_local_username(username),
          %QuoteAuthorization{state: "approved"} = auth <- Repo.get(QuoteAuthorization, id),
          %Note{} = note <- Repo.get(Note, auth.note_id),

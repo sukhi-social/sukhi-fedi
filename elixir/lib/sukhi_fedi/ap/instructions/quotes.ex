@@ -17,13 +17,13 @@ defmodule SukhiFedi.AP.Instructions.Quotes do
   path (`AP.Instructions.execute/2`).
   """
 
-  alias SukhiFedi.AP.Instructions.Extract
+  alias SukhiFedi.AP.Instructions.{Extract, Resolve}
   alias SukhiFedi.AP.ActorJson
   alias SukhiFedi.Notes
   alias SukhiFedi.Notes.{Ids, Parts}
   alias SukhiFedi.Repo
-  alias SukhiFedi.Schema.QuoteAuthorization
-  alias SukhiFedi.Views.Note
+  alias SukhiFedi.Schema.Account
+  alias SukhiFedi.Views.{Note, QuoteAuthorization}
 
   # Delivery runs on its own BEAM node with an Oban supervisor on the
   # :delivery queue; reach its worker by the fully-qualified string so the
@@ -72,21 +72,24 @@ defmodule SukhiFedi.AP.Instructions.Quotes do
   end
 
   # One stamp per (note, quote post): a re-sent QuoteRequest reuses it
-  # rather than minting a fresh URI. `returning: true` gives us the id
-  # (existing or new) to build the authorization URL from.
-  defp grant(%Note{id: note_id}, requester, quote_post_uri) do
-    %QuoteAuthorization{}
-    |> QuoteAuthorization.changeset(%{
-      note_id: note_id,
-      requester_actor_uri: requester,
-      interacting_object_uri: quote_post_uri,
-      state: "approved"
-    })
-    |> Repo.insert(
-      on_conflict: {:replace, [:requester_actor_uri, :state]},
-      conflict_target: [:note_id, :interacting_object_uri],
-      returning: true
-    )
+  # rather than minting a fresh URI. The requester is held as its record, so
+  # it is resolved first; one that cannot be resolved gets no stamp.
+  defp grant(%Note{} = note, requester, quote_post_uri) do
+    case Repo.get_by(QuoteAuthorization, note_id: note.id, interacting_object_uri: quote_post_uri) do
+      %QuoteAuthorization{} = auth ->
+        {:ok, auth}
+
+      nil ->
+        with {:ok, %Account{id: requester_id}} <- Resolve.resolve_or_ingest_actor(requester) do
+          note
+          |> QuoteAuthorization.for_note(%{
+            requester_id: requester_id,
+            interacting_object_uri: quote_post_uri,
+            state: "approved"
+          })
+          |> Repo.insert()
+        end
+    end
   end
 
   # ── Inbound Accept / Reject of our outbound QuoteRequest ─────────────────

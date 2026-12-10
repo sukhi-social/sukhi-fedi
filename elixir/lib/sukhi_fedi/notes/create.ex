@@ -302,18 +302,10 @@ defmodule SukhiFedi.Notes.Create do
   end
 
   defp accepted_member?(account_id, group_id) do
-    case Accounts.get(account_id) do
-      %Account{username: username} ->
-        member_uri = "https://#{SukhiFedi.Config.domain!()}/users/#{username}"
-
-        match?(
-          %SukhiFedi.Schema.GroupMembership{state: "accepted"},
-          Repo.get_by(SukhiFedi.Schema.GroupMembership, member_uri: member_uri, group_id: group_id)
-        )
-
-      _ ->
-        false
-    end
+    match?(
+      %SukhiFedi.Views.GroupMembership{state: "accepted"},
+      Repo.get_by(SukhiFedi.Views.GroupMembership, member_id: account_id, group_id: group_id)
+    )
   end
 
   defp local_actor_uri?(uri), do: SukhiFedi.AP.Instructions.Extract.own_host?(uri)
