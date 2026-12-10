@@ -468,5 +468,35 @@ defmodule SukhiFedi.Integration.TimelinesTest do
     end)
   end
 
+  describe "a cursor from a client" do
+    # hosigraph refuses an id no record ever had in an ordering comparison;
+    # `Views.Ids.cursor/1` reads every cursor first
+    test "a deleted note still names its place; an id never held gives an empty page" do
+      alice = create_account!("alice_cursor")
+      {:ok, n1} = Notes.create_status(alice, %{"status" => "one", "visibility" => "public"})
+      {:ok, n2} = Notes.create_status(alice, %{"status" => "two", "visibility" => "public"})
+      {:ok, _} = Notes.delete_note(alice, n2.id)
+      never = Ecto.UUID.generate(version: 7)
+
+      assert [%{id: id}] = SukhiFedi.Views.Timelines.public(max_id: n2.id)
+      assert id == n1.id
+      assert [] = SukhiFedi.Views.Timelines.public(max_id: never)
+
+      assert [%{id: ^id}] = SukhiFedi.Accounts.list_statuses(alice.id, max_id: n2.id)
+      assert [] = SukhiFedi.Accounts.list_statuses(alice.id, max_id: never)
+      assert [] = SukhiFedi.Accounts.list_statuses(alice.id, since_id: never)
+
+      assert [] = SukhiFedi.Notifications.list(alice.id, max_id: never)
+
+      # a record deleted outright (an undone boost) keeps its id taken, and its place
+      {:ok, _} = Notes.reblog(alice, n1.id)
+      boost = Repo.get_by!(SukhiFedi.Views.Boost, account_id: alice.id, note_id: n1.id)
+      {:ok, _} = Notes.unreblog(alice, n1.id)
+      assert [%{id: ^id}] = SukhiFedi.Accounts.list_statuses(alice.id, max_id: boost.id)
+      # not an id at all: no cursor, as before
+      assert [%{id: ^id}] = SukhiFedi.Accounts.list_statuses(alice.id, max_id: "nope")
+    end
+  end
+
   defp local_uri(username), do: "https://#{SukhiFedi.Config.domain!()}/users/#{username}"
 end

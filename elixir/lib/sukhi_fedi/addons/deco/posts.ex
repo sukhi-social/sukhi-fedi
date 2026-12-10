@@ -543,16 +543,13 @@ defmodule SukhiFedi.Addons.Deco.Posts do
       q = with_tag(q, opts[:tag])
 
       q =
-        case Ids.parse_id(opts[:before_id]) do
-          nil -> q
-          before_id -> where(q, [dn, n], n.id < ^before_id)
+        case SukhiFedi.Views.Ids.cursor(opts[:before_id]) do
+          {:ok, before_id} -> where(q, [dn, n], n.id < ^before_id)
+          {:unknown, _} -> SukhiFedi.Views.Ids.nothing(q)
+          :error -> q
         end
 
-      q =
-        case since_bound(opts) do
-          nil -> q
-          since_id -> where(q, [dn, n], n.id >= ^since_id)
-        end
+      q = since(q, opts)
 
       views =
         q
@@ -578,13 +575,24 @@ defmodule SukhiFedi.Addons.Deco.Posts do
     where(q, [dn, n], ^name in n.tags)
   end
 
-  # 下限。id で言われればそのまま、時刻で言われればその時刻のいちばん小さい id に直す。
-  # 両方来たら id のほうが具体的なので、そちらを採る。
-  defp since_bound(opts) do
+  # 下限。id で言われればその id から、時刻で言われれば記録された時刻(秒まで)で。
+  # 両方来たら id のほうが具体的なので、そちらを採る。id の境目は `Views.Ids.cursor/1` が読む
+  # (どの記録も持ったことのない id は、何にも当たらない ── store は条件に受けないので渡さない)。
+  defp since(q, opts) do
     case {opts[:since_id], opts[:since]} do
-      {nil, %DateTime{} = dt} -> SukhiFedi.Views.Ids.first_at(dt)
-      {nil, _} -> nil
-      {id, _} -> Ids.parse_id(id)
+      {nil, %DateTime{} = dt} ->
+        at = DateTime.truncate(dt, :second)
+        where(q, [dn, n], n.registered_at >= ^at)
+
+      {nil, _} ->
+        q
+
+      {id, _} ->
+        case SukhiFedi.Views.Ids.cursor(id) do
+          {:ok, since_id} -> where(q, [dn, n], n.id >= ^since_id)
+          {:unknown, _} -> SukhiFedi.Views.Ids.nothing(q)
+          :error -> q
+        end
     end
   end
 

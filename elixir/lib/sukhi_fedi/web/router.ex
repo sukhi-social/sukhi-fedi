@@ -757,8 +757,7 @@ defmodule SukhiFedi.Web.Router do
   end
 
   defp redirect_to_ap_object(conn, id_raw) do
-    with {id, ""} <- Integer.parse(id_raw || ""),
-         {:ok, ap_id} <- SukhiFedi.Addons.Deco.ap_id_for_post(id) do
+    with {:ok, ap_id} <- SukhiFedi.Addons.Deco.ap_id_for_post(id_raw) do
       conn
       |> put_resp_header("location", ap_id)
       |> send_resp(302, "")
@@ -791,8 +790,7 @@ defmodule SukhiFedi.Web.Router do
   end
 
   defp serve_post_markdown(conn, id_raw) do
-    with {id, ""} <- Integer.parse(id_raw || ""),
-         {:ok, post} <- SukhiFedi.Addons.Deco.get_post(id) do
+    with {:ok, post} <- SukhiFedi.Addons.Deco.get_post(id_raw) do
       conn
       |> put_resp_content_type("text/markdown")
       |> send_resp(200, render_post_markdown(post))

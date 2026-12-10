@@ -332,7 +332,7 @@ defmodule SukhiFedi.Integration.PullFederationTest do
       Puller.record(@peer, outcome)
 
       assert [{1, next_pull_at}] =
-               Repo.all(
+               SukhiFedi.AccountRepo.all(
                  from(h in "pull_hosts",
                    where: h.host == ^@peer,
                    select: {h.failures, type(h.next_pull_at, :naive_datetime_usec)}
@@ -342,7 +342,8 @@ defmodule SukhiFedi.Integration.PullFederationTest do
       assert NaiveDateTime.compare(next_pull_at, NaiveDateTime.utc_now()) == :gt
 
       Puller.record(@peer, {:ok, %{applied: 0, more: false}})
-      assert [0] = Repo.all(from(h in "pull_hosts", where: h.host == ^@peer, select: h.failures))
+      failures = from(h in "pull_hosts", where: h.host == ^@peer, select: h.failures)
+      assert [0] = SukhiFedi.AccountRepo.all(failures)
     end
 
     test "a malformed page is a failure, not a crash", %{mock_remote: bypass} do

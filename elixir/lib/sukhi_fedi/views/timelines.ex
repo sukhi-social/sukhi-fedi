@@ -146,31 +146,15 @@ defmodule SukhiFedi.Views.Timelines do
     |> Repo.all()
   end
 
-  @doc """
-  The place in a timeline an API ID names: the UUID it is or stands for. A record that is gone
-  (an undone boost) still names its place.
-  """
-  def cursor(api_id) do
-    case Ecto.Type.cast(Ecto.Hosi.UUIDv7, api_id) do
-      {:ok, id} ->
-        {:ok, id}
-
-      :error ->
-        case Ids.decode_s1(Ids.normalize(api_id)) do
-          {:ok, %{uuid: id}} -> {:ok, id}
-          :error -> :error
-        end
-    end
-  end
-
-  # the page after places given as API IDs; an ID that names no place gives an empty page
+  # the page after places given as API IDs (`Ids.cursor/1`); one that names no place gives an empty
+  # page
   defp paged(opts, page) do
     [:max_id, :since_id, :min_id]
     |> Enum.reduce_while(Map.new(opts), fn key, opts ->
-      case opts[key] && cursor(opts[key]) do
+      case opts[key] && Ids.cursor(opts[key]) do
         nil -> {:cont, opts}
         {:ok, place} -> {:cont, Map.put(opts, key, place)}
-        :error -> {:halt, :error}
+        _ -> {:halt, :error}
       end
     end)
     |> case do

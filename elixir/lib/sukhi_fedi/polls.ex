@@ -241,17 +241,12 @@ defmodule SukhiFedi.Polls do
 
       multi =
         Enum.reduce(option_ids, base, fn opt_id, acc ->
-          Multi.insert(
-            acc,
-            {:vote, opt_id},
-            PollVote.changeset(%PollVote{}, %{
-              account_id: account_id,
-              poll_id: pid,
-              option_id: opt_id
-            }),
-            on_conflict: :nothing,
-            conflict_target: [:account_id, :poll_id, :option_id]
-          )
+          Multi.run(acc, {:vote, opt_id}, fn _repo, _ ->
+            %PollVote{}
+            |> PollVote.changeset(%{account_id: account_id, poll_id: pid, option_id: opt_id})
+            |> SukhiFedi.Views.Upsert.put([:account_id, :poll_id, :option_id], :nothing)
+            |> SukhiFedi.Views.Upsert.ok()
+          end)
         end)
         |> maybe_enqueue_ballots(poll, account_id, option_ids)
 
@@ -259,7 +254,7 @@ defmodule SukhiFedi.Polls do
         {:ok, _} ->
           :ok
 
-        # Re-votes land in `on_conflict: :nothing` and still commit, so
+        # A re-vote finds the vote already there and still commits, so
         # an error here is a real failure — the poll/option vanished
         # under us. Don't report a vote that wasn't recorded.
         {:error, _op, _value, _changes} ->

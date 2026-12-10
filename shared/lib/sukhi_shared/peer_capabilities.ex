@@ -98,7 +98,10 @@ defmodule SukhiShared.PeerCapabilities do
 
     case current do
       nil ->
-        repo.insert_all(PeerCapability, [row], on_conflict: :nothing, conflict_target: [:host])
+        repo.insert_all(PeerCapability, [Map.put(row, :id, new_id())],
+          on_conflict: :nothing,
+          conflict_target: [:host]
+        )
 
       {^hrefs, old_seen, ^notify, ^stream} ->
         if NaiveDateTime.diff(seen_at, old_seen) > 3600, do: update(repo, row)
@@ -162,4 +165,7 @@ defmodule SukhiShared.PeerCapabilities do
   end
 
   def host_of(_), do: nil
+
+  # `insert_all` does not make the UUIDv7 key the schema autogenerates on `insert`.
+  defp new_id, do: Ecto.UUID.generate(version: 7, precision: :monotonic)
 end

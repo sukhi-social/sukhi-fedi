@@ -146,7 +146,7 @@ defmodule SukhiShared.PullStats do
   defp add_stat(repo, bucket, kind, n, sum, max) do
     repo.insert_all(
       PullStat,
-      [%{bucket: bucket, kind: kind, n: 0, sum_ms: 0, max_ms: 0}],
+      [%{id: new_id(), bucket: bucket, kind: kind, n: 0, sum_ms: 0, max_ms: 0}],
       on_conflict: :nothing,
       conflict_target: [:bucket, :kind]
     )
@@ -168,7 +168,7 @@ defmodule SukhiShared.PullStats do
   defp add_peer_stat(repo, host, kind, n, at) do
     repo.insert_all(
       PullPeerStat,
-      [%{host: host, kind: kind, n: 0, last_at: at}],
+      [%{id: new_id(), host: host, kind: kind, n: 0, last_at: at}],
       on_conflict: :nothing,
       conflict_target: [:host, :kind]
     )
@@ -210,4 +210,7 @@ defmodule SukhiShared.PullStats do
   end
 
   def handle_info(_, state), do: {:noreply, state}
+
+  # `insert_all` does not make the UUIDv7 key the schema autogenerates on `insert`.
+  defp new_id, do: Ecto.UUID.generate(version: 7, precision: :monotonic)
 end

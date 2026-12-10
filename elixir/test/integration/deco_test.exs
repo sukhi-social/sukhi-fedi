@@ -593,7 +593,7 @@ defmodule SukhiFedi.Integration.DecoTest do
       {:ok, reply} = Deco.reply(replier, post.id, %{"status" => "うんうん"})
 
       [notif] = SukhiFedi.Notifications.list(poster.id, [])
-      assert notif.type == "mention"
+      assert notif.kind == "mention"
       assert notif.from_account_id == replier.id
       assert notif.note_id == reply.id
     end
@@ -990,20 +990,25 @@ defmodule SukhiFedi.Integration.DecoTest do
     end
 
     test "時刻で切れる ── 「今日」の境目は読む人の時計", %{author: author, talk: talk} do
-      {:ok, _old} = Deco.post(author, talk.slug, %{"status" => "きのう"})
-      # 境目は投稿そのものの時刻から取る。id を打つのは store の
-      # `clock_timestamp()` なので、こちらの `DateTime.utc_now()` と
-      # 突き合わせると、二つの時計のズレを測るテストになってしまう。
-      Process.sleep(10)
+      {:ok, old} = Deco.post(author, talk.slug, %{"status" => "きのう"})
+      # 境目は投稿そのものの時刻(記録された時刻、秒まで)から取る。こちらの
+      # `DateTime.utc_now()` と突き合わせると、二つの時計のズレを測るテストに
+      # なってしまう。秒で切るので、二つの投稿は別の秒に置く。
+      Process.sleep(1_100)
       {:ok, fresh} = Deco.post(author, talk.slug, %{"status" => "きょう"})
-      cut = SukhiFedi.Store.Ids.to_datetime(fresh.id)
+      cut = SukhiFedi.Repo.get!(SukhiFedi.Views.Note, fresh.id).registered_at
 
       assert {:ok, [row]} = Deco.list_flow(talk.slug, since: cut)
       assert row.id == fresh.id
 
       # id で言われたらそちらが具体的なので、そちらを採る。
-      assert {:ok, both} = Deco.list_flow(talk.slug, since: cut, since_id: 0)
+      assert {:ok, both} = Deco.list_flow(talk.slug, since: cut, since_id: old.id)
       assert length(both) == 2
+
+      # どの記録も持ったことのない id は、何にも当たらない(store は順の比較に受けない)
+      never = SukhiFedi.Views.Ids.first_at(~U[2000-01-01 00:00:00Z])
+      assert {:ok, []} = Deco.list_flow(talk.slug, since_id: never)
+      assert {:ok, []} = Deco.list_flow(talk.slug, before_id: never)
     end
 
     test "反応も乗る", %{author: author, talk: talk} do

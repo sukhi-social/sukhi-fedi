@@ -49,7 +49,7 @@ defmodule SukhiDelivery.PullFederation.Peers do
   end
 
   defp ensure(host) do
-    QueueRepo.insert_all(PullPeer, [%{host: host}],
+    QueueRepo.insert_all(PullPeer, [%{id: new_id(), host: host}],
       on_conflict: :nothing,
       conflict_target: [:host]
     )
@@ -63,4 +63,7 @@ defmodule SukhiDelivery.PullFederation.Peers do
   end
 
   defp now, do: DateTime.utc_now() |> DateTime.to_naive()
+
+  # `insert_all` does not make the UUIDv7 key the schema autogenerates on `insert`.
+  defp new_id, do: Ecto.UUID.generate(version: 7, precision: :monotonic)
 end

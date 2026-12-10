@@ -26,7 +26,7 @@ defmodule SukhiFedi.Lists do
   import Ecto.Query
 
   alias SukhiFedi.{Accounts, AccountRepo, Repo}
-  alias SukhiFedi.Notes.{Ids, Parts}
+  alias SukhiFedi.Notes.Parts
   alias SukhiFedi.Schema.Account
   alias SukhiFedi.Views.{List, Note}
 
@@ -296,16 +296,8 @@ defmodule SukhiFedi.Lists do
 
   defp maybe_hide_sensitive(q, _), do: q
 
-  # A cursor is a note id (a UUIDv7, so id order is time order); one that
-  # isn't one is no cursor.
-  defp maybe_max_id(q, v), do: cursor(q, v, fn q, id -> where(q, [n], n.id < ^id) end)
-  defp maybe_since_id(q, v), do: cursor(q, v, fn q, id -> where(q, [n], n.id > ^id) end)
-  defp maybe_min_id(q, v), do: cursor(q, v, fn q, id -> where(q, [n], n.id > ^id) end)
-
-  defp cursor(q, v, fun) do
-    case Ids.parse_id(v) do
-      nil -> q
-      id -> fun.(q, id)
-    end
-  end
+  # A cursor is a note id (a UUIDv7, so id order is time order), read in one place.
+  defp maybe_max_id(q, v), do: SukhiFedi.Views.Ids.after_cursor(q, :lt, v)
+  defp maybe_since_id(q, v), do: SukhiFedi.Views.Ids.after_cursor(q, :gt, v)
+  defp maybe_min_id(q, v), do: SukhiFedi.Views.Ids.after_cursor(q, :gt, v)
 end

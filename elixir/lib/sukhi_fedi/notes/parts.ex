@@ -28,12 +28,15 @@ defmodule SukhiFedi.Notes.Parts do
 
   defp put(:media, notes) do
     media =
-      case notes |> Enum.flat_map(& &1.media_ids) |> Enum.uniq() do
+      # no media is no fact in the store: it reads back as nil
+      case notes |> Enum.flat_map(&(&1.media_ids || [])) |> Enum.uniq() do
         [] -> %{}
         ids -> from(m in Media, where: m.id in ^ids) |> Repo.all() |> Map.new(&{&1.id, &1})
       end
 
-    Enum.map(notes, fn n -> %{n | media: Enum.flat_map(n.media_ids, &List.wrap(media[&1]))} end)
+    Enum.map(notes, fn n ->
+      %{n | media: Enum.flat_map(n.media_ids || [], &List.wrap(media[&1]))}
+    end)
   end
 
   defp put(:poll, notes) do

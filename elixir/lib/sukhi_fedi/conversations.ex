@@ -21,7 +21,7 @@ defmodule SukhiFedi.Conversations do
 
   import Ecto.Query
 
-  alias SukhiFedi.Notes.{Ids, Parts, Read}
+  alias SukhiFedi.Notes.{Parts, Read}
   alias SukhiFedi.{Accounts, Repo}
   alias SukhiFedi.Views.{ConversationParticipant, Note}
 
@@ -276,21 +276,9 @@ defmodule SukhiFedi.Conversations do
 
   defp participant(account), do: Map.take(account, @participant_fields)
 
-  # A cursor is a note id (a UUIDv7, so id order is time order); one that
-  # isn't one is no cursor.
-  defp maybe_max_id(q, v) do
-    case Ids.parse_id(v) do
-      nil -> q
-      id -> where(q, [n], n.id < ^id)
-    end
-  end
-
-  defp maybe_since_id(q, v) do
-    case Ids.parse_id(v) do
-      nil -> q
-      id -> where(q, [n], n.id > ^id)
-    end
-  end
+  # A cursor is a note id (a UUIDv7, so id order is time order), read in one place.
+  defp maybe_max_id(q, v), do: SukhiFedi.Views.Ids.after_cursor(q, :lt, v)
+  defp maybe_since_id(q, v), do: SukhiFedi.Views.Ids.after_cursor(q, :gt, v)
 
   # Clips の「全文検索」。件数の小さい単一会話が相手なので、GIN index も
   # 形態素解析も要らない ── ILIKE の部分一致で足りる(サイト全体の全文検索は

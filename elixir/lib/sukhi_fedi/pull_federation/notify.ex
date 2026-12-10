@@ -127,7 +127,7 @@ defmodule SukhiFedi.PullFederation.Notify do
       AccountRepo.insert_all(
         PullPending,
         Enum.map(keep, fn {uri, seq} ->
-          %{host: origin, actor_uri: uri, head: seq, received_at: at}
+          %{id: new_id(), host: origin, actor_uri: uri, head: seq, received_at: at}
         end),
         on_conflict: :nothing,
         conflict_target: [:host, :actor_uri]
@@ -156,4 +156,7 @@ defmodule SukhiFedi.PullFederation.Notify do
     )
     |> AccountRepo.all()
   end
+
+  # `insert_all` does not make the UUIDv7 key the schema autogenerates on `insert`.
+  defp new_id, do: Ecto.UUID.generate(version: 7, precision: :monotonic)
 end

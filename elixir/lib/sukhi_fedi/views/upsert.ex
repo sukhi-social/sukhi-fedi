@@ -1,0 +1,73 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+defmodule SukhiFedi.Views.Upsert do
+  @moduledoc """
+  Write a record unless one with the same unique fields is already there; the one place that
+  does it.
+
+  `Repo.insert(…, on_conflict: …)` cannot: a view's changeset gives the record its id, and
+  ecto_hosi's `on_conflict` acts only on the record that has that id, so a conflict with another
+  record raises. Here the record is looked up first, by `by` (a unique key of its view; a nil
+  value matches an absent fact), and then written or left.
+
+  * `{:ok, record}` — written now, or `{:replace, fields}` copied those fields onto the one there
+  * `{:exists, record}` — `:nothing`, and one was there (the caller says what that means)
+  * `{:error, changeset}`
+
+  Two writers at once: the later insert fails its unique constraint, and the record the earlier
+  one wrote is looked up and handled the same way.
+  """
+
+  import Ecto.Query
+
+  alias Ecto.Changeset
+  alias SukhiFedi.Repo
+
+  @spec put(Changeset.t(), [atom()], :nothing | {:replace, [atom()]}) ::
+          {:ok, struct()} | {:exists, struct()} | {:error, Changeset.t()}
+  def put(%Changeset{} = changeset, by, on_found) when is_list(by) do
+    case find(changeset, by) do
+      nil ->
+        case Repo.insert(changeset) do
+          {:error, %Changeset{} = failed} = error ->
+            case unique_error?(failed) && find(changeset, by) do
+              found when is_struct(found) -> on_found(found, changeset, on_found)
+              _ -> error
+            end
+
+          written ->
+            written
+        end
+
+      found ->
+        on_found(found, changeset, on_found)
+    end
+  end
+
+  @doc "For a caller to whom a record already there is as good as one just written."
+  @spec ok({:ok | :exists, struct()} | {:error, Changeset.t()}) ::
+          {:ok, struct()} | {:error, Changeset.t()}
+  def ok({:exists, record}), do: {:ok, record}
+  def ok(result), do: result
+
+  defp on_found(found, _changeset, :nothing), do: {:exists, found}
+
+  defp on_found(found, changeset, {:replace, fields}) do
+    changes = Map.new(fields, &{&1, Changeset.get_field(changeset, &1)})
+    found |> Changeset.change(changes) |> Repo.update()
+  end
+
+  defp find(%Changeset{data: %schema{}} = changeset, by) do
+    by
+    |> Enum.reduce(from(r in schema), fn key, query ->
+      case Changeset.get_field(changeset, key) do
+        nil -> where(query, [r], is_nil(field(r, ^key)))
+        value -> where(query, [r], field(r, ^key) == ^value)
+      end
+    end)
+    |> limit(1)
+    |> Repo.one()
+  end
+
+  defp unique_error?(%Changeset{errors: errors}),
+    do: Enum.any?(errors, fn {_, {_, opts}} -> opts[:constraint] == :unique end)
+end

@@ -14,7 +14,8 @@ defmodule SukhiFedi.Addons.PinnedNotes do
   def pin(account_id, note_id) do
     %Pin{}
     |> Pin.changeset(%{account_id: account_id, note_id: note_id})
-    |> Repo.insert(on_conflict: :nothing)
+    |> SukhiFedi.Views.Upsert.put([:account_id, :note_id], :nothing)
+    |> SukhiFedi.Views.Upsert.ok()
   end
 
   def unpin(account_id, note_id) do

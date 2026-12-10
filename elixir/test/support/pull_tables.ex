@@ -54,7 +54,13 @@ defmodule SukhiFedi.PullTables do
 
   def put_pending(host, actor_uri, head) do
     AccountRepo.insert_all("pull_pending", [
-      %{host: host, actor_uri: actor_uri, head: head, received_at: NaiveDateTime.utc_now()}
+      %{
+        id: id(),
+        host: host,
+        actor_uri: actor_uri,
+        head: head,
+        received_at: NaiveDateTime.utc_now()
+      }
     ])
 
     :ok
@@ -71,7 +77,13 @@ defmodule SukhiFedi.PullTables do
 
   def put_cursor(actor_uri, host, seq) do
     AccountRepo.insert_all("pull_cursors", [
-      %{actor_uri: actor_uri, host: host, seq: seq, updated_at: NaiveDateTime.utc_now()}
+      %{
+        id: id(),
+        actor_uri: actor_uri,
+        host: host,
+        seq: seq,
+        updated_at: NaiveDateTime.utc_now()
+      }
     ])
 
     :ok
@@ -83,12 +95,26 @@ defmodule SukhiFedi.PullTables do
   def put_host(host, failures),
     do:
       AccountRepo.insert_all("pull_hosts", [
-        %{host: host, next_pull_at: NaiveDateTime.utc_now(), failures: failures}
+        %{
+          id: id(),
+          host: host,
+          next_pull_at: NaiveDateTime.utc_now(),
+          failures: failures
+        }
       ])
 
   def put_peer(host, failures, last_error) do
     AccountRepo.insert_all("pull_peers", [
-      %{host: host, failures: failures, last_error: last_error, notified_at: NaiveDateTime.utc_now()}
+      %{
+        id: id(),
+        host: host,
+        failures: failures,
+        last_error: last_error,
+        notified_at: NaiveDateTime.utc_now()
+      }
     ])
   end
+
+  # By table name there is no schema to make the UUIDv7 key: the raw 16 bytes.
+  defp id, do: Ecto.UUID.bingenerate(version: 7, precision: :monotonic)
 end

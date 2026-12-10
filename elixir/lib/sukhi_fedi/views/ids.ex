@@ -6,6 +6,8 @@ defmodule SukhiFedi.Views.Ids do
   reversible, `sukhi_id_s1_section_draft.md`).
   """
 
+  import Ecto.Query, only: [where: 3]
+
   @alphabet ~c"0123456789abcdefghjkmnpqrstvwxyz"
   @digits Map.new(Enum.with_index(@alphabet))
   @day_ms 86_400_000
@@ -79,10 +81,73 @@ defmodule SukhiFedi.Views.Ids do
     id
   end
 
-  @doc "The least ID at `at`: no UUIDv7 made at or after `at` sorts below it. A bound, not an id."
+  @doc """
+  The least UUIDv7 at `at`: none made at or after `at` sorts below it. A bound, not a record's id;
+  it keeps the version and variant bits, so it casts as a UUIDv7.
+  """
   def first_at(%DateTime{} = at) do
-    {:ok, id} = Ecto.UUID.load(<<DateTime.to_unix(at, :millisecond)::48, 0::80>>)
+    ms = DateTime.to_unix(at, :millisecond)
+    {:ok, id} = Ecto.UUID.load(<<ms::48, 7::4, 0::12, 2::2, 0::62>>)
     id
+  end
+
+  @doc """
+  The place a page starts after, given as an API ID (the UUID, or its `s1k` form). The one place
+  a cursor from outside is read.
+
+    * `{:ok, id}` – a record has the id, or had it (a deleted note, an undone boost)
+    * `{:unknown, id}` – no record ever had it. hosigraph refuses such an id in an ordering
+      comparison, so it must not reach one; a page after it is empty
+    * `:error` – not an ID
+  """
+  def cursor(nil), do: :error
+
+  def cursor(api_id) do
+    with {:ok, id} <- parse_cursor(api_id) do
+      if held?(id), do: {:ok, id}, else: {:unknown, id}
+    end
+  end
+
+  # ecto_hosi's own question before an insert with a given id: does a record have it, or had it
+  # (a delete keeps the id taken until an erase). `Repo.facts/1` cannot tell: a record deleted
+  # outright, like an undone boost, has no facts left.
+  defp held?(id) do
+    meta = Ecto.Hosi.RepoApi.meta(SukhiFedi.Repo)
+    Ecto.Hosi.Backend.taken?(meta, Ecto.Hosi.RepoApi.entity_id(meta, id, "Views.Ids.cursor/1"))
+  end
+
+  @doc """
+  `query` past a cursor from outside: its records whose `field` (the first binding's) is `:lt`,
+  `:gt` or `:gte` the place `api_id` names. Not an ID: no cursor. An ID no record ever had: no
+  records, by a condition that does not carry it (hosigraph refuses it in any condition but a
+  lone `id ==`).
+  """
+  def after_cursor(query, op, api_id, field \\ :id) do
+    case cursor(api_id) do
+      {:ok, id} -> compare(query, op, field, id)
+      {:unknown, _} -> nothing(query)
+      :error -> query
+    end
+  end
+
+  @doc "`query` with no records left: what a cursor no record ever had leaves."
+  def nothing(query), do: where(query, [r], r.id in ^[])
+
+  defp compare(query, :lt, field, id), do: where(query, [r], field(r, ^field) < ^id)
+  defp compare(query, :gt, field, id), do: where(query, [r], field(r, ^field) > ^id)
+  defp compare(query, :gte, field, id), do: where(query, [r], field(r, ^field) >= ^id)
+
+  defp parse_cursor(api_id) do
+    case Ecto.Type.cast(Ecto.Hosi.UUIDv7, api_id) do
+      {:ok, id} ->
+        {:ok, id}
+
+      :error ->
+        case decode_s1(normalize(api_id)) do
+          {:ok, %{uuid: id}} -> {:ok, id}
+          :error -> :error
+        end
+    end
   end
 
   @doc "A queried ID as it is searched (draft section 2.6). Only `s1k` is changed."

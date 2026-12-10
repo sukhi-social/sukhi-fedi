@@ -132,7 +132,7 @@ defmodule SukhiFedi.AP.Instructions.Follows do
         followee_id: followee_id,
         state: "accepted"
       })
-      |> Repo.insert(on_conflict: :nothing)
+      |> SukhiFedi.Views.Upsert.put([:follower_uri, :followee_id], :nothing)
 
       Notifications.create(%{
         account_id: followee_id,

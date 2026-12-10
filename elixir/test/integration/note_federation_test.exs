@@ -121,7 +121,7 @@ defmodule SukhiFedi.Integration.NoteFederationTest do
                })
 
       note = Repo.get_by(Note, ap_id: note_uri)
-      assert DateTime.compare(note.created_at, ~U[2021-03-14 09:26:53Z]) == :eq
+      assert DateTime.compare(note.published_at, ~U[2021-03-14 09:26:53Z]) == :eq
     end
 
     test "Create(Note) without published falls back to insert time" do
@@ -146,7 +146,7 @@ defmodule SukhiFedi.Integration.NoteFederationTest do
                })
 
       note = Repo.get_by(Note, ap_id: note_uri)
-      assert DateTime.compare(note.created_at, before) == :gt
+      assert DateTime.compare(note.published_at, before) == :gt
     end
   end
 

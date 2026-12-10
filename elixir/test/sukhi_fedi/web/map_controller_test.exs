@@ -84,8 +84,9 @@ defmodule SukhiFedi.Web.MapControllerTest do
     # delivery_receipts は delivery アプリの表なので schemaless で植える。
     now = NaiveDateTime.utc_now()
 
-    Repo.insert_all("delivery_receipts", [
+    SukhiFedi.AccountRepo.insert_all(SukhiFedi.Schema.DeliveryReceipt, [
       %{
+        id: Ecto.UUID.generate(),
         activity_id: "https://sukhi.test/activities/map-1",
         inbox_url: "https://remote.example/inbox",
         status: "delivered",
@@ -94,6 +95,7 @@ defmodule SukhiFedi.Web.MapControllerTest do
       },
       # failed は数えない
       %{
+        id: Ecto.UUID.generate(),
         activity_id: "https://sukhi.test/activities/map-2",
         inbox_url: "https://remote.example/inbox",
         status: "failed",

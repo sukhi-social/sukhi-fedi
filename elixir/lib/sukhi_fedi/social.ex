@@ -435,16 +435,21 @@ defmodule SukhiFedi.Social do
     else
       actor_uri = local_actor_uri(viewer)
 
+      # The store refuses a reference to an id it does not hold: it is asked only about the ids
+      # that are accounts. The answer still has one entry per requested id.
+      uri_pairs = load_target_uris(target_ids)
+      known_ids = Enum.map(uri_pairs, fn {id, _uri} -> id end)
+
       following_set =
         from(f in Follow,
-          where: f.follower_uri == ^actor_uri and f.followee_id in ^target_ids,
+          where: f.follower_uri == ^actor_uri and f.followee_id in ^known_ids,
           select: {f.followee_id, f.state}
         )
         |> Repo.all()
         |> Map.new()
 
       followed_by_set =
-        case load_target_uris(target_ids) do
+        case uri_pairs do
           [] ->
             MapSet.new()
 
@@ -469,7 +474,7 @@ defmodule SukhiFedi.Social do
       # effect (the block POST response renders this very map).
       blocking_set = MapSet.new(Moderation.blocked_target_ids(viewer.id))
       muting_set = MapSet.new(Moderation.muted_target_ids(viewer.id))
-      blocked_by_block_set = MapSet.new(Moderation.blocked_by_ids(viewer.id, target_ids))
+      blocked_by_block_set = MapSet.new(Moderation.blocked_by_ids(viewer.id, known_ids))
 
       blocked_domains =
         from(a in Account, where: a.id in ^target_ids and not is_nil(a.domain), select: a.domain)
@@ -485,12 +490,12 @@ defmodule SukhiFedi.Social do
 
       # The viewer's private memo about each target (local-only, never
       # federated). One query, id-keyed, so the render stays a map lookup.
-      note_map = account_notes_for(viewer.id, target_ids)
+      note_map = account_notes_for(viewer.id, known_ids)
 
       # Group membership beside following: one query for the whole batch.
       membership_set =
         from(m in GroupMembership,
-          where: m.member_id == ^viewer.id and m.group_id in ^target_ids,
+          where: m.member_id == ^viewer.id and m.group_id in ^known_ids,
           select: {m.group_id, m.state}
         )
         |> Repo.all()
@@ -542,10 +547,7 @@ defmodule SukhiFedi.Social do
         target_id: target_id,
         comment: comment
       })
-      |> Repo.insert(
-        on_conflict: {:replace, [:comment]},
-        conflict_target: [:account_id, :target_id]
-      )
+      |> SukhiFedi.Views.Upsert.put([:account_id, :target_id], {:replace, [:comment]})
     else
       {:error, :not_found}
     end

@@ -228,7 +228,7 @@ defmodule SukhiFedi.PullFederation.Pull do
     for {uri, seq} <- reached do
       AccountRepo.insert_all(
         PullCursor,
-        [%{actor_uri: uri, host: host, seq: seq, updated_at: now}],
+        [%{id: new_id(), actor_uri: uri, host: host, seq: seq, updated_at: now}],
         on_conflict: :nothing,
         conflict_target: [:actor_uri]
       )
@@ -278,4 +278,7 @@ defmodule SukhiFedi.PullFederation.Pull do
       _ -> 5
     end
   end
+
+  # `insert_all` does not make the UUIDv7 key the schema autogenerates on `insert`.
+  defp new_id, do: Ecto.UUID.generate(version: 7, precision: :monotonic)
 end

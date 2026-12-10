@@ -351,7 +351,7 @@ defmodule SukhiFedi.Notes.Interactions do
       _ =
         %Bookmark{}
         |> Bookmark.changeset(%{account_id: account_id, note_id: note.id})
-        |> Repo.insert(on_conflict: :nothing)
+        |> SukhiFedi.Views.Upsert.put([:account_id, :note_id], :nothing)
 
       {:ok, note}
     end)

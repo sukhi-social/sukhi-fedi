@@ -89,10 +89,7 @@ defmodule SukhiFedi.AP.Instructions.DMs do
         account_id: account.id,
         unread: true
       })
-      |> Repo.insert(
-        on_conflict: [set: [unread: true]],
-        conflict_target: [:conversation_ap_id, :account_id]
-      )
+      |> SukhiFedi.Views.Upsert.put([:conversation_ap_id, :account_id], {:replace, [:unread]})
     end
   end
 
@@ -122,10 +119,7 @@ defmodule SukhiFedi.AP.Instructions.DMs do
       account_id: account_id,
       unread: false
     })
-    |> Repo.insert(
-      on_conflict: [set: [unread: false]],
-      conflict_target: [:conversation_ap_id, :account_id]
-    )
+    |> SukhiFedi.Views.Upsert.put([:conversation_ap_id, :account_id], {:replace, [:unread]})
   end
 
   defp record_sender_participant(_, _), do: :ok

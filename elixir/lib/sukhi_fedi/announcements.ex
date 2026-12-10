@@ -77,7 +77,7 @@ defmodule SukhiFedi.Announcements do
     with {:ok, ann} <- fetch_active(viewer_id, id) do
       %AnnouncementDismissal{}
       |> AnnouncementDismissal.changeset(%{announcement_id: ann.id, account_id: viewer_id})
-      |> Repo.insert(on_conflict: :nothing, conflict_target: [:announcement_id, :account_id])
+      |> SukhiFedi.Views.Upsert.put([:announcement_id, :account_id], :nothing)
 
       :ok
     end

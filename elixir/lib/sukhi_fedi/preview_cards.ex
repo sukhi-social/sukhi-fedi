@@ -100,9 +100,9 @@ defmodule SukhiFedi.PreviewCards do
 
         note
         |> PreviewCard.for_note(attrs)
-        |> Repo.insert(
-          on_conflict: {:replace, [:url, :title, :description, :image, :kind, :provider_name]},
-          conflict_target: :note_id
+        |> SukhiFedi.Views.Upsert.put(
+          [:note_id],
+          {:replace, [:url, :title, :description, :image, :kind, :provider_name]}
         )
     end
   end

@@ -93,19 +93,14 @@ defmodule SukhiFedi.Integration.SelfCleanupTest do
       assert ev.payload["account_id"] == a.id
     end
 
-    test "note row is gone after execute (note_media cascades with it)" do
+    test "note row is gone after execute" do
       a = create_account!("cleanup_media")
       {:ok, note} = Notes.create_status(a, %{"status" => "gone row", "visibility" => "public"})
       note_id = note.id
 
       assert %{mode: :execute, affected: 1} = SelfCleanup.run(a.id, :execute)
 
-      # The note row itself is deleted; note_media rows cascade-delete with it.
       assert Repo.get(Note, note_id) == nil
-
-      assert Repo.one(
-               from nm in "note_media", where: nm.note_id == ^note_id, select: nm.note_id
-             ) == nil
     end
 
     test "a deleted note is absent from home and public" do
@@ -184,6 +179,6 @@ defmodule SukhiFedi.Integration.SelfCleanupTest do
 
   defp backdate!(%Note{id: id}, days) do
     past = DateTime.utc_now() |> DateTime.add(-days * 86_400, :second) |> DateTime.truncate(:second)
-    Repo.update_all(from(n in Note, where: n.id == ^id), set: [created_at: past])
+    Repo.update_all(from(n in Note, where: n.id == ^id), set: [registered_at: past])
   end
 end

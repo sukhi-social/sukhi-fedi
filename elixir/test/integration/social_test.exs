@@ -122,6 +122,11 @@ defmodule SukhiFedi.Integration.SocialTest do
       potato = create_account!("potato_unres")
       ghost = "https://gone.example/users/ghost"
       insert_view!(%Follow{follower_uri: ghost, followee_id: potato.id, state: "accepted"})
+      # a follow always has its follower's account; that account's actor URI can move after
+      ghost
+      |> SukhiFedi.Accounts.by_actor_uri()
+      |> Ecto.Changeset.change(actor_uri: "https://gone.example/users/moved")
+      |> SukhiFedi.AccountRepo.update!()
 
       assert [%{actor_uri: ^ghost} = item] = Social.list_followers(potato.id)
       refute Map.has_key?(item, :id)

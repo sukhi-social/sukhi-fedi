@@ -53,7 +53,7 @@ defmodule SukhiFedi.Tags do
         select: n.tags
       )
       |> Repo.all()
-      |> List.flatten()
+      |> Enum.flat_map(&(&1 || []))
       |> Enum.uniq()
       |> Enum.filter(&String.starts_with?(&1, norm))
       |> Enum.sort_by(&{String.length(&1), &1})

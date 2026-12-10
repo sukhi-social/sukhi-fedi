@@ -190,7 +190,7 @@ defmodule SukhiFedi.PullFederation.Puller do
   defp ensure_host(host) do
     AccountRepo.insert_all(
       PullHost,
-      [%{host: host, next_pull_at: NaiveDateTime.utc_now(), failures: 0}],
+      [%{id: new_id(), host: host, next_pull_at: NaiveDateTime.utc_now(), failures: 0}],
       on_conflict: :nothing,
       conflict_target: [:host]
     )
@@ -205,4 +205,7 @@ defmodule SukhiFedi.PullFederation.Puller do
 
   @doc false
   def pending_count, do: length(Notify.pending_hosts(10_000))
+
+  # `insert_all` does not make the UUIDv7 key the schema autogenerates on `insert`.
+  defp new_id, do: Ecto.UUID.generate(version: 7, precision: :monotonic)
 end

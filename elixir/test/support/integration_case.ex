@@ -59,7 +59,10 @@ defmodule SukhiFedi.IntegrationCase do
     SukhiFedi.AccountRepo.query!("""
     TRUNCATE accounts, join_applications, outbox, admin_audits,
              suspension_notices, suspension_pending, suspension_evidence, suspension_cutoffs,
-             suspension_ignores
+             suspension_ignores,
+             announcements, delivery_receipts, maintenance_runs, metric_samples,
+             peer_capabilities, pull_cursors, pull_hosts, pull_peer_stats, pull_peers,
+             pull_pending, pull_stats
     CASCADE
     """)
   end
@@ -109,8 +112,34 @@ defmodule SukhiFedi.IntegrationCase do
   """
   def insert_view!(%SukhiFedi.Views.Note{} = note), do: insert_note!(note)
 
+  # A follow is owned by its follower's account (`follower_id`); a test that names the follower
+  # by URI alone gets that account: the local one, a known remote one, or a new remote one.
+  def insert_view!(%SukhiFedi.Views.Follow{follower_id: nil, follower_uri: uri} = follow)
+      when is_binary(uri),
+      do: insert_view!(%{follow | follower_id: account_id_for_uri!(uri)})
+
   def insert_view!(%mod{} = record),
     do: mod |> struct() |> mod.changeset(set_fields(record)) |> SukhiFedi.Repo.insert!()
+
+  defp account_id_for_uri!(uri) do
+    with nil <- SukhiFedi.AP.Instructions.Resolve.local_account_id_from_uri(uri),
+         nil <- SukhiFedi.Accounts.by_actor_uri(uri) do
+      %URI{host: host, path: path} = URI.parse(uri)
+      username = path |> String.split("/", trim: true) |> List.last()
+
+      insert_account!(%SukhiFedi.Schema.Account{
+        username: username,
+        display_name: username,
+        summary: "",
+        domain: host,
+        actor_uri: uri,
+        inbox_url: uri <> "/inbox"
+      }).id
+    else
+      %{id: id} -> id
+      id -> id
+    end
+  end
 
   defp set_fields(record) do
     record

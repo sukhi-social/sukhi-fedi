@@ -142,8 +142,6 @@ defmodule SukhiFedi.Integration.NotesTest do
 
       {:ok, parent} = Notes.create_status(a, %{"status" => "first", "visibility" => "public"})
 
-      _ = update_ap_id(parent, "https://x.example/notes/parent_42")
-
       {:ok, child} =
         Notes.create_status(a, %{
           "status" => "reply",
@@ -153,15 +151,14 @@ defmodule SukhiFedi.Integration.NotesTest do
         })
 
       assert child.cw == "cw text"
-      assert child.in_reply_to_ap_id == "https://x.example/notes/parent_42"
+      assert child.in_reply_to_ap_id == Repo.get(Note, parent.id).ap_id
     end
 
     test "reply to a LOCAL parent stores the parent's synthesized ap_id" do
       a = create_account!("alice_local_reply")
 
-      # Parent is local: its `ap_id` is NULL (left as the schema default).
+      # A local note is given its ap_id when it is written.
       {:ok, parent} = Notes.create_status(a, %{"status" => "first", "visibility" => "public"})
-      assert is_nil(parent.ap_id)
 
       {:ok, child} =
         Notes.create_status(a, %{
@@ -173,7 +170,8 @@ defmodule SukhiFedi.Integration.NotesTest do
       expected =
         "https://#{SukhiFedi.Config.domain!()}/users/#{a.username}/notes/#{parent.id}"
 
-      # Not NULL — otherwise a local→local reply has no threading link.
+      assert parent.ap_id == expected
+      # the local→local reply's threading link
       assert child.in_reply_to_ap_id == expected
       # …and the Mastodon Status view resolves it back to the parent.
       assert child.in_reply_to_id == parent.id
@@ -318,7 +316,7 @@ defmodule SukhiFedi.Integration.NotesTest do
                  "media_ids" => [to_string(m.id)]
                })
 
-      reloaded = Repo.preload(Repo.get!(Note, note.id), :media)
+      reloaded = SukhiFedi.Notes.Parts.load(Repo.get!(Note, note.id), [:media])
       assert Enum.map(reloaded.media, & &1.id) == [m.id]
     end
 
@@ -433,17 +431,12 @@ defmodule SukhiFedi.Integration.NotesTest do
       a = create_account!("alice_ctx")
 
       {:ok, root} = Notes.create_status(a, %{"status" => "root"})
-      _ = update_ap_id(root, "https://x.example/notes/root")
 
       {:ok, mid} =
         Notes.create_status(a, %{"status" => "mid", "in_reply_to_id" => to_string(root.id)})
 
-      _ = update_ap_id(mid, "https://x.example/notes/mid")
-
       {:ok, leaf} =
         Notes.create_status(a, %{"status" => "leaf", "in_reply_to_id" => to_string(mid.id)})
-
-      _ = update_ap_id(leaf, "https://x.example/notes/leaf")
 
       assert {:ok, %{ancestors: ancestors, descendants: descendants}} = Notes.context(mid.id)
 
@@ -975,9 +968,6 @@ defmodule SukhiFedi.Integration.NotesTest do
     end
   end
 
-  defp update_ap_id(%Note{id: id}, ap_id) do
-    Repo.update_all(from(n in Note, where: n.id == ^id), set: [ap_id: ap_id])
-  end
   describe "mention notifications for locally-written notes" do
     # These did not exist. `mention` rows were only ever created in
     # `AP.Instructions.Mirror` — the path a note takes coming in *from

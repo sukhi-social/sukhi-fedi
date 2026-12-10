@@ -168,24 +168,10 @@ defmodule SukhiFedi.CustomEmojis do
   # so it has its own rule on shortcode where domain is nil
   # (emojis_shortcode_index), and conflicts on that instead. A fragment is
   # read as it is, so it names the attributes (`emoji/shortcode`), not the fields.
-  defp upsert(%{domain: nil} = changes) do
-    %Emoji{}
-    |> Emoji.changeset(changes)
-    |> Repo.insert(
-      on_conflict: {:replace, @replaced},
-      conflict_target: {:unsafe_fragment, "(emoji/shortcode) WHERE emoji/domain IS NULL"},
-      returning: true
-    )
-  end
-
   defp upsert(changes) do
     %Emoji{}
     |> Emoji.changeset(changes)
-    |> Repo.insert(
-      on_conflict: {:replace, @replaced},
-      conflict_target: [:shortcode, :domain],
-      returning: true
-    )
+    |> SukhiFedi.Views.Upsert.put([:shortcode, :domain], {:replace, @replaced})
   end
 
   @doc """
@@ -344,9 +330,9 @@ defmodule SukhiFedi.CustomEmojis do
 
       %Emoji{}
       |> Emoji.changeset(attrs)
-      |> Repo.insert(
-        on_conflict: {:replace, [:image_url, :static_url, :last_fetched_at]},
-        conflict_target: [:shortcode, :domain]
+      |> SukhiFedi.Views.Upsert.put(
+        [:shortcode, :domain],
+        {:replace, [:image_url, :static_url, :last_fetched_at]}
       )
       |> case do
         {:ok, _} -> invalidate({shortcode, domain})

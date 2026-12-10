@@ -87,8 +87,13 @@ defmodule SukhiFedi.Integration.PullFederationStatsTest do
     now = %{NaiveDateTime.utc_now() | microsecond: {0, 6}}
 
     AccountRepo.insert_all(SukhiFedi.Schema.PullStat, [
-      %{bucket: NaiveDateTime.add(now, -100 * 86_400), kind: "pull_ok", n: 1},
-      %{bucket: now, kind: "pull_ok", n: 1}
+      %{
+        id: Ecto.UUID.generate(),
+        bucket: NaiveDateTime.add(now, -100 * 86_400),
+        kind: "pull_ok",
+        n: 1
+      },
+      %{id: Ecto.UUID.generate(), bucket: now, kind: "pull_ok", n: 1}
     ])
 
     assert Stats.prune(90) == 1

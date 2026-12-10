@@ -670,9 +670,9 @@ defmodule SukhiFedi.Accounts do
 
     query =
       Enum.reduce(opts, base, fn
-        {:max_id, v}, q when not is_nil(v) -> from(n in q, where: n.id < ^v)
-        {:since_id, v}, q when not is_nil(v) -> from(n in q, where: n.id > ^v)
-        {:min_id, v}, q when not is_nil(v) -> from(n in q, where: n.id > ^v)
+        {:max_id, v}, q when not is_nil(v) -> SukhiFedi.Views.Ids.after_cursor(q, :lt, v)
+        {:since_id, v}, q when not is_nil(v) -> SukhiFedi.Views.Ids.after_cursor(q, :gt, v)
+        {:min_id, v}, q when not is_nil(v) -> SukhiFedi.Views.Ids.after_cursor(q, :gt, v)
         {:exclude_replies, true}, q -> from(n in q, where: is_nil(n.in_reply_to_ap_id))
         {:only_articles, true}, q -> from(n in q, where: not is_nil(n.title))
         _, q -> q

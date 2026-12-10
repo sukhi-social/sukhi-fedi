@@ -61,9 +61,9 @@ defmodule SukhiFedi.AP.Instructions.Boosts do
       %Boost{}
       |> Boost.changeset(%{account_id: booster_id, note_id: note_id})
       |> Published.stamp(activity)
-      |> Repo.insert(on_conflict: {:replace, [:published_at]}, conflict_target: [:account_id, :note_id])
+      |> SukhiFedi.Views.Upsert.put([:account_id, :note_id], {:replace, [:published_at]})
       |> case do
-        # `:replace` returns the row whether inserted or refreshed, so we
+        # `:replace` gives the row whether inserted or refreshed, so we
         # can't tell new from updated here — both count as materialised.
         {:ok, %Boost{}} ->
           stamp_group_audience(note, booster)

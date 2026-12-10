@@ -14,10 +14,13 @@ defmodule SukhiFedi.Integration.ActorUpdateTest do
 
   @uri "https://remote.example/users/nuno"
 
+  # one host has one actor per name (the name record): the name is the URI's last part
   defp remote!(uri \\ @uri) do
+    username = uri |> URI.parse() |> Map.get(:path) |> Path.basename()
+
     insert_account!(%Account{
-      username: "nuno",
-      display_name: "nuno",
+      username: username,
+      display_name: username,
       summary: "",
       domain: URI.parse(uri).host,
       actor_uri: uri,

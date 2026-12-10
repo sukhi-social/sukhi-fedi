@@ -16,9 +16,9 @@ defmodule SukhiFedi.Notifications do
     * `clear/1`  — soft-bulk-dismiss every row for the viewer.
     * `dismiss/2`— soft-dismiss a single row.
 
-  All three write helpers are short-circuited by `on_conflict: :nothing`
-  so callers don't have to know whether a duplicate would slip through
-  Multi steps.
+  All three write helpers leave a row that is already there as it is
+  (`Views.Upsert`), so callers don't have to know whether a duplicate
+  would slip through Multi steps.
 
   ## Pace
 
@@ -76,17 +76,17 @@ defmodule SukhiFedi.Notifications do
     else
       %Notification{}
       |> Notification.changeset(attrs)
-      |> Repo.insert(
-        on_conflict: :nothing,
-        conflict_target: [:account_id, :from_account_id, :kind, :note_id]
-      )
-      |> tap_stream()
+      |> SukhiFedi.Views.Upsert.put([:account_id, :from_account_id, :kind, :note_id], :nothing)
+      |> case do
+        # already notified: a re-delivered favourite/follow does not fire again
+        {:exists, notification} -> {:ok, notification}
+        written -> tap_stream(written)
+      end
     end
   end
 
   # Push to the recipient's `user` stream — but only on a genuinely new
-  # row. `on_conflict: :nothing` returns `id: nil` when the insert hit the
-  # idempotency index, so a re-delivered favourite/follow doesn't re-fire.
+  # row (`create/1` does not come here for one that was already there).
   #
   # The doorbell hangs here too, behind the same guard: that idempotency
   # is already paid for, and it is exactly the idempotency a doorbell
@@ -306,14 +306,10 @@ defmodule SukhiFedi.Notifications do
   defp maybe_not_in(q, field, list) when is_list(list),
     do: where(q, [n], field(n, ^field) not in ^list)
 
-  defp maybe_max_id(q, nil), do: q
-  defp maybe_max_id(q, v), do: where(q, [n], n.id < ^v)
-
-  defp maybe_since_id(q, nil), do: q
-  defp maybe_since_id(q, v), do: where(q, [n], n.id > ^v)
-
-  defp maybe_min_id(q, nil), do: q
-  defp maybe_min_id(q, v), do: where(q, [n], n.id > ^v)
+  # a cursor from outside is read in one place
+  defp maybe_max_id(q, v), do: SukhiFedi.Views.Ids.after_cursor(q, :lt, v)
+  defp maybe_since_id(q, v), do: SukhiFedi.Views.Ids.after_cursor(q, :gt, v)
+  defp maybe_min_id(q, v), do: SukhiFedi.Views.Ids.after_cursor(q, :gt, v)
 
   defp clamp(n) when is_integer(n) and n > 0 and n <= @max_limit, do: n
   defp clamp(_), do: @default_limit

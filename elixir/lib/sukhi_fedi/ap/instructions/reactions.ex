@@ -33,7 +33,7 @@ defmodule SukhiFedi.AP.Instructions.Reactions do
         note_id: note_id,
         emoji: stored_emoji
       })
-      |> Repo.insert(on_conflict: :nothing)
+      |> SukhiFedi.Views.Upsert.put([:account_id, :note_id, :emoji], :nothing)
 
       # Mastodon clients have no `reaction` notification type, so a
       # custom-emoji reaction surfaces as `favourite` — the emoji itself

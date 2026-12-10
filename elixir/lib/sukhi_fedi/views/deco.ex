@@ -61,6 +61,11 @@ defmodule SukhiFedi.Views.Deco do
     |> validate_format(:slug, @slug_format)
     |> validate_exclusion(:slug, ~w(api admin))
     |> validate_inclusion(:kind, ["thread", "talk"])
+    |> validate_length(:name, max: 60)
+    |> validate_length(:topic, max: 120)
+    |> validate_length(:description, max: 2_000)
+    |> SukhiFedi.Views.Deco.Checks.i18n(:name_i18n, 60)
+    |> SukhiFedi.Views.Deco.Checks.i18n(:description_i18n, 2_000)
     |> SukhiFedi.Views.Ids.put_new_id(:registered_at)
     |> unique_constraint(:slug, name: "decos_slug_index")
     |> unique_constraint(:actor_id, name: "decos_actor_index")
@@ -103,12 +108,96 @@ defmodule SukhiFedi.Views.DecoNote do
     %__MODULE__{account_id: note.account_id, deco_id: deco.id, note_id: note.id}
     |> cast(attrs, [:title_i18n, :content_i18n, :local_only, :as_article, :place])
     |> validate_required([:account_id, :deco_id, :note_id])
+    |> checks()
     |> SukhiFedi.Views.Ids.put_new_id(:registered_at)
     |> unique_constraint(:note_id, name: "deco_notes_note_index")
   end
 
   @doc "What its writer may change later: the other language's title and text, the place."
-  def edit(deco_note, attrs), do: cast(deco_note, attrs, [:title_i18n, :content_i18n, :place])
+  def edit(deco_note, attrs),
+    do: deco_note |> cast(attrs, [:title_i18n, :content_i18n, :place]) |> checks()
+
+  defp checks(changeset) do
+    changeset
+    |> SukhiFedi.Views.Deco.Checks.i18n(:title_i18n, 120)
+    |> SukhiFedi.Views.Deco.Checks.i18n(:content_i18n, 10_000)
+    |> SukhiFedi.Views.Deco.Checks.place()
+  end
+end
+
+defmodule SukhiFedi.Views.Deco.Checks do
+  @moduledoc """
+  What a board and a board's post check of what a person typed: the other-language tabs and the
+  place. The one place for both.
+  """
+  import Ecto.Changeset
+
+  @i18n_overlay_langs ~w(ja ko)
+
+  @doc "Only the overlay languages; a blank tab is not saved as that language; `max_len` each."
+  def i18n(changeset, field, max_len) do
+    case get_change(changeset, field) do
+      map when is_map(map) ->
+        cleaned =
+          map
+          |> Map.take(@i18n_overlay_langs)
+          |> Enum.reject(fn {_k, v} -> is_nil(v) or String.trim(to_string(v)) == "" end)
+          |> Map.new()
+
+        if Enum.any?(cleaned, fn {_k, v} -> String.length(to_string(v)) > max_len end),
+          do: add_error(changeset, field, "は#{max_len}文字までです"),
+          else: put_change(changeset, field, cleaned)
+
+      _ ->
+        changeset
+    end
+  end
+
+  @doc "A place on the map: its coordinates as numbers, a name and a link of bounded length."
+  def place(changeset) do
+    case get_change(changeset, :place) do
+      nil ->
+        changeset
+
+      place when place == %{} ->
+        put_change(changeset, :place, nil)
+
+      %{} = place ->
+        lat = number(place["lat"] || place[:lat])
+        lng = number(place["lng"] || place[:lng])
+        name = to_string(place["name"] || place[:name] || "")
+        url = to_string(place["url"] || place[:url] || "")
+
+        cond do
+          is_nil(lat) or is_nil(lng) or lat < -90 or lat > 90 or lng < -180 or lng > 180 ->
+            add_error(changeset, :place, "の座標が地図の上にありません")
+
+          String.length(name) > 120 ->
+            add_error(changeset, :place, "の名前は120文字までです")
+
+          String.length(url) > 500 ->
+            add_error(changeset, :place, "のリンクが長すぎます")
+
+          true ->
+            place = %{"name" => name, "url" => url, "lat" => lat, "lng" => lng}
+            put_change(changeset, :place, place)
+        end
+
+      _ ->
+        add_error(changeset, :place, "の形が読めません")
+    end
+  end
+
+  defp number(n) when is_number(n), do: n / 1
+
+  defp number(s) when is_binary(s) do
+    case Float.parse(s) do
+      {f, ""} -> f
+      _ -> nil
+    end
+  end
+
+  defp number(_), do: nil
 end
 
 defmodule SukhiFedi.Views.DecoFollower do

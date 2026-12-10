@@ -443,7 +443,7 @@ defmodule SukhiFedi.Notes.Create do
 
       Multi.new()
       |> attach_media(media_ids, account_id, base_attrs)
-      |> Multi.run(:dm, fn repo, %{note: note} ->
+      |> Multi.run(:dm, fn _repo, %{note: note} ->
         # Record every participant so the conversation's `accounts` is
         # complete (remote recipients have shadow accounts too). The
         # sender's own row stays read; a local recipient is unread;
@@ -454,14 +454,14 @@ defmodule SukhiFedi.Notes.Create do
         # would otherwise upsert your own row twice in this same
         # transaction — read (as sender), then immediately unread (as a
         # "local recipient" who happens to be you) — since both target
-        # the same (cid, account_id) row and `on_conflict` keeps the
+        # the same (cid, account_id) row and the upsert keeps the
         # last write. Every message you post to yourself flipped the
         # conversation back to unread the instant you sent it.
-        upsert_participant(repo, cid, account_id, false)
+        upsert_participant(cid, account_id, false)
 
         Enum.each(recipients, fn r ->
           unread = r.local? and r.account_id != account_id
-          upsert_participant(repo, cid, r.account_id, unread)
+          upsert_participant(cid, r.account_id, unread)
         end)
 
         {:ok, note}
@@ -514,17 +514,14 @@ defmodule SukhiFedi.Notes.Create do
     )
   end
 
-  defp upsert_participant(repo, conversation_ap_id, account_id, unread) do
+  defp upsert_participant(conversation_ap_id, account_id, unread) do
     %ConversationParticipant{}
     |> ConversationParticipant.changeset(%{
       conversation_ap_id: conversation_ap_id,
       account_id: account_id,
       unread: unread
     })
-    |> repo.insert(
-      on_conflict: [set: [unread: unread]],
-      conflict_target: [:conversation_ap_id, :account_id]
-    )
+    |> SukhiFedi.Views.Upsert.put([:conversation_ap_id, :account_id], {:replace, [:unread]})
   end
 
   # 線の上の引用ヘッダに添える、書いた人。ローカルの人だけを相手に

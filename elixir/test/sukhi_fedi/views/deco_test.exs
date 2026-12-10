@@ -50,12 +50,12 @@ defmodule SukhiFedi.Views.DecoTest do
     a = note!(@alice)
     b = note!(@bob)
 
-    {:ok, da} =
-      town |> DecoNote.for_note(a, %{place: %{"name" => "park", "lat" => 1.5}}) |> Repo.insert()
+    place = %{"name" => "park", "lat" => 1.5, "lng" => 2.5}
+    {:ok, da} = town |> DecoNote.for_note(a, %{place: place}) |> Repo.insert()
 
     {:ok, _} = town |> DecoNote.for_note(b, %{as_article: true}) |> Repo.insert()
     assert da.account_id == @alice
-    assert Repo.get(DecoNote, da.id).place == %{"name" => "park", "lat" => 1.5}
+    assert Repo.get(DecoNote, da.id).place == Map.put(place, "url", "")
     assert {:error, _} = town |> DecoNote.for_note(a, %{}) |> Repo.insert()
 
     {:ok, _} = Repo.delete(a)

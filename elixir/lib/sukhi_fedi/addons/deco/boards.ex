@@ -435,7 +435,7 @@ defmodule SukhiFedi.Addons.Deco.Boards do
       {:ok,
        q
        |> Repo.all()
-       |> Enum.flat_map(&Enum.uniq/1)
+       |> Enum.flat_map(&Enum.uniq(&1 || []))
        |> Enum.frequencies()
        |> Enum.map(fn {name, count} -> %{name: name, count: count} end)
        |> Enum.sort_by(&{-&1.count, &1.name})}

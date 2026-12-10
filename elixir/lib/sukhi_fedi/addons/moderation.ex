@@ -28,7 +28,8 @@ defmodule SukhiFedi.Addons.Moderation do
   def mute(account_id, target_id, expires_at \\ nil) do
     %Mute{}
     |> Mute.changeset(%{account_id: account_id, target_id: target_id, expires_at: expires_at})
-    |> Repo.insert(on_conflict: :nothing)
+    |> SukhiFedi.Views.Upsert.put([:account_id, :target_id], :nothing)
+    |> SukhiFedi.Views.Upsert.ok()
   end
 
   def unmute(account_id, target_id) do
@@ -47,7 +48,8 @@ defmodule SukhiFedi.Addons.Moderation do
   def block(account_id, target_id) do
     %Block{}
     |> Block.changeset(%{account_id: account_id, target_id: target_id})
-    |> Repo.insert(on_conflict: :nothing)
+    |> SukhiFedi.Views.Upsert.put([:account_id, :target_id], :nothing)
+    |> SukhiFedi.Views.Upsert.ok()
   end
 
   def unblock(account_id, target_id) do

@@ -12,22 +12,22 @@ defmodule SukhiFedi.Integration.RepliesTest do
   describe "public_reply_uris/1" do
     test "lists public replies pointing at the parent, skips non-public ones" do
       alice = create_account!("alice_rep")
-      parent = insert_note!(alice.id, "parent", "public", nil)
-      parent_uri = Ids.local_note_ap_id(Repo.preload(parent, account: &SukhiFedi.Accounts.by_ids/1))
+      parent = insert_note!(alice, "parent", "public", nil)
+      parent_uri = Ids.local_note_ap_id(SukhiFedi.Notes.Parts.load(parent, [:account]))
 
-      public_reply = insert_note!(alice.id, "me too", "public", parent_uri)
-      _private_reply = insert_note!(alice.id, "psst", "direct", parent_uri)
-      _unrelated = insert_note!(alice.id, "elsewhere", "public", "https://other/x")
+      public_reply = insert_note!(alice, "me too", "public", parent_uri)
+      _private_reply = insert_note!(alice, "psst", "direct", parent_uri)
+      _unrelated = insert_note!(alice, "elsewhere", "public", "https://other/x")
 
       uris = Replies.public_reply_uris([parent_uri])
 
-      assert uris == [Ids.local_note_ap_id(Repo.preload(public_reply, account: &SukhiFedi.Accounts.by_ids/1))]
+      assert uris == [Ids.local_note_ap_id(SukhiFedi.Notes.Parts.load(public_reply, [:account]))]
     end
 
     test "empty when nothing replies to the parent" do
       alice = create_account!("alice_rep_empty")
-      parent = insert_note!(alice.id, "lonely", "public", nil)
-      parent_uri = Ids.local_note_ap_id(Repo.preload(parent, account: &SukhiFedi.Accounts.by_ids/1))
+      parent = insert_note!(alice, "lonely", "public", nil)
+      parent_uri = Ids.local_note_ap_id(SukhiFedi.Notes.Parts.load(parent, [:account]))
 
       assert Replies.public_reply_uris([parent_uri]) == []
     end
@@ -38,9 +38,14 @@ defmodule SukhiFedi.Integration.RepliesTest do
     |> insert_account!()
   end
 
-  defp insert_note!(account_id, content, visibility, in_reply_to_ap_id) do
+  # a local note has its ap_id from the start, as `Notes.create_status/2` gives it
+  defp insert_note!(account, content, visibility, in_reply_to_ap_id) do
+    id = Ecto.UUID.generate(version: 7)
+
     %Note{
-      account_id: account_id,
+      id: id,
+      ap_id: "https://#{SukhiFedi.Config.domain!()}/users/#{account.username}/notes/#{id}",
+      account_id: account.id,
       content: content,
       visibility: visibility,
       in_reply_to_ap_id: in_reply_to_ap_id
