@@ -15,7 +15,6 @@ defmodule SukhiFedi.Federation.RemoteAccounts do
   alias SukhiFedi.AP.Emojis
   alias SukhiFedi.AccountRepo
   alias SukhiFedi.Names
-  alias SukhiFedi.Repo
   alias SukhiFedi.Schema.Account
 
   @doc """

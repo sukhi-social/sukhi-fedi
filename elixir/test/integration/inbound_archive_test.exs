@@ -21,7 +21,7 @@ defmodule SukhiFedi.Integration.InboundArchiveTest do
   @moduletag skip: s3_skip()
 
   alias SukhiFedi.Federation.InboundArchive
-  alias SukhiFedi.Schema.InboundEvent
+  alias SukhiFedi.Views.InboundEvent
 
   setup do
     _ = SukhiFedi.Addons.Media.Bootstrap.ensure_bucket()

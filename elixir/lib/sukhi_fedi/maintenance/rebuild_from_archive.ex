@@ -33,7 +33,7 @@ defmodule SukhiFedi.Maintenance.RebuildFromArchive do
   alias SukhiFedi.AP.{Emojis, Instructions, MediaIngest, Published}
   alias SukhiFedi.Maintenance.Progress
   alias SukhiFedi.{Polls, Repo}
-  alias SukhiFedi.Schema.InboundEvent
+  alias SukhiFedi.Views.InboundEvent
   alias SukhiFedi.Views.Note
 
   @note_activities ~w(Create Update)
@@ -109,16 +109,24 @@ defmodule SukhiFedi.Maintenance.RebuildFromArchive do
   @spec recreate_for_actor(String.t(), :dry_run | :execute, keyword()) :: map()
   def recreate_for_actor(actor_uri, mode \\ :execute, opts \\ []) when is_binary(actor_uri) do
     limit = Keyword.get(opts, :limit, 300)
-    deleted = deleted_ap_ids_for(actor_uri)
 
-    from(e in InboundEvent,
-      where: e.activity_type == "Create" and e.actor_uri == ^actor_uri,
-      order_by: [desc: e.received_at],
-      limit: ^limit
-    )
-    |> Repo.all()
-    |> Enum.map(&recreate_one(&1, deleted, mode))
-    |> tally()
+    # The archive names its sender by record: an actor we never held has nothing archived.
+    case SukhiFedi.Accounts.by_actor_uri(actor_uri) do
+      nil ->
+        tally([])
+
+      %{id: actor_id} ->
+        deleted = deleted_ap_ids_for(actor_id)
+
+        from(e in InboundEvent,
+          where: e.activity_type == "Create" and e.actor_id == ^actor_id,
+          order_by: [desc: e.received_at],
+          limit: ^limit
+        )
+        |> Repo.all()
+        |> Enum.map(&recreate_one(&1, deleted, mode))
+        |> tally()
+    end
   end
 
   defp recreate_one(ev, deleted, mode) do
@@ -163,9 +171,9 @@ defmodule SukhiFedi.Maintenance.RebuildFromArchive do
   # `Delete`s *by this actor*. A deletion is signed by the author, so
   # scoping to the same actor is both correct and far cheaper than
   # downloading every Delete in the archive.
-  defp deleted_ap_ids_for(actor_uri) do
+  defp deleted_ap_ids_for(actor_id) do
     from(e in InboundEvent,
-      where: e.activity_type == "Delete" and e.actor_uri == ^actor_uri
+      where: e.activity_type == "Delete" and e.actor_id == ^actor_id
     )
     |> Repo.all()
     |> Enum.flat_map(fn ev ->

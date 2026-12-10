@@ -106,6 +106,9 @@ defmodule SukhiFedi.Views.DecoNote do
     |> SukhiFedi.Views.Ids.put_new_id(:registered_at)
     |> unique_constraint(:note_id, name: "deco_notes_note_index")
   end
+
+  @doc "What its writer may change later: the other language's title and text, the place."
+  def edit(deco_note, attrs), do: cast(deco_note, attrs, [:title_i18n, :content_i18n, :place])
 end
 
 defmodule SukhiFedi.Views.DecoFollower do

@@ -3,7 +3,17 @@ defmodule SukhiFedi.RpcGateTest do
   use ExUnit.Case, async: true
 
   alias SukhiFedi.RpcGate
-  alias SukhiFedi.Schema.{Account, Deco, OauthApp}
+  alias SukhiFedi.Schema.{Account, OauthApp}
+
+  # Any schema that carries a key, not only Account.
+  defmodule Holder do
+    use Ecto.Schema
+
+    embedded_schema do
+      field :name, :string
+      field :private_key_jwk, :map
+    end
+  end
 
   @secrets %{
     private_key_jwk: %{"kty" => "RSA", "d" => "private"},
@@ -54,10 +64,10 @@ defmodule SukhiFedi.RpcGateTest do
       assert_blank(c)
     end
 
-    test "any schema with these fields, not only Account (a Deco board's key)" do
-      deco = RpcGate.scrub(struct(Deco, name: "board", private_key_jwk: %{"d" => "private"}))
+    test "any schema with these fields, not only Account" do
+      held = RpcGate.scrub(%Holder{name: "board", private_key_jwk: %{"d" => "private"}})
 
-      assert %Deco{name: "board", private_key_jwk: nil} = deco
+      assert %Holder{name: "board", private_key_jwk: nil} = held
     end
 
     test "plain maps with a secret key are blanked too, other keys kept" do
@@ -89,7 +99,7 @@ defmodule SukhiFedi.RpcGateTest do
     # One list, two doors: a field added to `secret_fields/0` that a schema
     # carries must be redacted there too.
     test "every gated secret a schema carries is redact: true" do
-      for schema <- [Account, Deco],
+      for schema <- [Account],
           field <- RpcGate.secret_fields(),
           field in schema.__schema__(:fields) do
         assert field in schema.__schema__(:redact_fields),

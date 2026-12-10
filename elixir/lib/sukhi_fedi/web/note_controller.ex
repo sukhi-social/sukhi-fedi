@@ -62,7 +62,6 @@ defmodule SukhiFedi.Web.NoteController do
   def replies(conn, _opts) do
     username = conn.path_params["name"]
     note_id_raw = conn.path_params["note_id"]
-    actor_uri = ActorJson.actor_uri(username)
 
     with note_id when is_binary(note_id) <- Ids.parse_id(note_id_raw),
          %Account{id: aid} <- SukhiFedi.Accounts.by_local_username(username),

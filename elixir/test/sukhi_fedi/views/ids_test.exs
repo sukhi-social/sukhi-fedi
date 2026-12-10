@@ -62,9 +62,9 @@ defmodule SukhiFedi.Views.IdsTest do
     assert DateTime.compare(note.registered_at, then) == :gt
     assert Records.resolve(note.id).ap_id == uri
 
-    attrs = %{account_id: @alice, content: "x", domain: "far.test"}
-    assert {:error, changeset} = insert(%Note{}, &Note.changeset/2, attrs)
-    assert changeset.errors[:ap_id]
+    # where a note is from is read off its URI, not taken from the caller
+    {:ok, local} = insert(%Note{}, &Note.changeset/2, %{account_id: @alice, content: "x", domain: "far.test"})
+    assert local.domain == nil
   end
 
   test "a local record is published when it is stored; backfill is marked" do

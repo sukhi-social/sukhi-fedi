@@ -23,7 +23,7 @@ defmodule SukhiFedi.Maintenance.ArchiveIntegrity do
   require Logger
 
   alias SukhiFedi.Repo
-  alias SukhiFedi.Schema.{InboundEvent, OutboundEvent}
+  alias SukhiFedi.Views.{InboundEvent, OutboundEvent}
 
   @impl Oban.Worker
   def perform(%Oban.Job{}), do: run()

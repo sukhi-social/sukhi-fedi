@@ -350,7 +350,7 @@ defmodule SukhiFedi.Integration.RelaysTest do
           inbox_uri: @relay_inbox,
           state: state,
           follow_actor_uri: "https://#{SukhiFedi.Config.domain!()}/users/admin",
-          inserted_at: ~U[2026-08-21 00:00:00Z]
+          registered_at: ~U[2026-08-21 00:00:00Z]
         }
       end
 

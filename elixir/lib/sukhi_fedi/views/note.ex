@@ -111,6 +111,7 @@ defmodule SukhiFedi.Views.Note do
     ])
     |> SukhiFedi.Views.Ids.put_new_id(:registered_at)
     |> put_published()
+    |> put_not_sensitive()
     |> default_blank_content(allow_blank?)
     # Render before escaping: Markdown needs the source as typed, and `escape/1` would turn
     # every `<` into `&lt;` for Earmark to escape a second time.
@@ -144,6 +145,14 @@ defmodule SukhiFedi.Views.Note do
       nil -> put_change(changeset, :published_at, get_field(changeset, :registered_at))
       _ -> changeset
     end
+  end
+
+  # A note that does not say it is sensitive is written as not sensitive: an absent fact matches
+  # no `== false`, and the timelines' sensitive gates ask exactly that.
+  defp put_not_sensitive(changeset) do
+    if is_nil(get_field(changeset, :sensitive)),
+      do: put_change(changeset, :sensitive, false),
+      else: changeset
   end
 
   defp default_blank_content(changeset, true) do

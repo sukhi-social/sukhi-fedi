@@ -22,7 +22,7 @@ defmodule SukhiFedi.Integration.OutboundArchiveTest do
   @moduletag skip: s3_skip()
 
   alias SukhiFedi.Federation.OutboundArchive
-  alias SukhiFedi.Schema.OutboundEvent
+  alias SukhiFedi.Views.OutboundEvent
 
   setup do
     _ = SukhiFedi.Addons.Media.Bootstrap.ensure_bucket()

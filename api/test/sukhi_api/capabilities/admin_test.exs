@@ -318,10 +318,10 @@ defmodule SukhiApi.Capabilities.AdminTest do
       block = %{
         id: 5,
         domain: "evil.example",
-        severity: "suspend",
-        reason: "spam",
-        created_by_id: uuid(1),
-        inserted_at: ~U[2026-04-21 12:00:00Z]
+        block_severity: "suspend",
+        block_reason: "spam",
+        decided_by_id: uuid(1),
+        registered_at: ~U[2026-04-21 12:00:00Z]
       }
 
       Application.put_env(:sukhi_api, :fake_moderation, %{block_instance: {:ok, block}})

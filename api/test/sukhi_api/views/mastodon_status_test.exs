@@ -186,7 +186,8 @@ defmodule SukhiApi.Views.MastodonStatusTest do
     end
 
     test "a remote note keeps its ap_id for both" do
-      out = MastodonStatus.render(Map.put(note("public"), :ap_id, "https://remote.test/notes/9"))
+      remote = Map.merge(note("public"), %{ap_id: "https://remote.test/notes/9", domain: "remote.test"})
+      out = MastodonStatus.render(remote)
       assert out.url == "https://remote.test/notes/9"
       assert out.uri == "https://remote.test/notes/9"
     end

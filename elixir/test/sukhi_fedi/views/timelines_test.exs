@@ -20,7 +20,7 @@ defmodule SukhiFedi.Views.TimelinesTest do
 
   defp attachments(n) do
     for _ <- 1..n,
-        do: insert!(%SukhiFedi.Views.Media{}, &SukhiFedi.Views.Media.changeset/2, %{account_id: @friend}).id
+        do: insert!(%SukhiFedi.Views.Media{}, &SukhiFedi.Views.Media.changeset/2, %{account_id: @friend, url: "https://here.test/media/a.png"}).id
   end
 
   test "home: my notes and accepted follows', newest first, without direct notes" do
@@ -74,7 +74,8 @@ defmodule SukhiFedi.Views.TimelinesTest do
 
   test "home: the keyword gate matches the text or a tag" do
     text = note!(@friend, content: "About Elixir today")
-    tagged = note!(@friend, content: "no word", tags: ["elixir"])
+    # tags come from the text
+    tagged = note!(@friend, content: "no word #elixir")
     note!(@friend, content: "nothing")
     mine = note!(@me, content: "nothing of mine")
 
@@ -170,17 +171,17 @@ defmodule SukhiFedi.Views.TimelinesTest do
   end
 
   test "public and tag: local public notes only" do
-    local = note!(@friend, tags: ["x"])
-    remote = note!(@other, tags: ["x"], domain: "far.test", ap_id: "https://far.test/notes/9")
-    note!(@friend, visibility: "unlisted", tags: ["x"])
-    gone = note!(@friend, tags: ["x"])
+    local = note!(@friend, content: "#xy")
+    remote = note!(@other, content: "#xy", ap_id: "https://far.test/notes/9")
+    note!(@friend, visibility: "unlisted", content: "#xy")
+    gone = note!(@friend, content: "#xy")
     {:ok, _} = Repo.delete(gone)
 
     assert ids(Timelines.public()) == [local.id]
     assert ids(Timelines.public(local: false)) == [remote.id, local.id]
     assert ids(Timelines.public(local: false, hidden: [@other])) == [local.id]
-    assert ids(Timelines.tag("#X")) == [local.id]
-    assert ids(Timelines.tag("x", local: false)) == [remote.id, local.id]
-    assert Timelines.tag("y") == []
+    assert ids(Timelines.tag("#XY")) == [local.id]
+    assert ids(Timelines.tag("xy", local: false)) == [remote.id, local.id]
+    assert Timelines.tag("zz") == []
   end
 end

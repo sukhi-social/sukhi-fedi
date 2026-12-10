@@ -412,7 +412,7 @@ defmodule SukhiFedi.Addons.Deco.Posts do
 
   defp maybe_update(struct, attrs) when map_size(attrs) == 0, do: {:ok, struct}
   defp maybe_update(%Note{} = note, attrs), do: note |> Note.changeset(attrs) |> Repo.update()
-  defp maybe_update(%DecoNote{} = dn, attrs), do: dn |> DecoNote.changeset(attrs) |> Repo.update()
+  defp maybe_update(%DecoNote{} = dn, attrs), do: dn |> DecoNote.edit(attrs) |> Repo.update()
 
   defp maybe_put(map, _key, nil), do: map
   defp maybe_put(map, key, val), do: Map.put(map, key, val)

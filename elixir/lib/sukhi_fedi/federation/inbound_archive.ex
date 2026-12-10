@@ -26,7 +26,7 @@ defmodule SukhiFedi.Federation.InboundArchive do
   require Logger
 
   alias SukhiFedi.Repo
-  alias SukhiFedi.Schema.InboundEvent
+  alias SukhiFedi.Views.InboundEvent
 
   # Archive density over speed — this is async and write-once.
   @zstd_level 19
@@ -120,18 +120,30 @@ defmodule SukhiFedi.Federation.InboundArchive do
     end
   end
 
+  # The index names the sender's record. The inbox fetched the actor to check
+  # the signature, so it is here; a body whose sender is not (or that is
+  # already indexed) is kept in the bucket and not indexed again.
   defp index(key, sha, received_at, args) do
-    %InboundEvent{}
-    |> InboundEvent.changeset(%{
-      received_at: received_at,
-      actor_uri: args["actor_uri"],
-      activity_type: args["activity_type"],
-      activity_id: args["activity_id"],
-      object_key: key,
-      body_sha256: sha,
-      inbox: args["inbox"]
-    })
-    |> Repo.insert(on_conflict: :nothing, conflict_target: :body_sha256)
+    with actor_uri when is_binary(actor_uri) <- args["actor_uri"],
+         %{id: actor_id} <- SukhiFedi.Accounts.by_actor_uri(actor_uri) do
+      %InboundEvent{}
+      |> InboundEvent.changeset(%{
+        actor_id: actor_id,
+        received_at: received_at,
+        activity_type: args["activity_type"],
+        activity_id: args["activity_id"],
+        object_key: key,
+        body_sha256: sha,
+        inbox: args["inbox"]
+      })
+      |> Repo.insert()
+      |> case do
+        {:ok, event} -> {:ok, event}
+        {:error, _already_indexed} -> {:ok, :already}
+      end
+    else
+      _ -> {:ok, :no_actor}
+    end
   end
 
   defp object_key(%DateTime{} = dt, sha) do

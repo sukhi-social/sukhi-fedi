@@ -12,6 +12,7 @@ defmodule SukhiFedi.Integration.ReleaseScriptsTest do
   @moduletag :integration
 
   import ExUnit.CaptureIO
+  import Ecto.Query, only: [from: 2]
 
   alias SukhiFedi.{Accounts, LocalAccounts, Release, Repo}
   alias SukhiFedi.Views.Server

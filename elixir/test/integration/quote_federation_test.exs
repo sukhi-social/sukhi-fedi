@@ -222,7 +222,7 @@ defmodule SukhiFedi.Integration.QuoteFederationTest do
       content: "quoting remote",
       visibility: "public",
       quote_of_ap_id: quoted_uri,
-      created_at: DateTime.utc_now() |> DateTime.truncate(:second)
+      published_at: DateTime.utc_now() |> DateTime.truncate(:second)
     })
   end
 

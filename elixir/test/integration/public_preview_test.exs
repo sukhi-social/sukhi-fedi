@@ -19,7 +19,6 @@ defmodule SukhiFedi.Integration.PublicPreviewTest do
 
   @moduletag :integration
 
-  alias SukhiFedi.Repo
   alias SukhiFedi.Schema.Account
   alias SukhiFedi.Views.Note
   alias SukhiFedi.Web.Router

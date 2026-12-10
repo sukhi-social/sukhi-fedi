@@ -27,7 +27,7 @@ defmodule SukhiFedi.Federation.OutboundArchive do
   require Logger
 
   alias SukhiFedi.Repo
-  alias SukhiFedi.Schema.OutboundEvent
+  alias SukhiFedi.Views.OutboundEvent
 
   # Archive density over speed — async and write-once, same as inbound.
   @zstd_level 19
@@ -88,19 +88,31 @@ defmodule SukhiFedi.Federation.OutboundArchive do
     end
   end
 
+  # The index names the local actor that sent it. One delivery per (activity,
+  # inbox): a retry that is already indexed is the same thing.
   defp index(key, sha, delivered_at, args) do
-    %OutboundEvent{}
-    |> OutboundEvent.changeset(%{
-      delivered_at: delivered_at,
-      actor_uri: args["actor_uri"],
-      activity_id: args["activity_id"],
-      inbox_url: args["inbox_url"],
-      status: args["status"],
-      response_status: args["response_status"],
-      object_key: key,
-      body_sha256: sha
-    })
-    |> Repo.insert(on_conflict: :nothing, conflict_target: [:activity_id, :inbox_url])
+    with actor_uri when is_binary(actor_uri) <- args["actor_uri"],
+         actor_id when is_binary(actor_id) <-
+           SukhiFedi.AP.Instructions.Resolve.local_account_id_from_uri(actor_uri) do
+      %OutboundEvent{}
+      |> OutboundEvent.changeset(%{
+        actor_id: actor_id,
+        delivered_at: delivered_at,
+        activity_id: args["activity_id"],
+        inbox_url: args["inbox_url"],
+        status: args["status"],
+        response_status: args["response_status"],
+        object_key: key,
+        body_sha256: sha
+      })
+      |> Repo.insert()
+      |> case do
+        {:ok, event} -> {:ok, event}
+        {:error, _already_indexed} -> {:ok, :already}
+      end
+    else
+      _ -> {:ok, :no_actor}
+    end
   end
 
   defp object_key(%DateTime{} = dt, sha) do

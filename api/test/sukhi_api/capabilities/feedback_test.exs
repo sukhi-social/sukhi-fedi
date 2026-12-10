@@ -61,7 +61,7 @@ defmodule SukhiApi.Capabilities.FeedbackTest do
         account_id: nil,
         handled_at: nil,
         handled_by_id: nil,
-        created_at: ~U[2026-10-19 00:00:00Z]
+        registered_at: ~U[2026-10-19 00:00:00Z]
       },
       overrides
     )

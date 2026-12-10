@@ -110,8 +110,8 @@ defmodule SukhiFedi.SelfCleanup do
     Notes.local_notes()
     |> where([n], n.account_id == ^account_id)
     |> where([n], n.visibility in ^SukhiFedi.Visibility.not_direct())
-    |> exclude(pinned_ids(account_id))
-    |> exclude(ledger_ids(account_id))
+    |> without_ids(pinned_ids(account_id))
+    |> without_ids(ledger_ids(account_id))
     |> older_than(older_than_days)
   end
 
@@ -124,8 +124,8 @@ defmodule SukhiFedi.SelfCleanup do
   defp ledger_ids(account_id),
     do: Repo.all(from(l in CleanupEntry, where: l.account_id == ^account_id, select: l.note_id))
 
-  defp exclude(query, []), do: query
-  defp exclude(query, ids), do: from(n in query, where: n.id not in ^ids)
+  defp without_ids(query, []), do: query
+  defp without_ids(query, ids), do: from(n in query, where: n.id not in ^ids)
 
   # A note's age is when it was stored here: for a local note, when it was written.
   defp older_than(query, days) when days > 0 do
@@ -141,7 +141,7 @@ defmodule SukhiFedi.SelfCleanup do
     base =
       Notes.local_notes()
       |> where([n], n.account_id == ^account_id)
-      |> exclude(ledger_ids(account_id))
+      |> without_ids(ledger_ids(account_id))
       |> older_than(older_than_days)
 
     pinned =

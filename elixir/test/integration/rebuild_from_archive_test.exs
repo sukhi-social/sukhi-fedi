@@ -12,9 +12,9 @@ defmodule SukhiFedi.Integration.RebuildFromArchiveTest do
   alias SukhiFedi.Views.Note
 
   describe "rebuild_note/2" do
-    test "backfills cw and created_at from the archived note object" do
+    test "backfills cw and published_at from the archived note object" do
       ap_id = "https://remote.example/notes/arch-1"
-      note = insert_remote_note(ap_id, cw: nil, created_at: ~U[2026-05-30 06:00:00Z])
+      note = insert_remote_note(ap_id, cw: nil, published_at: ~U[2026-05-30 06:00:00Z])
 
       obj = %{
         "id" => ap_id,
@@ -26,12 +26,12 @@ defmodule SukhiFedi.Integration.RebuildFromArchiveTest do
 
       reloaded = Repo.get!(Note, note.id)
       assert reloaded.cw == "CW: spoilers"
-      assert DateTime.compare(reloaded.created_at, ~U[2021-01-02 03:04:05Z]) == :eq
+      assert DateTime.compare(reloaded.published_at, ~U[2021-01-02 03:04:05Z]) == :eq
     end
 
     test "dry_run reports would_update without writing" do
       ap_id = "https://remote.example/notes/arch-2"
-      note = insert_remote_note(ap_id, cw: nil, created_at: ~U[2026-05-30 06:00:00Z])
+      note = insert_remote_note(ap_id, cw: nil, published_at: ~U[2026-05-30 06:00:00Z])
 
       obj = %{"id" => ap_id, "summary" => "CW", "published" => "2021-01-02T03:04:05Z"}
 
@@ -40,12 +40,12 @@ defmodule SukhiFedi.Integration.RebuildFromArchiveTest do
       # untouched
       reloaded = Repo.get!(Note, note.id)
       assert reloaded.cw == nil
-      assert DateTime.compare(reloaded.created_at, ~U[2026-05-30 06:00:00Z]) == :eq
+      assert DateTime.compare(reloaded.published_at, ~U[2026-05-30 06:00:00Z]) == :eq
     end
 
     test "no change when the archive adds nothing new" do
       ap_id = "https://remote.example/notes/arch-3"
-      insert_remote_note(ap_id, cw: "CW: kept", created_at: ~U[2021-01-02 03:04:05Z])
+      insert_remote_note(ap_id, cw: "CW: kept", published_at: ~U[2021-01-02 03:04:05Z])
 
       # same cw, same published, and an absent summary must not clear cw
       obj = %{"id" => ap_id, "summary" => "CW: kept", "published" => "2021-01-02T03:04:05Z"}
@@ -57,7 +57,7 @@ defmodule SukhiFedi.Integration.RebuildFromArchiveTest do
 
     test "never clears an existing cw the archive omits" do
       ap_id = "https://remote.example/notes/arch-4"
-      note = insert_remote_note(ap_id, cw: "CW: keep me", created_at: ~U[2021-01-02 03:04:05Z])
+      note = insert_remote_note(ap_id, cw: "CW: keep me", published_at: ~U[2021-01-02 03:04:05Z])
 
       assert :unchanged =
                RebuildFromArchive.rebuild_note(%{"id" => ap_id, "published" => "2021-01-02T03:04:05Z"}, :execute)
@@ -72,7 +72,7 @@ defmodule SukhiFedi.Integration.RebuildFromArchiveTest do
 
     test "backfills emojis from the archived note's tag" do
       ap_id = "https://remote.example/notes/arch-emoji"
-      note = insert_remote_note(ap_id, created_at: ~U[2021-01-02 03:04:05Z])
+      note = insert_remote_note(ap_id, published_at: ~U[2021-01-02 03:04:05Z])
 
       obj = %{
         "id" => ap_id,
@@ -93,7 +93,7 @@ defmodule SukhiFedi.Integration.RebuildFromArchiveTest do
     test "never clears existing emojis the archive omits" do
       ap_id = "https://remote.example/notes/arch-keep-emoji"
       kept = [%{"shortcode" => "kept", "url" => "https://remote.example/e/kept.png"}]
-      note = insert_remote_note(ap_id, created_at: ~U[2021-01-02 03:04:05Z], emojis: kept)
+      note = insert_remote_note(ap_id, published_at: ~U[2021-01-02 03:04:05Z], emojis: kept)
 
       assert :unchanged =
                RebuildFromArchive.rebuild_note(%{"id" => ap_id, "published" => "2021-01-02T03:04:05Z"}, :execute)
@@ -105,7 +105,7 @@ defmodule SukhiFedi.Integration.RebuildFromArchiveTest do
   describe "backfill_poll/2" do
     test "ingests the poll for a pre-v0.4.7 remote note that has none" do
       ap_id = "https://hackers.pub/notes/arch-poll"
-      note = insert_remote_note(ap_id, created_at: ~U[2026-06-01 00:00:00Z])
+      note = insert_remote_note(ap_id, published_at: ~U[2026-06-01 00:00:00Z])
 
       question = %{
         "id" => ap_id,
@@ -133,7 +133,7 @@ defmodule SukhiFedi.Integration.RebuildFromArchiveTest do
 
     test "is idempotent — a note that already has a poll is left alone" do
       ap_id = "https://hackers.pub/notes/arch-poll-twice"
-      insert_remote_note(ap_id, created_at: ~U[2026-06-01 00:00:00Z])
+      insert_remote_note(ap_id, published_at: ~U[2026-06-01 00:00:00Z])
 
       question = %{
         "id" => ap_id,
@@ -149,7 +149,7 @@ defmodule SukhiFedi.Integration.RebuildFromArchiveTest do
 
     test "a non-poll note object is skipped" do
       ap_id = "https://hackers.pub/notes/arch-plain"
-      insert_remote_note(ap_id, created_at: ~U[2026-06-01 00:00:00Z])
+      insert_remote_note(ap_id, published_at: ~U[2026-06-01 00:00:00Z])
       assert :no_poll = RebuildFromArchive.backfill_poll(%{"id" => ap_id}, :execute)
     end
   end
@@ -172,7 +172,7 @@ defmodule SukhiFedi.Integration.RebuildFromArchiveTest do
       domain: URI.parse(ap_id).host,
       cw: opts[:cw],
       emojis: opts[:emojis] || [],
-      created_at: opts[:created_at]
+      published_at: opts[:published_at]
     })
   end
 end
