@@ -75,6 +75,10 @@ defmodule SukhiApi.Views.MastodonStatus do
       # Sukhi extension: the FEP-1b12 group actor this post belongs to,
       # rendered as a normal Account so clients can link and badge it.
       group: render_group(Map.get(note, :group_account)),
+      # Sukhi extension: true when the post was fetched later from its author's
+      # past (backfill), not delivered as it happened. Always present, so a
+      # client never has to guess. `created_at` stays the published time.
+      backfilled: Map.get(note, :backfilled) == true,
       reblog: nil,
       # Quote post (Fedibird-compatible): the quoted status nested one
       # level deep. nil when there's no quote or we don't hold the quoted
@@ -174,6 +178,8 @@ defmodule SukhiApi.Views.MastodonStatus do
     %{
       id: Id.encode(Map.get(boost, :id)),
       created_at: Timestamp.iso8601(Map.get(boost, :published_at)),
+      # Sukhi extension, as on a status: the boost was fetched later.
+      backfilled: Map.get(boost, :backfilled) == true,
       in_reply_to_id: nil,
       in_reply_to_account_id: nil,
       sensitive: false,

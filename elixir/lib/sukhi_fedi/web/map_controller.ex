@@ -5,7 +5,7 @@ defmodule SukhiFedi.Web.MapController do
 
   返すのは粗い数と現在時刻だけ:
 
-    * outbox 表の通し番号（最新の行 id）と、まだ渡していない行の数
+    * outbox 表の行の数（行は消さないので通し番号と同じ）と、まだ渡していない行の数
     * 待避線 ── 配達をあきらめた便の数（`SukhiFedi.Metrics.dlq_depth/0`）
     * この 1 日に生まれた note の数（ローカル / リモート別）
     * この 1 日に連合へ届けた便の数（delivery_receipts の delivered）

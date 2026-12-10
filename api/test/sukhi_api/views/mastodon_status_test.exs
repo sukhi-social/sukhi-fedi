@@ -39,6 +39,28 @@ defmodule SukhiApi.Views.MastodonStatusTest do
     end
   end
 
+  describe "backfilled extension" do
+    test "always present: true only for a post fetched later from its author's past" do
+      assert MastodonStatus.render(Map.put(note("public"), :backfilled, true)).backfilled == true
+      assert MastodonStatus.render(note("public")).backfilled == false
+    end
+
+    test "a boost carries its own mark, apart from the boosted note's" do
+      boost = %{
+        __boost__: true,
+        id: 999,
+        boost_id: 7,
+        backfilled: true,
+        account: %{id: 5, username: "bob", display_name: "bob"},
+        note: note("public")
+      }
+
+      rendered = MastodonStatus.render(boost)
+      assert rendered.backfilled == true
+      assert rendered.reblog.backfilled == false
+    end
+  end
+
   describe "a redundant trailing \"RE:\" link is dropped once we show the quote card" do
     defp quoted do
       %{
