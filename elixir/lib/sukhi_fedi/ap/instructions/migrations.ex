@@ -176,6 +176,7 @@ defmodule SukhiFedi.AP.Instructions.Migrations do
       fn _ ->
         %{
           follow_id: old_follow.id,
+          ap_id: old_follow.ap_id,
           follower_uri: old_follow.follower_uri,
           followee_id: old_follow.followee_id
         }

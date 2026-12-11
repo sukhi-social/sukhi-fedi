@@ -42,8 +42,8 @@ defmodule SukhiDelivery.Outbox.Handlers.Social do
           {followee_uri, followee_inbox} = followee_endpoints(followee)
           domain = SukhiDelivery.Config.domain!()
 
-          activity_id =
-            "https://#{domain}/follows/#{p["follow_id"]}#{if mode == :undo, do: "/undo", else: ""}"
+          base = address(p, "https://#{domain}/follows/#{p["follow_id"]}")
+          activity_id = if mode == :undo, do: base <> "/undo", else: base
 
           case mode do
             :create ->
@@ -57,7 +57,7 @@ defmodule SukhiDelivery.Outbox.Handlers.Social do
                 recipientInboxes: [followee_inbox],
                 inner: %{
                   type: "Follow",
-                  id: "https://#{domain}/follows/#{p["follow_id"]}",
+                  id: base,
                   object: followee_uri
                 }
               }
@@ -115,8 +115,8 @@ defmodule SukhiDelivery.Outbox.Handlers.Social do
         recipients = note_author_inbox(note_ap_id, p["note_author_id"]) ++ relay_inboxes()
         domain = SukhiDelivery.Config.domain!()
 
-        activity_id =
-          "https://#{domain}/likes/#{p["reaction_id"]}#{if mode == :undo, do: "/undo", else: ""}"
+        base = address(p, "https://#{domain}/likes/#{p["reaction_id"]}")
+        activity_id = if mode == :undo, do: base <> "/undo", else: base
 
         case mode do
           :create ->
@@ -136,7 +136,7 @@ defmodule SukhiDelivery.Outbox.Handlers.Social do
               recipientInboxes: recipients,
               inner: %{
                 type: "Like",
-                id: "https://#{domain}/likes/#{p["reaction_id"]}",
+                id: base,
                 object: note_ap_id
               }
             }
@@ -160,8 +160,8 @@ defmodule SukhiDelivery.Outbox.Handlers.Social do
         # Reactions ride as Like on the wire (Mastodon accepts it as
         # a plain favourite, Misskey/Sharkey read the content + tag).
         # Activity id lives under /likes/ for consistency with that.
-        activity_id =
-          "https://#{domain}/likes/#{p["reaction_id"]}#{if mode == :undo, do: "/undo", else: ""}"
+        base = address(p, "https://#{domain}/likes/#{p["reaction_id"]}")
+        activity_id = if mode == :undo, do: base <> "/undo", else: base
 
         case mode do
           :create ->
@@ -184,7 +184,7 @@ defmodule SukhiDelivery.Outbox.Handlers.Social do
               recipientInboxes: recipients,
               inner: %{
                 type: "Like",
-                id: "https://#{domain}/likes/#{p["reaction_id"]}",
+                id: base,
                 object: note_ap_id
               }
             }
@@ -236,8 +236,8 @@ defmodule SukhiDelivery.Outbox.Handlers.Social do
         recipients = Enum.uniq(recipients)
         domain = SukhiDelivery.Config.domain!()
 
-        activity_id =
-          "https://#{domain}/announces/#{p["boost_id"]}#{if mode == :undo, do: "/undo", else: ""}"
+        base = address(p, "https://#{domain}/announces/#{p["boost_id"]}")
+        activity_id = if mode == :undo, do: base <> "/undo", else: base
 
         case mode do
           :create ->
@@ -257,7 +257,7 @@ defmodule SukhiDelivery.Outbox.Handlers.Social do
               recipientInboxes: recipients,
               inner: %{
                 type: "Announce",
-                id: "https://#{domain}/announces/#{p["boost_id"]}",
+                id: base,
                 object: note_ap_id
               }
             }
@@ -268,6 +268,11 @@ defmodule SukhiDelivery.Outbox.Handlers.Social do
   end
 
   def announce(_, _), do: :missing_fields
+
+  # The address of a Follow / Like / Announce: the one the row keeps (`ap_id`, a row moved from the
+  # old store keeps the address it went out with), else the one made from the row's id. An Undo
+  # names that address, so the remote matches it with what it was sent.
+  defp address(p, made), do: p["ap_id"] || made
 
   def collection_op(%{"account_id" => account_id, "note_ap_id" => note_ap_id} = p, op) do
     case actor_for(account_id) do

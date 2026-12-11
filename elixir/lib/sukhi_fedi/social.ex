@@ -287,6 +287,7 @@ defmodule SukhiFedi.Social do
               fn %{follow: f} ->
                 %{
                   follow_id: f.id,
+                  ap_id: f.ap_id,
                   follower_uri: f.follower_uri,
                   followee_id: f.followee_id
                 }

@@ -117,6 +117,7 @@ defmodule SukhiFedi.Notes.Interactions do
             fn _ ->
               %{
                 reaction_id: r.id,
+                ap_id: r.ap_id,
                 account_id: r.account_id,
                 note_id: r.note_id,
                 note_ap_id: note.ap_id,
@@ -235,6 +236,7 @@ defmodule SukhiFedi.Notes.Interactions do
             fn _ ->
               %{
                 reaction_id: r.id,
+                ap_id: r.ap_id,
                 account_id: r.account_id,
                 note_id: r.note_id,
                 note_ap_id: note.ap_id,
@@ -325,6 +327,7 @@ defmodule SukhiFedi.Notes.Interactions do
             fn _ ->
               %{
                 boost_id: b.id,
+                ap_id: b.ap_id,
                 account_id: b.account_id,
                 note_id: b.note_id,
                 note_ap_id: note.ap_id,

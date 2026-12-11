@@ -184,6 +184,24 @@ defmodule SukhiFedi.Integration.SocialTest do
       assert ev.payload["followee_id"] == bob_remote.id
     end
 
+    test "the follow.undone of a row moved from the old store carries its address" do
+      alice = create_account!("alice_old_unf")
+      bob_remote = create_remote_account!("bob_old_unf", "social.example")
+      {:ok, follow} = Social.request_follow(alice, bob_remote.id)
+      old = "https://old.example/follows/77"
+      Repo.update!(Ecto.Changeset.change(Repo.get!(Follow, follow.id), ap_id: old))
+
+      {:ok, _} = Social.unfollow(alice, bob_remote.id)
+
+      ev =
+        SukhiFedi.AccountRepo.one!(
+          from e in OutboxEvent,
+            where: e.subject == "sns.outbox.follow.undone" and e.aggregate_id == ^to_string(follow.id)
+        )
+
+      assert ev.payload["ap_id"] == old
+    end
+
     test "local-target unfollow deletes the row but skips the outbox event" do
       alice = create_account!("alice_local_unf")
       bob = create_account!("bob_local_unf")
