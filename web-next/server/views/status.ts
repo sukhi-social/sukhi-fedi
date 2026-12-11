@@ -17,6 +17,7 @@ import { phrase } from '../phrase.ts';
 import { timeWords } from '../time.ts';
 import { avatar, icon } from './parts.ts';
 import { translateSlot, type Slot } from './translate.ts';
+import { postPath } from '../sid.ts';
 
 export type StatusOpts = {
   me: Account | null;
@@ -181,7 +182,7 @@ function inner(ctx: Ctx, s: Status, o: StatusOpts): SafeHtml {
   const titleBlock = title
     ? o.full
       ? html`<h1 class="article-title reader-title"${langAttr}>${title}</h1>`
-      : html`<h2 class="article-title"${langAttr}><a href="/@${a.acct}/${s.id}">${title}</a></h2>`
+      : html`<h2 class="article-title"${langAttr}><a href="${postPath(a.acct, s.id)}">${title}</a></h2>`
     : '';
   const isRemote = a.acct.includes('@');
   const replyAcct = s.in_reply_to_account_id ? o.replyAccts?.get(s.in_reply_to_account_id) : undefined;
@@ -194,14 +195,14 @@ function inner(ctx: Ctx, s: Status, o: StatusOpts): SafeHtml {
       ${s.group ? html`<a class="reply-to status-group" href="/@${s.group.acct}">${t('group.badge')} · ${nameHtml(s.group)}</a>` : ''}
       ${s.in_reply_to_id
         ? replyAcct
-          ? html`<a class="reply-to" href="/@${replyAcct}/${s.in_reply_to_id}">${icon('reply')} ${t('status.replyTo', { acct: replyAcct })}</a>`
+          ? html`<a class="reply-to" href="${postPath(replyAcct, s.in_reply_to_id)}">${icon('reply')} ${t('status.replyTo', { acct: replyAcct })}</a>`
           : html`<span class="reply-to">${icon('reply')} ${t('status.replyToUnknown')}</span>`
         : ''}
       <header class="meta">
         <a class="display-name" href="/@${a.acct}">${nameHtml(a)}</a>
         <a class="handle" href="/@${a.acct}">@${a.acct}</a>
         <span class="sep">·</span>
-        <a class="timestamp" href="/@${a.acct}/${s.id}"><time datetime="${s.created_at}">${timeWords(s.created_at, ctx.locale, new Date(), ctx.tz)}</time></a>
+        <a class="timestamp" href="${postPath(a.acct, s.id)}"><time datetime="${s.created_at}">${timeWords(s.created_at, ctx.locale, new Date(), ctx.tz)}</time></a>
         ${isRemote && s.url ? html`<a class="orig" href="${s.url}" target="_blank" rel="noopener noreferrer" title="${t('status.viewOriginal')}" up-follow="false">↗</a>` : ''}
       </header>
 
@@ -218,13 +219,13 @@ function inner(ctx: Ctx, s: Status, o: StatusOpts): SafeHtml {
               <div class="content" x-ref="content"${langAttr}>${body}</div>
             </div>
             ${s.title && !o.full
-              ? html`<a class="read-more" href="/@${a.acct}/${s.id}">${t('status.readArticle')}</a>`
+              ? html`<a class="read-more" href="${postPath(a.acct, s.id)}">${t('status.readArticle')}</a>`
               : html`<button type="button" class="read-more" x-show="tall && !expanded" x-cloak @click="expanded = true">${t('status.readMore')}</button>`}
           </div>
           ${translation}`}
 
       ${s.quote
-        ? html`<a class="quote-card" href="/@${s.quote.account.acct}/${s.quote.id}">
+        ? html`<a class="quote-card" href="${postPath(s.quote.account.acct, s.quote.id)}">
             <div class="quote-head">
               ${avatar(s.quote.account.avatar, nameOf(s.quote.account), 'quote-avatar')}
               <span class="quote-name">${nameHtml(s.quote.account)}</span>
@@ -236,7 +237,7 @@ function inner(ctx: Ctx, s: Status, o: StatusOpts): SafeHtml {
 
       ${s.spoiler_text ? '' : mediaBlock}
 
-      ${s.poll ? pollBlock(ctx, s.poll, { href: s.url ?? `/@${a.acct}/${s.id}`, remote: !!s.url, canVote: !!o.me }) : ''}
+      ${s.poll ? pollBlock(ctx, s.poll, { href: s.url ?? postPath(a.acct, s.id), remote: !!s.url, canVote: !!o.me }) : ''}
 
       ${s.card && s.media_attachments.length === 0 && !s.quote
         ? html`<a class="preview-card" href="${s.card.url}" target="_blank" rel="noopener noreferrer nofollow" up-follow="false">

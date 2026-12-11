@@ -12,6 +12,7 @@ import { renderEmojis } from '../emoji.ts';
 import { timeWords } from '../time.ts';
 import type { Account, MediaAttachment, Status } from '../types.ts';
 import { icon } from './parts.ts';
+import { postPath } from '../sid.ts';
 
 export const PIN = '📌';
 
@@ -117,7 +118,7 @@ export function clipCard(ctx: Ctx, me: Account, s: Status): SafeHtml {
   const label = pinned ? t('clips.unpin') : t('clips.pin');
 
   return html`<article class="clip" id="${dom}" data-in-place>
-    <header class="clip-head"><a class="clip-when" href="/@${s.account.acct}/${s.id}"><time datetime="${s.created_at}">${timeWords(s.created_at, ctx.locale, new Date(), ctx.tz)}</time></a></header>
+    <header class="clip-head"><a class="clip-when" href="${postPath(s.account.acct, s.id)}"><time datetime="${s.created_at}">${timeWords(s.created_at, ctx.locale, new Date(), ctx.tz)}</time></a></header>
     ${s.spoiler_text
       ? html`<details><summary>${s.spoiler_text}</summary><div class="clip-body content">${raw(renderEmojis(body, s.emojis))}</div></details>`
       : text ? html`<div class="clip-body content">${raw(renderEmojis(body, s.emojis))}</div>` : ''}
