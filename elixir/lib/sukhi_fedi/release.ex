@@ -251,6 +251,24 @@ defmodule SukhiFedi.Release do
   end
 
   @doc """
+  Move the rows of the old Datalevin store into this version (`SukhiFedi.Legacy.Import`).
+  `rows_path` is the `rows.edn` that `sukhi-export` wrote from a cold copy. Only into an empty
+  store and an empty `accounts` table, whose tables are already migrated (a boot does it, or
+  `SukhiFedi.AccountRepo.Migrate`). Prints and returns the report.
+
+      bin/combined eval 'SukhiFedi.Release.import_legacy("/import/rows.edn")'
+  """
+  def import_legacy(rows_path) when is_binary(rows_path) do
+    load_app()
+    report = with_stores(fn -> SukhiFedi.Legacy.Import.run(rows_path) end)
+
+    for {table, counts} <- Enum.sort(report),
+        do: IO.puts("#{table}: #{inspect(counts)}")
+
+    report
+  end
+
+  @doc """
   Bootstrap the first admin account. Creates a local account with
   `is_admin: true`, bypassing the invite-code requirement that normal
   signup enforces.
