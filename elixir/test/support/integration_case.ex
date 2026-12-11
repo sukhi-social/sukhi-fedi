@@ -62,7 +62,7 @@ defmodule SukhiFedi.IntegrationCase do
              suspension_ignores,
              announcements, delivery_receipts, maintenance_runs, metric_samples,
              peer_capabilities, pull_cursors, pull_hosts, pull_peer_stats, pull_peers,
-             pull_pending, pull_stats
+             pull_pending, pull_stats, legacy_ids
     CASCADE
     """)
   end

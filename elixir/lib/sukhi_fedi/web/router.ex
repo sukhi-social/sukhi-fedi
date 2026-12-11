@@ -478,12 +478,13 @@ defmodule SukhiFedi.Web.Router do
   # ブラウザ以外(LLM のクローラ等、JS を実行しない/しないクライアント)
   # が直接見に来たときは、投稿をそのまま Markdown で返す。ブラウザには
   # 頁を持っている web(front)が答える ── ここは頁を持たない。
+  # the id in the address is the UUID, its `s1k` form, or a note's number from before UUIDv7
   get "/posts/:id" do
-    serve_post_page(conn, conn.path_params["id"])
+    serve_post_page(conn, SukhiFedi.Views.Ids.to_uuid(conn.path_params["id"], :note))
   end
 
   get "/d/:slug/p/:id" do
-    serve_post_page(conn, conn.path_params["id"])
+    serve_post_page(conn, SukhiFedi.Views.Ids.to_uuid(conn.path_params["id"], :note))
   end
 
   get "/api/nodeinfo" do

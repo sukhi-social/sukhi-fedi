@@ -13,7 +13,7 @@ defmodule SukhiFedi.Web.NoteController do
 
   import Plug.Conn
   alias SukhiFedi.AP.{ActorJson, MediaSerialize, Titled}
-  alias SukhiFedi.Notes.{Ids, Parts, Replies}
+  alias SukhiFedi.Notes.{Parts, Replies}
   alias SukhiFedi.Repo
   alias SukhiFedi.Schema.Account
   alias SukhiFedi.Views.Note
@@ -45,7 +45,7 @@ defmodule SukhiFedi.Web.NoteController do
     note_id_raw = conn.path_params["note_id"]
     actor_uri = ActorJson.actor_uri(username)
 
-    with note_id when is_binary(note_id) <- Ids.parse_id(note_id_raw),
+    with note_id when is_binary(note_id) <- SukhiFedi.Views.Ids.to_uuid(note_id_raw, :note),
          %Account{id: aid} <- SukhiFedi.Accounts.by_local_username(username),
          %Note{} = note <- Repo.get(Note, note_id),
          true <- note.account_id == aid,
@@ -63,7 +63,7 @@ defmodule SukhiFedi.Web.NoteController do
     username = conn.path_params["name"]
     note_id_raw = conn.path_params["note_id"]
 
-    with note_id when is_binary(note_id) <- Ids.parse_id(note_id_raw),
+    with note_id when is_binary(note_id) <- SukhiFedi.Views.Ids.to_uuid(note_id_raw, :note),
          %Account{id: aid} <- SukhiFedi.Accounts.by_local_username(username),
          %Note{} = note <- Repo.get(Note, note_id),
          true <- note.account_id == aid,

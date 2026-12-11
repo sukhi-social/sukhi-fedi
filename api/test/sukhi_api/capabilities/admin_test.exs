@@ -253,7 +253,7 @@ defmodule SukhiApi.Capabilities.AdminTest do
     test "defaults to status=open, paginated" do
       reports = [
         %{
-          id: 1,
+          id: uuid(1),
           status: "open",
           comment: "spam",
           account: user_fixture(2, "reporter"),
@@ -285,7 +285,7 @@ defmodule SukhiApi.Capabilities.AdminTest do
   describe "POST /api/admin/reports/:id/resolve" do
     test "marks report resolved" do
       resolved = %{
-        id: 1,
+        id: uuid(1),
         status: "resolved",
         comment: "spam",
         account: user_fixture(2, "reporter"),
@@ -301,7 +301,7 @@ defmodule SukhiApi.Capabilities.AdminTest do
         get_report: {:ok, resolved}
       })
 
-      req = authed("POST", "/api/admin/reports/1/resolve", admin_fixture(), ["admin:write"])
+      req = authed("POST", "/api/admin/reports/#{uuid(1)}/resolve", admin_fixture(), ["admin:write"])
       {:ok, resp} = Router.handle(req)
       assert resp.status == 200
 

@@ -496,6 +496,18 @@ defmodule SukhiFedi.Integration.TimelinesTest do
       # not an id at all: no cursor, as before
       assert [%{id: ^id}] = SukhiFedi.Accounts.list_statuses(alice.id, max_id: "nope")
     end
+
+    test "an id no record ever had, beside other conditions, is no record (not a 500)" do
+      alice = create_account!("alice_never")
+      never = Ecto.UUID.generate(version: 7)
+
+      assert nil == SukhiFedi.Notifications.get(alice.id, never)
+      assert :ok = SukhiFedi.Notifications.dismiss(alice.id, never)
+      assert {:error, :not_found} = SukhiFedi.Conversations.mark_read(alice.id, never)
+
+      assert {:error, :media_not_owned} =
+               Notes.create_status(alice, %{"status" => "with", "media_ids" => [never]})
+    end
   end
 
   defp local_uri(username), do: "https://#{SukhiFedi.Config.domain!()}/users/#{username}"

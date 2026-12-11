@@ -61,7 +61,7 @@ defmodule SukhiFedi.AP.Instructions.Memberships do
 
     with true <- String.starts_with?(join_id, prefix),
          id when is_binary(id) <-
-           join_id |> String.replace_prefix(prefix, "") |> SukhiFedi.Coercion.parse_uuid() do
+           join_id |> String.replace_prefix(prefix, "") |> SukhiFedi.Views.Ids.held() do
       group_uri
       |> asked()
       |> where([m], m.id == ^id)

@@ -254,7 +254,7 @@ defmodule SukhiFedi.Addons.Deco.Posts do
   def update_post(author, note_id, params) do
     account_id = id_of(author)
 
-    case fetch_owned(Ids.parse_id(note_id), account_id) do
+    case fetch_owned(SukhiFedi.Views.Ids.held(note_id), account_id) do
       {:ok, {note, dn, account}} -> do_update(note, dn, account, stringify(params))
       {:error, _} = err -> err
     end
@@ -268,7 +268,8 @@ defmodule SukhiFedi.Addons.Deco.Posts do
   @spec delete_post(Account.t() | Ecto.UUID.t(), String.t()) ::
           :ok | {:error, :not_found | :forbidden}
   def delete_post(author, note_id) do
-    with {:ok, {note, _dn, _account}} <- fetch_owned(Ids.parse_id(note_id), id_of(author)),
+    with {:ok, {note, _dn, _account}} <-
+           fetch_owned(SukhiFedi.Views.Ids.held(note_id), id_of(author)),
          {:ok, _deleted} <- Notes.delete_note(note.account_id, note.id) do
       :ok
     end
@@ -294,7 +295,7 @@ defmodule SukhiFedi.Addons.Deco.Posts do
           {:ok, %{folded: boolean()}} | {:error, :not_found | :forbidden}
   def report_post(reporter, note_id, comment \\ nil) do
     reporter_id = id_of(reporter)
-    id = Ids.parse_id(note_id)
+    id = SukhiFedi.Views.Ids.held(note_id)
 
     case id && Repo.get(Note, id) do
       nil ->
@@ -621,7 +622,7 @@ defmodule SukhiFedi.Addons.Deco.Posts do
   """
   @spec ap_id_for_post(String.t()) :: {:ok, String.t()} | {:error, :not_found}
   def ap_id_for_post(note_id) do
-    with id when is_binary(id) <- Ids.parse_id(note_id),
+    with id when is_binary(id) <- SukhiFedi.Views.Ids.held(note_id),
          ap_id when is_binary(ap_id) <-
            Repo.one(
              from(dn in DecoNote,
@@ -641,7 +642,7 @@ defmodule SukhiFedi.Addons.Deco.Posts do
   @spec get_post(String.t(), Ecto.UUID.t() | nil) ::
           {:ok, map()} | {:error, :not_found}
   def get_post(note_id, viewer_id \\ nil) do
-    with id when is_binary(id) <- Ids.parse_id(note_id),
+    with id when is_binary(id) <- SukhiFedi.Views.Ids.held(note_id),
          {note, dn, slug} <-
            Repo.one(
              from(dn in DecoNote,
@@ -672,7 +673,7 @@ defmodule SukhiFedi.Addons.Deco.Posts do
   @doc "投稿の板の slug。id だけの住所(`/posts/:id`、`/@alice/:id`)を `/d/<slug>/p/:id` へ回すため。"
   @spec slug_for_post(String.t()) :: {:ok, String.t()} | {:error, :not_found}
   def slug_for_post(note_id) do
-    with id when is_binary(id) <- Ids.parse_id(note_id),
+    with id when is_binary(id) <- SukhiFedi.Views.Ids.held(note_id),
          slug when is_binary(slug) <-
            Repo.one(
              from(dn in DecoNote,
@@ -853,7 +854,7 @@ defmodule SukhiFedi.Addons.Deco.Posts do
   defp id_of(id) when is_uuid(id), do: id
 
   defp get_note(note_id) do
-    case Ids.parse_id(note_id) do
+    case SukhiFedi.Views.Ids.held(note_id) do
       nil -> nil
       id -> Repo.get(Note, id)
     end

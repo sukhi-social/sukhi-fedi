@@ -100,7 +100,7 @@ defmodule SukhiFedi.Conversations do
   """
   @spec mark_read(String.t(), String.t()) :: {:ok, map()} | {:error, :not_found}
   def mark_read(viewer_id, conversation_id) when is_uuid(viewer_id) do
-    case SukhiFedi.Coercion.parse_uuid(conversation_id) do
+    case SukhiFedi.Views.Ids.held(conversation_id) do
       nil ->
         {:error, :not_found}
 
@@ -162,7 +162,7 @@ defmodule SukhiFedi.Conversations do
   # The `account_id` clause is the authorization — someone else's row simply
   # doesn't exist from here (CODE_STYLE §5).
   defp viewer_conversation_ap_id(viewer_id, conversation_id) do
-    case SukhiFedi.Coercion.parse_uuid(conversation_id) do
+    case SukhiFedi.Views.Ids.held(conversation_id) do
       nil ->
         nil
 

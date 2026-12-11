@@ -244,7 +244,7 @@ defmodule SukhiFedi.Notifications do
   def get(%Account{id: id}, notif_id, ask), do: get(id, notif_id, ask)
 
   def get(account_id, notif_id, ask) when is_uuid(account_id) do
-    nid = SukhiFedi.Coercion.parse_uuid(notif_id)
+    nid = SukhiFedi.Views.Ids.held(notif_id)
 
     if is_nil(nid) do
       nil
@@ -281,7 +281,7 @@ defmodule SukhiFedi.Notifications do
   def dismiss(%Account{id: id}, notif_id, ask), do: dismiss(id, notif_id, ask)
 
   def dismiss(account_id, notif_id, ask) when is_uuid(account_id) do
-    nid = SukhiFedi.Coercion.parse_uuid(notif_id)
+    nid = SukhiFedi.Views.Ids.held(notif_id)
     now = now()
 
     if nid do

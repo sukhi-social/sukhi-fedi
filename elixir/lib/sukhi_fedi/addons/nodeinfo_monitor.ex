@@ -100,10 +100,13 @@ defmodule SukhiFedi.Addons.NodeinfoMonitor do
     Repo.all(from(s in Server, where: not is_nil(s.watcher_id), order_by: [asc: s.domain]))
   end
 
+  # by the id alone, then the watch: the store refuses an id no record had beside other conditions
   def get(id) do
-    case SukhiFedi.Coercion.parse_uuid(id) do
-      nil -> nil
-      uuid -> Repo.one(from(s in Server, where: s.id == ^uuid and not is_nil(s.watcher_id)))
+    with uuid when not is_nil(uuid) <- SukhiFedi.Coercion.parse_uuid(id),
+         %Server{watcher_id: w} = s when not is_nil(w) <- Repo.get(Server, uuid) do
+      s
+    else
+      _ -> nil
     end
   end
 

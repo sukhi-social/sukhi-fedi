@@ -47,7 +47,7 @@ defmodule SukhiApi.Capabilities.MastodonModeration do
 
   defp rel_action(req, op) do
     with_viewer(req, fn v ->
-      id = parse_account_id(req[:path_params]["id"])
+      id = parse_uuid(req[:path_params]["id"])
 
       if is_nil(id) do
         ok(404, %{error: "not_found"})
@@ -104,8 +104,8 @@ defmodule SukhiApi.Capabilities.MastodonModeration do
   def create_report(req) do
     with_viewer(req, fn v ->
       body = decode_body(req)
-      target_id = parse_account_id(body["account_id"])
-      note_id = parse_id(body["status_ids"] && List.wrap(body["status_ids"]) |> List.first())
+      target_id = parse_uuid(body["account_id"])
+      note_id = parse_uuid(body["status_ids"] && List.wrap(body["status_ids"]) |> List.first())
       comment = body["comment"] || ""
 
       if is_nil(target_id) do
@@ -218,24 +218,14 @@ defmodule SukhiApi.Capabilities.MastodonModeration do
     end
   end
 
-  defp parse_account_id(id) do
+  # an account's or a note's id (a note id that is none: the report goes without it)
+  defp parse_uuid(id) do
     case SukhiShared.Uuid.cast(id) do
       {:ok, id} -> id
       :error -> nil
     end
   end
 
-  defp parse_id(nil), do: nil
-  defp parse_id(id) when is_integer(id), do: id
-
-  defp parse_id(id) when is_binary(id) do
-    case Integer.parse(id) do
-      {n, ""} -> n
-      _ -> nil
-    end
-  end
-
-  defp parse_id(_), do: nil
 
   defp format_dt(%DateTime{} = dt), do: DateTime.to_iso8601(dt)
   defp format_dt(%NaiveDateTime{} = dt), do: NaiveDateTime.to_iso8601(dt)

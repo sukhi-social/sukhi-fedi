@@ -109,4 +109,13 @@ defmodule SukhiFedi.Views.IdsTest do
     assert {:error, changeset} = insert(%Note{}, &Note.changeset/2, attrs)
     assert Keyword.keys(changeset.errors) == [:ap_id]
   end
+
+  test "to_uuid: the UUID, its s1 form (grouped or in upper case too); anything else is none" do
+    for form <- [@uuid, @s1, String.upcase(@s1), "s1kon-20261127-09z13b-24vcf-2tpy8-vep2a"] do
+      assert Ids.to_uuid(form) == @uuid, form
+    end
+
+    # a number needs its kind (the table it was counted in) before `legacy_ids` is read
+    assert Ids.to_uuids([{"nope", :status}, {"12", nil}, {nil, :note}]) == [nil, nil, nil]
+  end
 end

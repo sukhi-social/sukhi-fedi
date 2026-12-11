@@ -842,10 +842,7 @@ defmodule SukhiFedi.Notes.Create do
   defp attachment_descriptors([], _account_id), do: []
 
   defp attachment_descriptors(media_ids, account_id) do
-    by_id =
-      from(m in Media, where: m.id in ^media_ids and m.account_id == ^account_id)
-      |> Repo.all()
-      |> Map.new(&{&1.id, &1})
+    by_id = Repo |> owned_media(media_ids, account_id) |> Map.new(&{&1.id, &1})
 
     media_ids
     |> Enum.map(&Map.get(by_id, &1))
@@ -863,6 +860,14 @@ defmodule SukhiFedi.Notes.Create do
     |> Enum.reject(&is_nil/1)
   end
 
+  # The author's media among `media_ids`. They come from the client: one no record ever had is left
+  # out before the query (the store refuses it beside the owner condition), so it counts as not
+  # owned.
+  defp owned_media(repo, media_ids, account_id) do
+    known = Enum.filter(media_ids, &SukhiFedi.Views.Ids.held?/1)
+    repo.all(from(m in Media, where: m.id in ^known and m.account_id == ^account_id))
+  end
+
   # Writes the note (`:note`) with the media it names. The media must be the author's: checked in
   # the same transaction, before the note is written; then each is stamped `attached_at`, so
   # later `update_media/3` calls are refused.
@@ -874,9 +879,7 @@ defmodule SukhiFedi.Notes.Create do
   defp attach_media(multi, media_ids, account_id, attrs, opts) do
     multi
     |> Multi.run(:media_check, fn repo, _changes ->
-      owned =
-        from(m in Media, where: m.id in ^media_ids and m.account_id == ^account_id, select: m.id)
-        |> repo.all()
+      owned = repo |> owned_media(media_ids, account_id) |> Enum.map(& &1.id)
 
       if MapSet.equal?(MapSet.new(owned), MapSet.new(media_ids)) do
         {:ok, owned}

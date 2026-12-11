@@ -6,7 +6,7 @@ defmodule SukhiFedi.Views.Ids do
   reversible, `sukhi_id_s1_section_draft.md`).
   """
 
-  import Ecto.Query, only: [where: 3]
+  import Ecto.Query, only: [where: 3, from: 2]
 
   @alphabet ~c"0123456789abcdefghjkmnpqrstvwxyz"
   @digits Map.new(Enum.with_index(@alphabet))
@@ -108,10 +108,77 @@ defmodule SukhiFedi.Views.Ids do
     end
   end
 
-  # ecto_hosi's own question before an insert with a given id: does a record have it, or had it
-  # (a delete keeps the id taken until an erase). `Repo.facts/1` cannot tell: a record deleted
-  # outright, like an undone boost, has no facts left.
-  defp held?(id) do
+  # The tables an old number of each kind was counted in, in the order to look (a status was a
+  # note or, in a timeline, a boost; notes counted from snowflakes, boosts from 1, so they do not
+  # meet).
+  @legacy %{
+    status: ["notes", "boosts"],
+    note: ["notes"],
+    account: ["accounts"],
+    notification: ["notifications"]
+  }
+
+  @doc """
+  The UUID an ID from outside names, or `nil`: the one place the forms are turned into it. Takes
+  the UUID, its `s1k` form, or a number the server gave before UUIDv7 (`kind` says what it
+  numbered: #{inspect(Map.keys(@legacy))}; the migration tool kept the numbers in `legacy_ids`).
+  """
+  def to_uuid(api_id, kind \\ nil), do: hd(to_uuids([{api_id, kind}]))
+
+  @doc "`to_uuid/2` for many `{api_id, kind}`, in order, with one read of `legacy_ids`."
+  def to_uuids(pairs) do
+    read = Enum.map(pairs, fn {api_id, kind} -> {read_id(api_id), kind} end)
+
+    olds =
+      for {{:old, n}, kind} <- read, Map.has_key?(@legacy, kind), uniq: true, do: n
+
+    found = legacy(olds)
+
+    Enum.map(read, fn
+      {{:ok, id}, _} -> id
+      {{:old, n}, kind} -> Enum.find_value(Map.get(@legacy, kind, []), &found[{&1, n}])
+      _ -> nil
+    end)
+  end
+
+  defp read_id(api_id) do
+    with :error <- parse_cursor(api_id) do
+      case is_binary(api_id) && Integer.parse(api_id) do
+        {n, ""} when n > 0 and n < 0x8000000000000000 -> {:old, n}
+        _ -> :error
+      end
+    end
+  end
+
+  defp legacy([]), do: %{}
+
+  defp legacy(olds) do
+    from(l in "legacy_ids",
+      where: l.old_id in ^olds,
+      select: {{l.kind, l.old_id}, type(l.id, Ecto.UUID)}
+    )
+    |> SukhiFedi.AccountRepo.all()
+    |> Map.new()
+  end
+
+  @doc """
+  A record's id from outside (a UUID), when a record has it or had it; `nil` otherwise. hosigraph
+  refuses an id no record ever had in any condition but a lone `id ==`: an id from outside that
+  meets other conditions goes through here first.
+  """
+  def held(api_id) do
+    case SukhiFedi.Coercion.parse_uuid(api_id) do
+      nil -> nil
+      id -> if held?(id), do: id
+    end
+  end
+
+  @doc """
+  Whether a record has the id (a UUID), or had it. ecto_hosi's own question before an insert with
+  a given id (a delete keeps the id taken until an erase). `Repo.facts/1` cannot tell: a record
+  deleted outright, like an undone boost, has no facts left.
+  """
+  def held?(id) do
     meta = Ecto.Hosi.RepoApi.meta(SukhiFedi.Repo)
     Ecto.Hosi.Backend.taken?(meta, Ecto.Hosi.RepoApi.entity_id(meta, id, "Views.Ids.cursor/1"))
   end

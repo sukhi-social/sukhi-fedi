@@ -181,7 +181,7 @@ defmodule SukhiApi.Capabilities.Admin do
 
   def show_report(req) do
     with {:ok, _admin} <- AdminAuth.require_admin(req),
-         {:ok, id} <- parse_int(req[:path_params]["id"]) do
+         {:ok, id} <- parse_id(req[:path_params]["id"]) do
       case GatewayRpc.run(SukhiFedi.Addons.Moderation, :get_report, [id]) do
         {:ok, report} -> ok(200, AdminReport.render(report))
         {:error, :not_found} -> ok(404, %{error: "report_not_found"})
@@ -189,13 +189,13 @@ defmodule SukhiApi.Capabilities.Admin do
       end
     else
       {:error, :forbidden} -> ok(403, %{error: "admin_required"})
-      {:error, :bad_int} -> ok(400, %{error: "invalid_id"})
+      {:error, :bad_id} -> ok(400, %{error: "invalid_id"})
     end
   end
 
   def resolve_report(req) do
     with {:ok, admin} <- AdminAuth.require_admin(req),
-         {:ok, id} <- parse_int(req[:path_params]["id"]) do
+         {:ok, id} <- parse_id(req[:path_params]["id"]) do
       case GatewayRpc.run(SukhiFedi.Addons.Moderation, :resolve_report, [id, admin.id]) do
         {:ok, report} ->
           case GatewayRpc.run(SukhiFedi.Addons.Moderation, :get_report, [report.id]) do
@@ -211,7 +211,7 @@ defmodule SukhiApi.Capabilities.Admin do
       end
     else
       {:error, :forbidden} -> ok(403, %{error: "admin_required"})
-      {:error, :bad_int} -> ok(400, %{error: "invalid_id"})
+      {:error, :bad_id} -> ok(400, %{error: "invalid_id"})
     end
   end
 
@@ -400,15 +400,13 @@ defmodule SukhiApi.Capabilities.Admin do
   defp parse_query(""), do: %{}
   defp parse_query(q) when is_binary(q), do: URI.decode_query(q)
 
-  defp parse_int(s) when is_binary(s) do
-    case Integer.parse(s) do
-      {n, ""} -> {:ok, n}
-      _ -> {:error, :bad_int}
+  # a report's id (a UUIDv7)
+  defp parse_id(s) do
+    case SukhiShared.Uuid.cast(s) do
+      {:ok, id} -> {:ok, id}
+      :error -> {:error, :bad_id}
     end
   end
-
-  defp parse_int(n) when is_integer(n), do: {:ok, n}
-  defp parse_int(_), do: {:error, :bad_int}
 
   defp parse_uuid(s) do
     case SukhiShared.Uuid.cast(s) do

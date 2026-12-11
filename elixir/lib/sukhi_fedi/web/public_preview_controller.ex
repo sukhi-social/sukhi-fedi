@@ -109,7 +109,7 @@ defmodule SukhiFedi.Web.PublicPreviewController do
   """
   @spec note(Plug.Conn.t()) :: Plug.Conn.t()
   def note(conn) do
-    id = conn.path_params["note_id"] || conn.path_params["id"]
+    id = SukhiFedi.Views.Ids.to_uuid(conn.path_params["note_id"] || conn.path_params["id"], :note)
 
     case Notes.get_note(id, nil) do
       {:ok, %Note{account: %Account{domain: nil}} = note} -> render_note(conn, note)
