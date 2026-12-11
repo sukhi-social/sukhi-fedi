@@ -53,19 +53,22 @@ Read `ARCHITECTURE.md` first. This page covers what the store changes.
 ## Configuration
 
 `SukhiFedi.Store.Config` reads the environment. Today the store uses `DATALEVIN_DIR` (hosigraph
-keeps its files in `<dir>/ecto_hosi`) and `DATALEVIN_BIN` (the `dtlv` it runs; `HOSI_JAR` runs
-the standalone jar on a JVM instead). The durability and size knobs (`DATALEVIN_DURABILITY`,
+keeps its files in `<dir>/ecto_hosi`). The khana (hosigraph's "now") is khana-rkt inside the
+BEAM's process when `HOSI_RACKET` names its Racket bundle, as the release images do; otherwise
+it is `DATALEVIN_BIN` (the `dtlv` it runs; `HOSI_JAR` runs the standalone jar on a JVM instead).
+A switch between them makes the khana again from the log on the first open. The durability and size knobs (`DATALEVIN_DURABILITY`,
 `DATALEVIN_XMX`, ...) are still parsed but **not yet handed to hosigraph**.
 
 ## A new instance
 
 Run the combined release with PostgreSQL (`DB_*`) and a directory for
-`DATALEVIN_DIR`. `combined/Dockerfile` gives `dtlv` its own glibc. Both release images
-(`combined/Dockerfile`, `elixir/Dockerfile`) build libhosi from the hosigraph commit that
-`elixir/mix.lock` pins for `hosi` (`elixir/rel/build-libhosi-alpine.sh`, in a stage of its own), because
-hosigraph has no prebuilt release for that commit; they carry it at `/opt/libhosi`. That stage is the
-slow part of a cold build and reruns only when the pinned commit moves. The gateway image has no `dtlv`
-or JVM, so it cannot open the store by itself.
+`DATALEVIN_DIR`. Both release images (`combined/Dockerfile`, `elixir/Dockerfile`) build libhosi,
+with khana-rkt inside it, from the hosigraph commit that `elixir/mix.lock` pins for `hosi`
+(`elixir/rel/build-libhosi-alpine.sh`, in a stage of its own), because hosigraph has no prebuilt
+release for that commit; they carry it at `/opt/libhosi`, and the Racket bundle at
+`/opt/khana-rkt` (`HOSI_RACKET`). That stage builds Racket too, so it is the slow part of a cold
+build (some 10 minutes) and reruns only when the pinned commit moves. `combined/Dockerfile` also
+keeps `dtlv`, with its own glibc, for an instance that unsets `HOSI_RACKET`.
 
 ## Switching an existing instance
 

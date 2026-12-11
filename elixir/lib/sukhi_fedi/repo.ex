@@ -41,9 +41,11 @@ defmodule SukhiFedi.Repo do
 
   # Where hosigraph keeps its files and how it reaches Datalevin, from the same
   # variables the Datalevin store read (DATALEVIN_DIR, DATALEVIN_BIN), in a
-  # subdirectory of its own: the two do not share a format. `HOSI_JAR` (and
-  # `HOSI_JAVA`) run Datalevin as a JVM with the standalone jar instead of the
-  # native `dtlv`: for development and tests.
+  # subdirectory of its own: the two do not share a format. `HOSI_RACKET` (the
+  # images set it) runs khana-rkt inside this process from that Racket bundle,
+  # with no other program. Without it the khana is the native `dtlv`, or with
+  # `HOSI_JAR` (and `HOSI_JAVA`) Datalevin as a JVM with the standalone jar:
+  # for development and tests. A switch makes the khana again from the log.
   @impl true
   def init(_type, config) do
     c = SukhiFedi.Store.Config.current()
@@ -59,9 +61,10 @@ defmodule SukhiFedi.Repo do
   end
 
   defp khana(c) do
-    case System.get_env("HOSI_JAR") do
-      nil -> [dtlv: c.bin]
-      jar -> [jvm: jar, java: System.get_env("HOSI_JAVA", "java")]
+    case {System.get_env("HOSI_RACKET"), System.get_env("HOSI_JAR")} do
+      {bundle, _} when is_binary(bundle) -> [racket: bundle]
+      {nil, nil} -> [dtlv: c.bin]
+      {nil, jar} -> [jvm: jar, java: System.get_env("HOSI_JAVA", "java")]
     end
   end
 end

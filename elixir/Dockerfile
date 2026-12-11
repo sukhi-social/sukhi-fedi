@@ -21,7 +21,7 @@ RUN sed -n 's/^  "hosi": {:git, "[^"]*", "\([0-9a-f]*\)".*/\1/p' /mix.lock > /re
 FROM elixir:1.20-alpine AS libhosi
 COPY --from=libhosi-ref /ref /ref
 COPY elixir/rel/build-libhosi-alpine.sh /build-libhosi-alpine.sh
-RUN apk add --no-cache bash && bash /build-libhosi-alpine.sh /ref /opt/libhosi
+RUN apk add --no-cache bash && bash /build-libhosi-alpine.sh /ref /opt/libhosi /opt/khana-rkt
 
 # ── Elixir release build ──────────────────────────────────────────────────
 FROM elixir:1.20-alpine AS build
@@ -92,6 +92,11 @@ WORKDIR /app
 RUN apk add --no-cache libstdc++ openssl ncurses-libs
 
 COPY --from=libhosi /opt/libhosi /opt/libhosi
+# khana-rkt: the store's khana runs inside the BEAM's process (libhosi has it), from this
+# Racket bundle. (Without HOSI_RACKET the store would run `dtlv`, which only the combined
+# image has.)
+COPY --from=libhosi /opt/khana-rkt /opt/khana-rkt
+ENV HOSI_RACKET=/opt/khana-rkt
 COPY --from=build /app/_build/prod/rel/sukhi_fedi ./
 COPY elixir/rel/entrypoint.sh /app/entrypoint.sh
 RUN chmod +x /app/entrypoint.sh
