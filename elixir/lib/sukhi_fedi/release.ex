@@ -170,14 +170,24 @@ defmodule SukhiFedi.Release do
       fun.()
     else
       {:ok, result, _apps} =
-        Ecto.Migrator.with_repo(SukhiFedi.Repo, fn _repo ->
-          {:ok, result, _apps} =
-            Ecto.Migrator.with_repo(SukhiFedi.AccountRepo, fn _repo -> fun.() end)
-
-          result
-        end)
+        Ecto.Migrator.with_repo(SukhiFedi.AccountRepo, fn _repo -> with_store(fun) end)
 
       result
+    end
+  end
+
+  # The store is not opened with Ecto.Migrator.with_repo: that gives a repo 5
+  # seconds to stop, and hosigraph's close waits for the khana to finish its
+  # files, which after a large write (the legacy import) takes longer.
+  @store_close_timeout :timer.minutes(5)
+
+  defp with_store(fun) do
+    {:ok, _pid} = SukhiFedi.Repo.start_link(pool_size: 2)
+
+    try do
+      fun.()
+    after
+      SukhiFedi.Repo.stop(@store_close_timeout)
     end
   end
 
