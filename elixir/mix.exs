@@ -149,7 +149,7 @@ defmodule SukhiFedi.MixProject do
 
   # ecto_hosi 0.3.1 (sukhi-social/hosigraph#95: ids read from ecto-hosi/id, UUIDv7
   # ids ordered in Datalog); hosigraph-ex is unchanged there, so both take its tag.
-  @hosigraph "ecto-hosi-v0.3.1"
+  @hosigraph "ecto-hosi-v0.3.2"
 
   defp ecto_hosi_dep do
     case System.get_env("ECTO_HOSI_PATH") do
