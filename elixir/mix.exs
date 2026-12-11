@@ -147,11 +147,14 @@ defmodule SukhiFedi.MixProject do
     ]
   end
 
+  # hosigraph's main after sukhi-social/hosigraph#95 (ecto_hosi reads ids from
+  # ecto-hosi/id, and orders UUIDv7 ids in Datalog); there is no tag for it yet.
+  @hosigraph "b87fe76c66bcb75efd482402325221b618fe865f"
+
   defp ecto_hosi_dep do
     case System.get_env("ECTO_HOSI_PATH") do
       nil ->
-        {:ecto_hosi,
-         github: "sukhi-social/hosigraph", sparse: "ecto_hosi", tag: "ecto-hosi-v0.3.0"}
+        {:ecto_hosi, github: "sukhi-social/hosigraph", sparse: "ecto_hosi", ref: @hosigraph}
 
       path ->
         {:ecto_hosi, path: path, override: true}
@@ -166,7 +169,7 @@ defmodule SukhiFedi.MixProject do
         {:hosi,
          github: "sukhi-social/hosigraph",
          sparse: "hosigraph-ex",
-         tag: "ecto-hosi-v0.3.0",
+         ref: @hosigraph,
          override: true}
 
       path ->
