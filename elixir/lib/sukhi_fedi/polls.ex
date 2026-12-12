@@ -114,7 +114,7 @@ defmodule SukhiFedi.Polls do
   `replies.totalItems` is that option's running count. `endTime` (or
   `closed`) is the deadline; `votersCount` the distinct voter total.
   """
-  @spec ingest_remote_poll(String.t(), map()) :: :ok
+  @spec ingest_remote_poll(String.t(), map()) :: :ok | :rejected
   def ingest_remote_poll(note_id, %{} = object) do
     {choices, multiple?} = poll_choices(object)
     note = Repo.get(Note, note_id)
@@ -129,22 +129,28 @@ defmodule SukhiFedi.Polls do
 
       total = Enum.reduce(rows, 0, fn r, acc -> acc + r.votes_count end)
 
-      {:ok, poll} =
-        note
-        |> Poll.for_note(%{
-          multiple: multiple?,
-          expires_at: parse_end_time(object["endTime"] || object["closed"]),
-          voters_count: parse_count(object["votersCount"]) || total
-        })
-        |> Repo.insert()
+      # A choice the store would refuse (no title) is found before the poll is made, so no poll is
+      # left without its options; the Question that corrects it makes the poll.
+      if Enum.all?(rows, &PollOption.for_poll(%{account_id: note.account_id, id: note.id}, &1).valid?) do
+        {:ok, poll} =
+          note
+          |> Poll.for_note(%{
+            multiple: multiple?,
+            expires_at: parse_end_time(object["endTime"] || object["closed"]),
+            voters_count: parse_count(object["votersCount"]) || total
+          })
+          |> Repo.insert()
 
-      {:ok, _} =
-        rows
-        |> Enum.with_index()
-        |> Enum.map(fn {row, i} -> {:insert, {{:option, i}, PollOption.for_poll(poll, row)}} end)
-        |> Repo.write_batch()
+        {:ok, _} =
+          rows
+          |> Enum.with_index()
+          |> Enum.map(fn {row, i} -> {:insert, {{:option, i}, PollOption.for_poll(poll, row)}} end)
+          |> Repo.write_batch()
 
-      :ok
+        :ok
+      else
+        :rejected
+      end
     else
       :ok
     end

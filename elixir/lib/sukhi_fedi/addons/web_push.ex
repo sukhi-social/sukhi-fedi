@@ -50,8 +50,6 @@ defmodule SukhiFedi.Addons.WebPush do
   # A device is one endpoint, held by the account that last subscribed it: its keys are replaced
   # in place, and a device that moved to another account leaves the old one.
   def subscribe(account_id, endpoint, p256dh_key, auth_key, alerts \\ %{}) do
-    mine = Repo.get_by(PushSubscription, endpoint: endpoint, account_id: account_id)
-
     attrs = %{
       account_id: account_id,
       endpoint: endpoint,
@@ -60,16 +58,36 @@ defmodule SukhiFedi.Addons.WebPush do
       alerts: alerts
     }
 
+    save(mine(attrs), attrs)
+  end
+
+  defp mine(%{endpoint: endpoint, account_id: account_id}),
+    do: Repo.get_by(PushSubscription, endpoint: endpoint, account_id: account_id)
+
+  @doc false
+  # `mine` is what was looked up before. A request that wrote meanwhile makes it stale, and the
+  # endpoint's uniqueness then refuses the insert: look again, once, and update what is there.
+  def save(mine, attrs, retried? \\ false) do
     Multi.new()
     |> Multi.delete_all(
       :moved,
-      from(p in PushSubscription, where: p.endpoint == ^endpoint and p.account_id != ^account_id)
+      from(p in PushSubscription,
+        where: p.endpoint == ^attrs.endpoint and p.account_id != ^attrs.account_id
+      )
     )
     |> Multi.insert_or_update(:sub, PushSubscription.changeset(mine || %PushSubscription{}, attrs))
     |> Repo.transaction()
     |> case do
-      {:ok, %{sub: sub}} -> {:ok, sub}
-      {:error, _step, reason, _done} -> {:error, reason}
+      {:ok, %{sub: sub}} ->
+        {:ok, sub}
+
+      {:error, _step, %Ecto.Changeset{errors: errors} = reason, _done} ->
+        if not retried? and Keyword.has_key?(errors, :endpoint),
+          do: save(mine(attrs), attrs, true),
+          else: {:error, reason}
+
+      {:error, _step, reason, _done} ->
+        {:error, reason}
     end
   end
 

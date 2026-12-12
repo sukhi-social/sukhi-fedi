@@ -147,6 +147,23 @@ defmodule SukhiFedi.Integration.RebuildFromArchiveTest do
       assert :already = RebuildFromArchive.backfill_poll(question, :execute)
     end
 
+    test "a Question with a choice the store refuses is not counted as attached" do
+      ap_id = "https://hackers.pub/notes/arch-poll-untitled"
+      note = insert_remote_note(ap_id, published_at: ~U[2026-06-01 00:00:00Z])
+
+      question = %{
+        "id" => ap_id,
+        "type" => "Question",
+        "oneOf" => [
+          %{"type" => "Note", "name" => "yes", "replies" => %{"totalItems" => 1}},
+          %{"type" => "Note", "name" => "", "replies" => %{"totalItems" => 2}}
+        ]
+      }
+
+      assert :rejected_poll = RebuildFromArchive.backfill_poll(question, :execute)
+      refute Polls.has_poll?(note.id)
+    end
+
     test "a non-poll note object is skipped" do
       ap_id = "https://hackers.pub/notes/arch-plain"
       insert_remote_note(ap_id, published_at: ~U[2026-06-01 00:00:00Z])

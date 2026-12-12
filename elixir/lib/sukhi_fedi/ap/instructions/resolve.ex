@@ -30,7 +30,8 @@ defmodule SukhiFedi.AP.Instructions.Resolve do
       true ->
         case Accounts.by_actor_uri(actor_uri) do
           %Account{} = a ->
-            {:ok, a}
+            # its name record may be missing (`Names.ensure/1` failed after the row was written)
+            with {:ok, _} <- SukhiFedi.Names.ensure(a), do: {:ok, a}
 
           nil ->
             with {:ok, json} <- SukhiFedi.Federation.ActorFetcher.fetch(actor_uri),

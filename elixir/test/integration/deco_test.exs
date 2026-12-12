@@ -78,6 +78,22 @@ defmodule SukhiFedi.Integration.DecoTest do
       refute SukhiFedi.Repo.get(SukhiFedi.Views.Note, post.id)
     end
 
+    test "畳んだ板と同じ slug で立てなおそうとすると、slug が取られていると言う", %{author: author} do
+      slug = "again#{System.unique_integer([:positive])}"
+      {:ok, _} = Deco.create_deco(author, %{"slug" => slug, "name" => "いちど"})
+      assert :ok = Deco.delete_deco(slug)
+
+      # 表札の名前(`{slug}-deco`)は引退しても取られたまま ── 名前の側でなく slug の側で断る
+      assert {:error, {:validation, errors}} =
+               Deco.create_deco(author, %{"slug" => slug, "name" => "もういちど"})
+
+      assert Map.keys(errors) == [:slug]
+
+      # 表札を出さない板なら、その名前は要らないので立てなおせる
+      assert {:ok, _} =
+               Deco.create_deco(author, %{"slug" => slug, "name" => "もういちど", "has_actor" => false})
+    end
+
     test "無い板を畳もうとしても :not_found" do
       assert {:error, :not_found} = Deco.delete_deco("no-such-deco")
     end
@@ -1009,6 +1025,16 @@ defmodule SukhiFedi.Integration.DecoTest do
       never = SukhiFedi.Views.Ids.first_at(~U[2000-01-01 00:00:00Z])
       assert {:ok, []} = Deco.list_flow(talk.slug, since_id: never)
       assert {:ok, []} = Deco.list_flow(talk.slug, before_id: never)
+    end
+
+    test "since_id が ID でなくても、時刻の下限は外れない", %{author: author, talk: talk} do
+      {:ok, _old} = Deco.post(author, talk.slug, %{"status" => "きのう"})
+      Process.sleep(1_100)
+      {:ok, fresh} = Deco.post(author, talk.slug, %{"status" => "きょう"})
+      cut = SukhiFedi.Repo.get!(SukhiFedi.Views.Note, fresh.id).registered_at
+
+      assert {:ok, [row]} = Deco.list_flow(talk.slug, since: cut, since_id: "abc")
+      assert row.id == fresh.id
     end
 
     test "反応も乗る", %{author: author, talk: talk} do

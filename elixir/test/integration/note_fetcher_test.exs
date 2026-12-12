@@ -69,6 +69,69 @@ defmodule SukhiFedi.Integration.NoteFetcherTest do
     assert Repo.get!(Note, note.id).media_ids == note.media_ids
   end
 
+  describe "a name record another resolution made meanwhile" do
+    test "writing it again hands back the one that is there", %{mock_remote_url: base} do
+      domain = URI.parse(base).host
+
+      erin =
+        SukhiFedi.AccountRepo.insert!(%SukhiFedi.Schema.Account{
+          id: Ecto.UUID.generate(version: 7),
+          username: "erin",
+          domain: domain,
+          actor_uri: "https://#{domain}/users/erin"
+        })
+
+      {:ok, made} = SukhiFedi.Names.ensure(erin)
+
+      # a resolution that looked before `made` was written: its insert meets the taken id
+      assert {:ok, %{id: id}} = SukhiFedi.Names.insert(erin, made.kind)
+      assert id == erin.id
+    end
+  end
+
+  describe "an account whose name record is missing" do
+    # the account row was written and the name record was not (`Names.ensure/1` failed after it)
+    defp account_without_name!(domain, username) do
+      SukhiFedi.AccountRepo.insert!(%SukhiFedi.Schema.Account{
+        id: Ecto.UUID.generate(version: 7),
+        username: username,
+        domain: domain,
+        actor_uri: "https://#{domain}/users/#{username}"
+      })
+    end
+
+    test "resolving it gives it the name record", %{mock_remote_url: base} do
+      domain = URI.parse(base).host
+      carol = account_without_name!(domain, "carol")
+      refute Repo.get(SukhiFedi.Views.Actor, carol.id)
+
+      assert {:ok, %{id: id}} =
+               SukhiFedi.AP.Instructions.Resolve.resolve_or_ingest_actor(carol.actor_uri)
+
+      assert id == carol.id
+      assert Repo.get(SukhiFedi.Views.Actor, carol.id)
+    end
+
+    test "a note of it is mirrored, and the account is repaired", %{
+      mock_remote: bypass,
+      mock_remote_url: base
+    } do
+      domain = URI.parse(base).host
+      dave = account_without_name!(domain, "dave")
+      uri = base <> "/notes/3"
+
+      serve(bypass, "/notes/3", %{
+        "id" => uri,
+        "type" => "Note",
+        "content" => "<p>hello</p>",
+        "attributedTo" => dave.actor_uri
+      })
+
+      assert {:ok, %Note{}} = NoteFetcher.fetch_and_mirror(uri)
+      assert Repo.get(SukhiFedi.Views.Actor, dave.id)
+    end
+  end
+
   defp serve(bypass, path, document) do
     Bypass.stub(bypass, "GET", path, fn conn ->
       conn

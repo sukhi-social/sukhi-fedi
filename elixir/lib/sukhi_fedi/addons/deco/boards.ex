@@ -307,6 +307,11 @@ defmodule SukhiFedi.Addons.Deco.Boards do
       Repo.get_by(Deco, slug: check.changes.slug) ->
         {:error, {:validation, %{slug: ["has already been taken"]}}}
 
+      # A board that was folded keeps its plate's name (`{slug}-deco`), retired: the name is not
+      # given again, so the slug is not either (the answer names the slug, not the plate).
+      has_actor?(attrs) and plate_name_taken?(check.changes.slug) ->
+        {:error, {:validation, %{slug: ["has already been taken"]}}}
+
       has_actor?(attrs) ->
         with {:ok, actor} <- create_actor(check.changes.slug, attrs) do
           insert_deco(Map.put(attrs, "actor_id", actor.id), actor)
@@ -315,6 +320,11 @@ defmodule SukhiFedi.Addons.Deco.Boards do
       true ->
         insert_deco(attrs, nil)
     end
+  end
+
+  defp plate_name_taken?(slug) do
+    username = SukhiFedi.AP.GroupJson.deco_username(slug)
+    AccountRepo.exists?(from a in Account, where: a.username == ^username and is_nil(a.domain))
   end
 
   # 表札のある板の actor: 人と同じ `accounts` の行(Group・鍵つき)と、名前の記録。
