@@ -13,6 +13,7 @@ defmodule SukhiFedi.Integration.PasskeysTest do
 
   @moduletag :integration
 
+  alias SukhiFedi.AccountRepo
   alias SukhiFedi.Auth.Passkeys
   alias SukhiFedi.LocalAccounts
 
@@ -155,6 +156,25 @@ defmodule SukhiFedi.Integration.PasskeysTest do
     broken = Map.update!(response, "signature", fn _ -> b64(:crypto.strong_rand_bytes(70)) end)
 
     assert {:error, :verification_failed} = Passkeys.login_finish(broken)
+  end
+
+  test "a passkey made with the old number as its user handle still logs in",
+       %{account: account, authenticator: auth} do
+    assert {:ok, _} = register(account, auth)
+    old = System.unique_integer([:positive])
+    {:ok, id} = Ecto.UUID.dump(account.id)
+    AccountRepo.insert_all("legacy_ids", [%{kind: "accounts", old_id: old, id: id}])
+
+    {ref, options} = Passkeys.login_options()
+
+    response =
+      auth
+      |> assertion_response(account, options.challenge, 1)
+      |> Map.put("ref", ref)
+      |> Map.put("user_handle", b64(Integer.to_string(old)))
+
+    assert {:ok, found} = Passkeys.login_finish(response)
+    assert found.id == account.id
   end
 
   test "a wrong user handle fails", %{account: account, authenticator: auth} do
