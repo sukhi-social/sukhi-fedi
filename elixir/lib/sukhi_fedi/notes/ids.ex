@@ -64,16 +64,21 @@ defmodule SukhiFedi.Notes.Ids do
   def local_note_ap_id(%Note{ap_id: ap_id}), do: ap_id
   def local_note_ap_id(_), do: nil
 
-  @doc "The id from one of our own note URLs; nil otherwise."
+  @doc """
+  The id from one of our own note URLs; nil otherwise. A note imported from before UUIDv7 keeps
+  its old address (`/users/alice/notes/123`): its id is found by that address.
+  """
   @spec local_note_id_from_uri(term()) :: String.t() | nil
   def local_note_id_from_uri(uri) when is_binary(uri) do
-    domain = SukhiFedi.Config.domain!()
+    domain = Regex.escape(SukhiFedi.Config.domain!())
 
-    case Regex.run(~r{^https?://#{Regex.escape(domain)}/users/[^/]+/notes/(#{@uuid})$}, uri) do
+    case Regex.run(~r{^https?://#{domain}/users/[^/]+/notes/(#{@uuid})$}, uri) do
       [_, id] -> id
-      _ -> nil
+      _ -> if Regex.match?(~r{^https?://#{domain}/users/[^/]+/notes/[^/]+$}, uri), do: by_ap_id(uri)
     end
   end
 
   def local_note_id_from_uri(_), do: nil
+
+  defp by_ap_id(uri), do: Repo.one(from(n in Note, where: n.ap_id == ^uri, select: n.id))
 end

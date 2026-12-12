@@ -47,7 +47,7 @@ defmodule SukhiFedi.Web.MediaProxyController do
   @profile_cache "public, max-age=86400"
 
   def media(conn, id_str) do
-    with {:ok, id, target} <- parse_id(id_str),
+    with {:ok, id, target} <- parse_id(id_str, :media),
          %Media{remote_url: url} when is_binary(url) <- Repo.get(Media, id) do
       fetch(conn, url, @media_cache, target, @max_redirects)
     else
@@ -61,7 +61,7 @@ defmodule SukhiFedi.Web.MediaProxyController do
   # アバターデコレーション(Misskey 系の飾り)の n 番目。APNG などの動く
   # 画像が多いので、変換(webp)には回さず、そのまま通す。
   def deco(conn, id_str, n_str) do
-    with {:ok, id, _} <- parse_id(id_str),
+    with {:ok, id, _} <- parse_id(id_str, :account),
          {n, _ext} when n >= 0 <- Integer.parse(n_str),
          %Account{domain: domain, avatar_decorations: decos} when is_binary(domain) <-
            Accounts.get(id),
@@ -75,7 +75,7 @@ defmodule SukhiFedi.Web.MediaProxyController do
   # リモートアカウント(domain あり)の画像だけ。ローカルの avatar は
   # /uploads/ 直なのでここへは来ない(来ても 404 でいい)。
   defp profile_image(conn, id_str, field) do
-    with {:ok, id, target} <- parse_id(id_str),
+    with {:ok, id, target} <- parse_id(id_str, :account),
          %Account{domain: domain} = account when is_binary(domain) <- Accounts.get(id),
          url when is_binary(url) <- Map.get(account, field) do
       fetch(conn, url, @profile_cache, target, @max_redirects)
@@ -91,15 +91,17 @@ defmodule SukhiFedi.Web.MediaProxyController do
   # ただし `.webp` だけは「この形式に変換して」の合図として
   # 読む(SPA が付け替えてくる。MediaTranscode の moduledoc を参照)。
   # 変換は URL 単位なので CF の cache key ともそのまま噛み合う。
-  # id はメディアもアカウントも UUID。
-  defp parse_id(id_str) do
+  # id はメディアもアカウントも UUID。UUIDv7 より前に出したアドレスの数
+  # ("/proxy/media/123.jpg")は、何の番号だったか(`kind`)で UUID に引く。
+  @doc false
+  def parse_id(id_str, kind) do
     {id, ext} =
       case String.split(id_str, ".", parts: 2) do
         [id, ext] -> {id, ext}
         [id] -> {id, nil}
       end
 
-    case SukhiFedi.Coercion.parse_uuid(id) do
+    case SukhiFedi.Coercion.parse_uuid(id) || SukhiFedi.Views.Ids.to_uuid(id, kind) do
       nil -> :error
       id -> {:ok, id, if(ext == "webp", do: :webp)}
     end

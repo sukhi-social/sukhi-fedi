@@ -378,9 +378,8 @@ defmodule SukhiFedi.AP.Instructions.Follows do
     prefix = "https://#{SukhiFedi.Config.domain!()}/follows/"
 
     with true <- String.starts_with?(follow_id, prefix),
-         id when is_binary(id) <-
-           follow_id |> String.replace_prefix(prefix, "") |> SukhiFedi.Coercion.parse_uuid(),
-         %Follow{follower_uri: follower_uri, followee_id: followee_id} <- Repo.get(Follow, id),
+         %Follow{follower_uri: follower_uri, followee_id: followee_id} <-
+           follow_named(follow_id, prefix),
          %Account{actor_uri: followee_uri} when is_binary(followee_uri) <-
            Accounts.get(followee_id),
          ^followee_uri <- Extract.extract_uri(actor) do
@@ -394,6 +393,15 @@ defmodule SukhiFedi.AP.Instructions.Follows do
   end
 
   def maybe_handle_follow_accept(_), do: :ok
+
+  # `https://<us>/follows/<uuid>`, or the address of a follow imported from before UUIDv7
+  # (`.../follows/123`), which the Follow keeps as its `ap_id`.
+  defp follow_named(follow_id, prefix) do
+    case follow_id |> String.replace_prefix(prefix, "") |> SukhiFedi.Coercion.parse_uuid() do
+      nil -> Repo.get_by(Follow, ap_id: follow_id)
+      id -> Repo.get(Follow, id)
+    end
+  end
 
   @doc "Undo(Follow): drop the follow row and nudge the ex-follower's actor cache."
   def undo_follow(actor_uri, inner) do

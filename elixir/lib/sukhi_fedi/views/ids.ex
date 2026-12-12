@@ -115,7 +115,9 @@ defmodule SukhiFedi.Views.Ids do
     status: ["notes", "boosts"],
     note: ["notes"],
     account: ["accounts"],
-    notification: ["notifications"]
+    notification: ["notifications"],
+    poll: ["polls"],
+    media: ["media"]
   }
 
   @doc """

@@ -8,8 +8,9 @@ defmodule SukhiApi.ApiIds do
   URLs), or the number the server gave before UUIDv7, which a client may still hold. A number says
   nothing of what it numbered (every table counted from 1), so the route says it: `:id` in
   `/api/v1/statuses/:id` is a status, in `/api/v1/accounts/:id` an account, in
-  `/api/v1/notifications/:id` a notification; the cursors of a timeline name statuses, those of
-  `/api/v1/notifications` notifications. Other IDs pass as they came.
+  `/api/v1/notifications/:id` a notification, in `/api/v1/polls/:id` a poll; the cursors of a
+  timeline (or of a conversation's statuses) name statuses, those of `/api/v1/notifications`
+  notifications. Other IDs pass as they came.
 
   An ID that is a UUID already costs nothing. The others go to the gateway in one call
   (`SukhiFedi.Views.Ids.to_uuids/1`); one it cannot turn into a UUID stays as it came, so the
@@ -22,7 +23,9 @@ defmodule SukhiApi.ApiIds do
   @path_kinds %{
     "statuses" => :status,
     "accounts" => :account,
-    "notifications" => :notification
+    "notifications" => :notification,
+    "polls" => :poll,
+    "media" => :media
   }
 
   @cursors ~w(max_id since_id min_id)
@@ -61,6 +64,7 @@ defmodule SukhiApi.ApiIds do
 
   defp cursor_kind("/api/v1/timelines/" <> _), do: [:status]
   defp cursor_kind("/api/v1/accounts/:id/statuses"), do: [:status]
+  defp cursor_kind("/api/v1/conversations/:id/statuses"), do: [:status]
   defp cursor_kind("/api/v1/notifications"), do: [:notification]
   defp cursor_kind(_), do: []
 
