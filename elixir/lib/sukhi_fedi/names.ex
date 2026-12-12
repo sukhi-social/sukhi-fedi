@@ -31,7 +31,10 @@ defmodule SukhiFedi.Names do
     end
   end
 
-  defp insert(account, kind) do
+  @doc false
+  # Two resolutions can both find the record missing: the one that writes second meets the taken id
+  # (the store raises it, it is not a changeset error), and the record is there for it to hand back.
+  def insert(account, kind) do
     %Actor{}
     |> Actor.changeset(%{
       id: account.id,
@@ -52,6 +55,12 @@ defmodule SukhiFedi.Names do
           name -> {:ok, name}
         end
     end
+  rescue
+    error in Ecto.Hosi.Error ->
+      case error.reason == :id_taken and Repo.get(Actor, account.id) do
+        %Actor{} = name -> {:ok, name}
+        _ -> reraise error, __STACKTRACE__
+      end
   end
 
   defp ap_id(%Account{domain: nil} = account), do: ActorJson.actor_uri(account)

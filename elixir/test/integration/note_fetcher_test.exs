@@ -69,6 +69,26 @@ defmodule SukhiFedi.Integration.NoteFetcherTest do
     assert Repo.get!(Note, note.id).media_ids == note.media_ids
   end
 
+  describe "a name record another resolution made meanwhile" do
+    test "writing it again hands back the one that is there", %{mock_remote_url: base} do
+      domain = URI.parse(base).host
+
+      erin =
+        SukhiFedi.AccountRepo.insert!(%SukhiFedi.Schema.Account{
+          id: Ecto.UUID.generate(version: 7),
+          username: "erin",
+          domain: domain,
+          actor_uri: "https://#{domain}/users/erin"
+        })
+
+      {:ok, made} = SukhiFedi.Names.ensure(erin)
+
+      # a resolution that looked before `made` was written: its insert meets the taken id
+      assert {:ok, %{id: id}} = SukhiFedi.Names.insert(erin, made.kind)
+      assert id == erin.id
+    end
+  end
+
   describe "an account whose name record is missing" do
     # the account row was written and the name record was not (`Names.ensure/1` failed after it)
     defp account_without_name!(domain, username) do

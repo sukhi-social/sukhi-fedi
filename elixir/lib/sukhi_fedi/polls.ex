@@ -114,7 +114,7 @@ defmodule SukhiFedi.Polls do
   `replies.totalItems` is that option's running count. `endTime` (or
   `closed`) is the deadline; `votersCount` the distinct voter total.
   """
-  @spec ingest_remote_poll(String.t(), map()) :: :ok
+  @spec ingest_remote_poll(String.t(), map()) :: :ok | :rejected
   def ingest_remote_poll(note_id, %{} = object) do
     {choices, multiple?} = poll_choices(object)
     note = Repo.get(Note, note_id)
@@ -146,9 +146,11 @@ defmodule SukhiFedi.Polls do
           |> Enum.with_index()
           |> Enum.map(fn {row, i} -> {:insert, {{:option, i}, PollOption.for_poll(poll, row)}} end)
           |> Repo.write_batch()
-      end
 
-      :ok
+        :ok
+      else
+        :rejected
+      end
     else
       :ok
     end

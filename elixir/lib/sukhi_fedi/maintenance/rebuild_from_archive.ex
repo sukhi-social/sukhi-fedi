@@ -234,8 +234,7 @@ defmodule SukhiFedi.Maintenance.RebuildFromArchive do
             :refreshed
 
           true ->
-            Polls.ingest_remote_poll(nid, note)
-            :attached
+            attached(Polls.ingest_remote_poll(nid, note))
         end
 
       nil ->
@@ -472,8 +471,7 @@ defmodule SukhiFedi.Maintenance.RebuildFromArchive do
             :would_attach
 
           true ->
-            Polls.ingest_remote_poll(existing.id, note)
-            :attached
+            attached(Polls.ingest_remote_poll(existing.id, note))
         end
 
       nil ->
@@ -482,6 +480,10 @@ defmodule SukhiFedi.Maintenance.RebuildFromArchive do
   end
 
   def backfill_poll(_, _), do: :no_object_id
+
+  # A Question with a choice the store refuses made no poll: the summary says so.
+  defp attached(:ok), do: :attached
+  defp attached(:rejected), do: :rejected_poll
 
   defp poll_object?(%{"oneOf" => list}) when is_list(list), do: list != []
   defp poll_object?(%{"anyOf" => list}) when is_list(list), do: list != []

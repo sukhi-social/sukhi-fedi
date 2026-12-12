@@ -191,7 +191,7 @@ defmodule SukhiFedi.Integration.PollsTest do
         ]
       }
 
-      assert :ok = Polls.ingest_remote_poll(note.id, bad)
+      assert :rejected = Polls.ingest_remote_poll(note.id, bad)
       assert Repo.all(from p in Poll, where: p.note_id == ^note.id) == []
 
       # the corrected Question that follows makes the poll
