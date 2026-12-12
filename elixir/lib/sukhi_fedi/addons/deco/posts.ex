@@ -592,7 +592,8 @@ defmodule SukhiFedi.Addons.Deco.Posts do
         case SukhiFedi.Views.Ids.cursor(id) do
           {:ok, since_id} -> where(q, [dn, n], n.id >= ^since_id)
           {:unknown, _} -> SukhiFedi.Views.Ids.nothing(q)
-          :error -> q
+          # ID でないものは境目にならない: 時刻で言われていれば、そちらを採る
+          :error -> since(q, Keyword.delete(opts, :since_id))
         end
     end
   end

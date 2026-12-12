@@ -39,7 +39,9 @@ defmodule SukhiFedi.Lists do
 
   @spec get(String.t(), String.t()) :: {:ok, List.t()} | {:error, :not_found}
   def get(viewer_id, id) do
-    case SukhiFedi.Coercion.parse_uuid(id) do
+    # `held/1`: hosigraph refuses an id no record ever had in a condition that has others (here,
+    # the owner too).
+    case SukhiFedi.Views.Ids.held(id) do
       nil ->
         {:error, :not_found}
 
@@ -114,23 +116,36 @@ defmodule SukhiFedi.Lists do
   @spec add_accounts(String.t(), String.t(), [String.t()]) ::
           :ok | {:error, :not_found}
   def add_accounts(viewer_id, id, account_ids) do
-    with {:ok, %List{id: lid} = list} <- get(viewer_id, id) do
+    with {:ok, %List{} = list} <- get(viewer_id, id) do
       ids = Enum.map(account_ids, &SukhiFedi.Coercion.parse_uuid/1) |> Enum.reject(&is_nil/1)
       existing = AccountRepo.all(from a in Account, where: a.id in ^ids, select: a.id)
 
-      members =
-        Repo.all(from m in ListMember, where: m.list_id == ^lid, select: m.account_id)
-        |> MapSet.new()
-
-      # One batch through the changesets (an insert_all would leave the rows without their time).
-      case for(aid <- Enum.uniq(existing), not MapSet.member?(members, aid),
-             do: {:insert, {aid, ListMember.for_list(list, aid)}}) do
-        [] -> :ok
-        steps -> {:ok, _} = Repo.write_batch(steps)
-      end
-
-      :ok
+      add_missing(list, Enum.uniq(existing), members_of(list))
     end
+  end
+
+  @doc false
+  # `members` is who the list had when it was read. A request that wrote meanwhile makes it
+  # stale, and the batch then meets its member: look again, once, and write what is still missing.
+  def add_missing(%List{} = list, account_ids, members, retried? \\ false) do
+    # One batch through the changesets (an insert_all would leave the rows without their time).
+    case for(aid <- account_ids, not MapSet.member?(members, aid),
+           do: {:insert, {aid, ListMember.for_list(list, aid)}}) do
+      [] ->
+        :ok
+
+      steps ->
+        case Repo.write_batch(steps) do
+          {:ok, _} -> :ok
+          {:error, _, _} when not retried? -> add_missing(list, account_ids, members_of(list), true)
+          {:error, step, what} -> raise "list member #{inspect(step)} failed: #{inspect(what)}"
+        end
+    end
+  end
+
+  defp members_of(%List{id: lid}) do
+    Repo.all(from m in ListMember, where: m.list_id == ^lid, select: m.account_id)
+    |> MapSet.new()
   end
 
   @spec remove_accounts(String.t(), String.t(), [String.t()]) ::

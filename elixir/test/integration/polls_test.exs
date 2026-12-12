@@ -180,6 +180,26 @@ defmodule SukhiFedi.Integration.PollsTest do
       assert ctx.voters_count == 8
     end
 
+    test "a Question with a choice that has no title leaves no poll behind" do
+      note = remote_note!("https://hackers.pub/notes/untitled")
+
+      bad = %{
+        "type" => "Question",
+        "oneOf" => [
+          %{"type" => "Note", "name" => "Elixir", "replies" => %{"totalItems" => 1}},
+          %{"type" => "Note", "name" => "", "replies" => %{"totalItems" => 2}}
+        ]
+      }
+
+      assert :ok = Polls.ingest_remote_poll(note.id, bad)
+      assert Repo.all(from p in Poll, where: p.note_id == ^note.id) == []
+
+      # the corrected Question that follows makes the poll
+      good = put_in(bad, ["oneOf", Access.at(1), "name"], "Rust")
+      assert :ok = Polls.ingest_remote_poll(note.id, good)
+      assert [%Poll{}] = Repo.all(from p in Poll, where: p.note_id == ^note.id)
+    end
+
     test "anyOf marks the poll multiple-choice" do
       note = remote_note!("https://hackers.pub/notes/multi")
 

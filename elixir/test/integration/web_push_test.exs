@@ -43,6 +43,26 @@ defmodule SukhiFedi.Integration.WebPushTest do
       assert %{endpoint: ^endpoint, p256dh_key: "p256dh-2"} = WebPush.get_subscription_for(bob.id)
     end
 
+    test "a subscription another request made since it was looked up is updated, not refused" do
+      alice = create_account!("alice_wp_race")
+      endpoint = "https://push.example/sub/race"
+      {:ok, _} = WebPush.subscribe(alice.id, endpoint, "p256dh", "auth", %{"mention" => true})
+
+      # a request that looked the device up before the first one wrote: it found none
+      attrs = %{
+        account_id: alice.id,
+        endpoint: endpoint,
+        p256dh_key: "p256dh-2",
+        auth_key: "auth-2",
+        alerts: %{"mention" => false}
+      }
+
+      assert {:ok, _} = WebPush.save(nil, attrs)
+
+      assert [%{p256dh_key: "p256dh-2", alerts: %{"mention" => false}}] =
+               WebPush.get_subscriptions(alice.id)
+    end
+
     test "a mention actually enqueues a push, and a favourite does not" do
       # The end of the chain that `deliverable?/3`'s unit tests can't see:
       # a *job* has to come out the other side. It didn't, for a while —
