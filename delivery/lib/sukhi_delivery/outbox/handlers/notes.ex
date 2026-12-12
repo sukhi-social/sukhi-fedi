@@ -126,7 +126,7 @@ defmodule SukhiDelivery.Outbox.Handlers.Notes do
              relay_inboxes() ++ group_update_inboxes(p["audience_cc"], p["audience"]))
           |> Enum.uniq()
 
-        ap_id = note_ap_id(actor_uri, p["note_id"])
+        ap_id = p["ap_id"] || note_ap_id(actor_uri, p["note_id"])
         activity_id = "#{ap_id}#update-#{update_tag(p)}"
 
         translator_payload =

@@ -104,11 +104,12 @@ defmodule SukhiFedi.AP.Instructions.Quotes do
       } = activity) do
     with stamp when is_binary(stamp) <- Extract.extract_uri(activity["result"]),
          %Note{} = note <- our_quote_note(inner),
-         {:ok, %Note{id: id}} <-
+         true <- answered_by_quoted_author?(note, inner, activity),
+         {:ok, %Note{} = note} <-
            note |> Ecto.Changeset.change(quote_authorization_ap_id: stamp) |> Repo.update() do
       # Re-deliver so followers' servers pick up the stamp and render the
       # quote inline rather than as a bare link.
-      Notes.enqueue_update(id)
+      redeliver(note)
     end
 
     :ok
@@ -123,19 +124,42 @@ defmodule SukhiFedi.AP.Instructions.Quotes do
   def maybe_handle_quote_reject(%{
         "type" => "Reject",
         "object" => %{"type" => "QuoteRequest"} = inner
-      }) do
+      } = activity) do
     with %Note{} = note <- our_quote_note(inner),
-         {:ok, %Note{id: id}} <-
+         true <- answered_by_quoted_author?(note, inner, activity),
+         {:ok, %Note{} = note} <-
            note
            |> Ecto.Changeset.change(quote_of_ap_id: nil, quote_authorization_ap_id: nil)
            |> Repo.update() do
-      Notes.enqueue_update(id)
+      redeliver(note)
     end
 
     :ok
   end
 
   def maybe_handle_quote_reject(_), do: :ok
+
+  # The inbox proves who sent the reply, not that the answer is theirs to give: it must come from
+  # the author of the post we asked to quote, and name that post. A post we do not hold has no
+  # author we can compare, and our QuoteRequest was only sent for one we hold.
+  defp answered_by_quoted_author?(%Note{quote_of_ap_id: quoted}, inner, activity)
+       when is_binary(quoted) do
+    with ^quoted <- Extract.extract_uri(inner["object"]),
+         %Note{account_id: author_id} <- Repo.get_by(Note, ap_id: quoted),
+         %Account{actor_uri: author} when is_binary(author) <- SukhiFedi.Accounts.get(author_id) do
+      Extract.extract_uri(activity["actor"]) == author
+    else
+      _ -> false
+    end
+  end
+
+  defp answered_by_quoted_author?(_note, _inner, _activity), do: false
+
+  # Followers and relays get the new state. A note that is not public is not sent out again: the
+  # event does not say who it was meant for, and the stamp is kept here all the same.
+  defp redeliver(%Note{id: id, visibility: visibility}) do
+    if visibility in SukhiFedi.Visibility.public_only(), do: Notes.enqueue_update(id), else: :ok
+  end
 
   # The `instrument` of an Accept/Reject echoes our quote post — one of
   # our own notes. Resolve it back to the local row.
