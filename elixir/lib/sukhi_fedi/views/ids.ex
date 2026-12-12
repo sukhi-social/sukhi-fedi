@@ -115,7 +115,9 @@ defmodule SukhiFedi.Views.Ids do
     status: ["notes", "boosts"],
     note: ["notes"],
     account: ["accounts"],
-    notification: ["notifications"]
+    notification: ["notifications"],
+    poll: ["polls"],
+    media: ["media"]
   }
 
   @doc """
@@ -132,7 +134,11 @@ defmodule SukhiFedi.Views.Ids do
     olds =
       for {{:old, n}, kind} <- read, Map.has_key?(@legacy, kind), uniq: true, do: n
 
-    found = legacy(olds)
+    # the kinds asked for, so the read begins at the primary key's first column (kind, old_id)
+    tables =
+      for {{:old, _}, kind} <- read, table <- Map.get(@legacy, kind, []), uniq: true, do: table
+
+    found = legacy(olds, tables)
 
     Enum.map(read, fn
       {{:ok, id}, _} -> id
@@ -150,11 +156,11 @@ defmodule SukhiFedi.Views.Ids do
     end
   end
 
-  defp legacy([]), do: %{}
+  defp legacy([], _tables), do: %{}
 
-  defp legacy(olds) do
+  defp legacy(olds, tables) do
     from(l in "legacy_ids",
-      where: l.old_id in ^olds,
+      where: l.kind in ^tables and l.old_id in ^olds,
       select: {{l.kind, l.old_id}, type(l.id, Ecto.UUID)}
     )
     |> SukhiFedi.AccountRepo.all()

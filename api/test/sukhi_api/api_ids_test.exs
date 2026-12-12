@@ -15,6 +15,8 @@ defmodule SukhiApi.ApiIdsTest do
       known = %{
         {"12", :status} => "019a0000-0000-7000-8000-000000000001",
         {"12", :account} => "019a0000-0000-7000-8000-000000000002",
+        {"12", :poll} => "019a0000-0000-7000-8000-000000000003",
+        {"12", :media} => "019a0000-0000-7000-8000-000000000004",
         {"s1kon20261127t09z13b24vcf2tpy8vep2a", :status} => "019a0000-0000-7000-8000-000000000001"
       }
 
@@ -85,5 +87,20 @@ defmodule SukhiApi.ApiIdsTest do
     Application.put_env(:sukhi_api, :gateway_rpc_impl, Down)
     r = req(%{"id" => "12"})
     assert ApiIds.to_uuids(r, "/api/v1/statuses/:id") == r
+  end
+
+  test "a poll's and a media attachment's number are read as theirs" do
+    assert %{path_params: %{"id" => "019a0000-0000-7000-8000-000000000003"}} =
+             ApiIds.to_uuids(req(%{"id" => "12"}), "/api/v1/polls/:id/votes")
+
+    assert %{path_params: %{"id" => "019a0000-0000-7000-8000-000000000004"}} =
+             ApiIds.to_uuids(req(%{"id" => "12"}), "/api/v1/media/:id")
+  end
+
+  test "a conversation's statuses are paged by status IDs; the conversation's own ID passes" do
+    r = ApiIds.to_uuids(req(%{"id" => "12"}, "max_id=12&limit=5"), "/api/v1/conversations/:id/statuses")
+
+    assert r.path_params == %{"id" => "12"}
+    assert URI.decode_query(r.query) == %{"max_id" => @uuid, "limit" => "5"}
   end
 end

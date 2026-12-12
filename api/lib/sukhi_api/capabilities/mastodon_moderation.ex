@@ -104,37 +104,48 @@ defmodule SukhiApi.Capabilities.MastodonModeration do
   def create_report(req) do
     with_viewer(req, fn v ->
       body = decode_body(req)
-      target_id = parse_uuid(body["account_id"])
-      note_id = parse_uuid(body["status_ids"] && List.wrap(body["status_ids"]) |> List.first())
-      comment = body["comment"] || ""
+      first_status = body["status_ids"] |> List.wrap() |> List.first()
 
-      if is_nil(target_id) do
-        ok(422, %{error: "missing_account_id"})
-      else
-        attrs = %{
-          account_id: v.id,
-          target_id: target_id,
-          note_id: note_id,
-          comment: comment
-        }
-
-        case GatewayRpc.run(SukhiFedi.Addons.Moderation, :create_report, [attrs]) do
-          {:ok, report} ->
-            ok(200, %{
-              id: Id.encode(report.id),
-              action_taken: false,
-              comment: report.comment || "",
-              created_at: Timestamp.iso8601(Map.get(report, :registered_at))
-            })
-
-          {:error, _} ->
-            ok(422, %{error: "validation_failed"})
-
-          e ->
-            rpc_error(e)
-        end
+      case body_ids([{body["account_id"], :account}, {first_status, :note}]) do
+        {:ok, [target_id, note_id]} -> file_report(v, target_id, note_id, body["comment"] || "")
+        e -> rpc_error(e)
       end
     end)
+  end
+
+  defp file_report(_viewer, nil, _note_id, _comment), do: ok(422, %{error: "missing_account_id"})
+
+  defp file_report(viewer, target_id, note_id, comment) do
+    attrs = %{account_id: viewer.id, target_id: target_id, note_id: note_id, comment: comment}
+
+    case GatewayRpc.run(SukhiFedi.Addons.Moderation, :create_report, [attrs]) do
+      {:ok, report} ->
+        ok(200, %{
+          id: Id.encode(report.id),
+          action_taken: false,
+          comment: report.comment || "",
+          created_at: Timestamp.iso8601(Map.get(report, :registered_at))
+        })
+
+      {:error, _} ->
+        ok(422, %{error: "validation_failed"})
+
+      e ->
+        rpc_error(e)
+    end
+  end
+
+  # The router makes the IDs of a path and a cursor UUIDs (`SukhiApi.ApiIds`), not those of a
+  # body: a client may still name an account or a status by the number the server gave before
+  # UUIDv7. The gateway is asked only when one of them is not a UUID already.
+  defp body_ids(named) do
+    named = Enum.map(named, fn {v, kind} -> {if(is_binary(v), do: v), kind} end)
+
+    if Enum.all?(named, fn {v, _} -> is_nil(v) or parse_uuid(v) end) do
+      {:ok, Enum.map(named, fn {v, _} -> v && parse_uuid(v) end)}
+    else
+      GatewayRpc.run(SukhiFedi.Views.Ids, :to_uuids, [named])
+    end
   end
 
   def list_domain_blocks(req) do
