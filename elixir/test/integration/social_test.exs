@@ -16,7 +16,8 @@ defmodule SukhiFedi.Integration.SocialTest do
   import Ecto.Query
 
   alias SukhiFedi.{Accounts, Social}
-  alias SukhiFedi.Schema.{Account, Follow, OutboxEvent}
+  alias SukhiFedi.Schema.{Account, OutboxEvent}
+  alias SukhiFedi.Views.Follow
 
   describe "request_follow/2 (remote target)" do
     test "inserts pending Follow + sns.outbox.follow.requested" do
@@ -101,9 +102,9 @@ defmodule SukhiFedi.Integration.SocialTest do
       bob_remote = create_remote_account!("bob_lf", "social.example")
 
       local_uri = "https://#{SukhiFedi.Config.domain!()}/users/nyanrus_lf"
-      Repo.insert!(%Follow{follower_uri: local_uri, followee_id: potato.id, state: "accepted"})
+      insert_view!(%Follow{follower_uri: local_uri, followee_id: potato.id, state: "accepted"})
 
-      Repo.insert!(%Follow{
+      insert_view!(%Follow{
         follower_uri: bob_remote.actor_uri,
         followee_id: potato.id,
         state: "accepted"
@@ -120,7 +121,12 @@ defmodule SukhiFedi.Integration.SocialTest do
     test "an unresolved follower URI falls through as %{actor_uri: uri}" do
       potato = create_account!("potato_unres")
       ghost = "https://gone.example/users/ghost"
-      Repo.insert!(%Follow{follower_uri: ghost, followee_id: potato.id, state: "accepted"})
+      insert_view!(%Follow{follower_uri: ghost, followee_id: potato.id, state: "accepted"})
+      # a follow always has its follower's account; that account's actor URI can move after
+      ghost
+      |> SukhiFedi.Accounts.by_actor_uri()
+      |> Ecto.Changeset.change(actor_uri: "https://gone.example/users/moved")
+      |> SukhiFedi.AccountRepo.update!()
 
       assert [%{actor_uri: ^ghost} = item] = Social.list_followers(potato.id)
       refute Map.has_key?(item, :id)
@@ -130,7 +136,7 @@ defmodule SukhiFedi.Integration.SocialTest do
       potato = create_account!("potato_lfo")
       nyanrus = create_account!("nyanrus_lfo")
       local_uri = "https://#{SukhiFedi.Config.domain!()}/users/nyanrus_lfo"
-      Repo.insert!(%Follow{follower_uri: local_uri, followee_id: potato.id, state: "accepted"})
+      insert_view!(%Follow{follower_uri: local_uri, followee_id: potato.id, state: "accepted"})
 
       assert [%{id: id, username: "nyanrus_lfo", domain: nil}] = Social.list_followers(potato.id)
       assert id == nyanrus.id
@@ -144,8 +150,8 @@ defmodule SukhiFedi.Integration.SocialTest do
       potato = create_account!("potato_lfg")
 
       alice_uri = "https://#{SukhiFedi.Config.domain!()}/users/alice_lfg"
-      Repo.insert!(%Follow{follower_uri: alice_uri, followee_id: bob_remote.id, state: "accepted"})
-      Repo.insert!(%Follow{follower_uri: alice_uri, followee_id: potato.id, state: "accepted"})
+      insert_view!(%Follow{follower_uri: alice_uri, followee_id: bob_remote.id, state: "accepted"})
+      insert_view!(%Follow{follower_uri: alice_uri, followee_id: potato.id, state: "accepted"})
 
       by_id = Social.list_following(alice_uri) |> Map.new(fn f -> {f[:id], f} end)
 
@@ -176,6 +182,24 @@ defmodule SukhiFedi.Integration.SocialTest do
         )
 
       assert ev.payload["followee_id"] == bob_remote.id
+    end
+
+    test "the follow.undone of a row moved from the old store carries its address" do
+      alice = create_account!("alice_old_unf")
+      bob_remote = create_remote_account!("bob_old_unf", "social.example")
+      {:ok, follow} = Social.request_follow(alice, bob_remote.id)
+      old = "https://old.example/follows/77"
+      Repo.update!(Ecto.Changeset.change(Repo.get!(Follow, follow.id), ap_id: old))
+
+      {:ok, _} = Social.unfollow(alice, bob_remote.id)
+
+      ev =
+        SukhiFedi.AccountRepo.one!(
+          from e in OutboxEvent,
+            where: e.subject == "sns.outbox.follow.undone" and e.aggregate_id == ^to_string(follow.id)
+        )
+
+      assert ev.payload["ap_id"] == old
     end
 
     test "local-target unfollow deletes the row but skips the outbox event" do
@@ -287,8 +311,8 @@ defmodule SukhiFedi.Integration.SocialTest do
 
       n =
         Repo.aggregate(
-          from(an in SukhiFedi.Schema.AccountNote,
-            where: an.author_account_id == ^alice.id and an.target_account_id == ^bob.id
+          from(an in SukhiFedi.Views.AccountNote,
+            where: an.account_id == ^alice.id and an.target_id == ^bob.id
           ),
           :count,
           :id

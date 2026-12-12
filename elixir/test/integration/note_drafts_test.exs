@@ -15,7 +15,8 @@ defmodule SukhiFedi.Integration.NoteDraftsTest do
   @moduletag :integration
 
   alias SukhiFedi.NoteDrafts
-  alias SukhiFedi.Schema.{Account, NoteDraft, OutboxEvent}
+  alias SukhiFedi.Schema.{Account, OutboxEvent}
+  alias SukhiFedi.Views.Draft, as: NoteDraft
 
   describe "upsert/2, get/1, delete/1" do
     test "saves, replaces in place, and reads back the owner's draft" do

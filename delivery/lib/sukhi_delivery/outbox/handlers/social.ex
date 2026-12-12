@@ -7,6 +7,8 @@ defmodule SukhiDelivery.Outbox.Handlers.Social do
   `Outbox.Consumer` hands to the dispatch worker.
   """
 
+  require Logger
+
   alias SukhiDelivery.Accounts
   alias SukhiDelivery.Schema.Account
 
@@ -40,8 +42,8 @@ defmodule SukhiDelivery.Outbox.Handlers.Social do
           {followee_uri, followee_inbox} = followee_endpoints(followee)
           domain = SukhiDelivery.Config.domain!()
 
-          activity_id =
-            "https://#{domain}/follows/#{p["follow_id"]}#{if mode == :undo, do: "/undo", else: ""}"
+          base = address(p, "https://#{domain}/follows/#{p["follow_id"]}")
+          activity_id = if mode == :undo, do: base <> "/undo", else: base
 
           case mode do
             :create ->
@@ -55,7 +57,7 @@ defmodule SukhiDelivery.Outbox.Handlers.Social do
                 recipientInboxes: [followee_inbox],
                 inner: %{
                   type: "Follow",
-                  id: "https://#{domain}/follows/#{p["follow_id"]}",
+                  id: base,
                   object: followee_uri
                 }
               }
@@ -113,8 +115,8 @@ defmodule SukhiDelivery.Outbox.Handlers.Social do
         recipients = note_author_inbox(note_ap_id, p["note_author_id"]) ++ relay_inboxes()
         domain = SukhiDelivery.Config.domain!()
 
-        activity_id =
-          "https://#{domain}/likes/#{p["reaction_id"]}#{if mode == :undo, do: "/undo", else: ""}"
+        base = address(p, "https://#{domain}/likes/#{p["reaction_id"]}")
+        activity_id = if mode == :undo, do: base <> "/undo", else: base
 
         case mode do
           :create ->
@@ -134,7 +136,7 @@ defmodule SukhiDelivery.Outbox.Handlers.Social do
               recipientInboxes: recipients,
               inner: %{
                 type: "Like",
-                id: "https://#{domain}/likes/#{p["reaction_id"]}",
+                id: base,
                 object: note_ap_id
               }
             }
@@ -158,8 +160,8 @@ defmodule SukhiDelivery.Outbox.Handlers.Social do
         # Reactions ride as Like on the wire (Mastodon accepts it as
         # a plain favourite, Misskey/Sharkey read the content + tag).
         # Activity id lives under /likes/ for consistency with that.
-        activity_id =
-          "https://#{domain}/likes/#{p["reaction_id"]}#{if mode == :undo, do: "/undo", else: ""}"
+        base = address(p, "https://#{domain}/likes/#{p["reaction_id"]}")
+        activity_id = if mode == :undo, do: base <> "/undo", else: base
 
         case mode do
           :create ->
@@ -182,7 +184,7 @@ defmodule SukhiDelivery.Outbox.Handlers.Social do
               recipientInboxes: recipients,
               inner: %{
                 type: "Like",
-                id: "https://#{domain}/likes/#{p["reaction_id"]}",
+                id: base,
                 object: note_ap_id
               }
             }
@@ -195,8 +197,9 @@ defmodule SukhiDelivery.Outbox.Handlers.Social do
   def reaction(_, _), do: :missing_fields
 
   # 板が新しく立った話を配る。人の boost と同じ `announce` translator を
-  # 通すが、actor も配り先も板のもの ── 板は accounts に居ないので、
-  # 下の `account_id` 前提の節には落ちない。
+  # 通すが、actor も配り先も板のもの ── 配り先は板を追う人(gateway が
+  # 数えて渡す)で、人の followers ではないので、下の `account_id` 前提の
+  # 節には落ちない。
   #
   # 形は `Announce(<note の URI>)`。FEP-1b12 は `Announce(Create(…))` を
   # 本筋と書いているが、Mastodon の Announce は object がオブジェクトで
@@ -233,8 +236,8 @@ defmodule SukhiDelivery.Outbox.Handlers.Social do
         recipients = Enum.uniq(recipients)
         domain = SukhiDelivery.Config.domain!()
 
-        activity_id =
-          "https://#{domain}/announces/#{p["boost_id"]}#{if mode == :undo, do: "/undo", else: ""}"
+        base = address(p, "https://#{domain}/announces/#{p["boost_id"]}")
+        activity_id = if mode == :undo, do: base <> "/undo", else: base
 
         case mode do
           :create ->
@@ -254,7 +257,7 @@ defmodule SukhiDelivery.Outbox.Handlers.Social do
               recipientInboxes: recipients,
               inner: %{
                 type: "Announce",
-                id: "https://#{domain}/announces/#{p["boost_id"]}",
+                id: base,
                 object: note_ap_id
               }
             }
@@ -265,6 +268,11 @@ defmodule SukhiDelivery.Outbox.Handlers.Social do
   end
 
   def announce(_, _), do: :missing_fields
+
+  # The address of a Follow / Like / Announce: the one the row keeps (`ap_id`, a row moved from the
+  # old store keeps the address it went out with), else the one made from the row's id. An Undo
+  # names that address, so the remote matches it with what it was sent.
+  defp address(p, made), do: p["ap_id"] || made
 
   def collection_op(%{"account_id" => account_id, "note_ap_id" => note_ap_id} = p, op) do
     case actor_for(account_id) do
@@ -363,8 +371,26 @@ defmodule SukhiDelivery.Outbox.Handlers.Social do
         translate_and_fanout("delete", payload, actor_uri, activity_id, recipients,
           extract: "delete"
         )
+        |> then_erase(account_id)
     end
   end
 
   def actor_deleted(_), do: :missing_fields
+
+  # Once the Delete is queued for every inbox (or there is none), what the
+  # account made is erased. Before that the inboxes could not be read again,
+  # so a failed translation keeps it all for the retry. A failed erase retries
+  # too; the Delete already delivered is not sent twice (delivery receipts).
+  defp then_erase(result, account_id) when result in [:ok, :no_recipients] do
+    case SukhiDelivery.Store.erase_account(account_id) do
+      :ok ->
+        result
+
+      {:error, reason} ->
+        Logger.error("[account] erase of #{account_id} failed: #{inspect(reason)}")
+        :crashed
+    end
+  end
+
+  defp then_erase(result, _account_id), do: result
 end

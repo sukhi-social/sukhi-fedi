@@ -6,6 +6,7 @@ defmodule SukhiShared.Schema.PeerCapability do
 
   use Ecto.Schema
 
+  @primary_key {:id, Ecto.UUID, autogenerate: [version: 7, precision: :monotonic]}
   schema "peer_capabilities" do
     field(:host, :string)
     field(:hrefs, {:array, :string}, default: [])

@@ -16,7 +16,7 @@ defmodule SukhiFedi.Web.NodeinfoController do
   import Ecto.Query
 
   alias SukhiFedi.{AccountRepo, Repo}
-  alias SukhiFedi.Schema.{Account, Note}
+  alias SukhiFedi.Views.Note
 
   def discovery(conn, _opts) do
     domain = SukhiFedi.Config.domain!()
@@ -70,7 +70,7 @@ defmodule SukhiFedi.Web.NodeinfoController do
       },
       usage: %{
         users: %{
-          total: count_safe(AccountRepo, from(a in Account, where: is_nil(a.domain))),
+          total: count_safe(AccountRepo, SukhiFedi.Accounts.local_people()),
           activeMonth: 0,
           activeHalfyear: 0
         },

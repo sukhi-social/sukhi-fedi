@@ -75,7 +75,7 @@ defmodule SukhiFedi.Integration.DecoTest do
       assert :ok = Deco.delete_deco(deco.slug)
 
       assert {:error, :not_found} = Deco.get_deco(deco.slug)
-      refute SukhiFedi.Repo.get(SukhiFedi.Schema.Note, post.id)
+      refute SukhiFedi.Repo.get(SukhiFedi.Views.Note, post.id)
     end
 
     test "無い板を畳もうとしても :not_found" do
@@ -229,13 +229,23 @@ defmodule SukhiFedi.Integration.DecoTest do
   end
 
   describe "Group actor(連合)" do
-    test "作ると鍵一式が付く", %{deco: deco} do
-      assert {:ok, %SukhiFedi.Schema.Deco{} = record} = Deco.get_deco_record(deco.slug)
-      assert is_binary(record.public_key_pem) and record.public_key_pem != ""
-      assert is_map(record.public_key_jwk)
-      assert is_map(record.private_key_jwk)
-      assert is_map(record.ed25519_private_key_jwk)
-      assert is_binary(record.ed25519_public_multibase) and record.ed25519_public_multibase != ""
+    test "作ると、鍵一式を持つ Group の actor が付く", %{deco: deco} do
+      assert {:ok, record, actor} = Deco.get_actor_record(deco.slug)
+      assert record.actor_id == actor.id
+      assert actor.username == "#{deco.slug}-deco"
+      assert actor.actor_type == "Group"
+      assert is_binary(actor.public_key_pem) and actor.public_key_pem != ""
+      assert is_map(actor.public_key_jwk)
+      assert is_map(actor.private_key_jwk)
+      assert is_map(actor.ed25519_private_key_jwk)
+      assert is_binary(actor.ed25519_public_multibase) and actor.ed25519_public_multibase != ""
+
+      # 名前の記録もある。人の数には入らない。
+      assert %SukhiFedi.Views.Actor{kind: "Group"} = SukhiFedi.Repo.get(SukhiFedi.Views.Actor, actor.id)
+
+      refute actor.id in SukhiFedi.AccountRepo.all(
+               Ecto.Query.select(SukhiFedi.Accounts.local_people(), [a], a.id)
+             )
     end
 
     test "get_deco_record/1 は無い板を :not_found で返す" do
@@ -360,7 +370,7 @@ defmodule SukhiFedi.Integration.DecoTest do
       {:ok, post} = Deco.post(author, deco.slug, %{"title" => "ふつう", "status" => "ふつう"})
       assert post.local_only == false
 
-      dn = SukhiFedi.Repo.get_by(SukhiFedi.Schema.DecoNote, note_id: post.id)
+      dn = SukhiFedi.Repo.get_by(SukhiFedi.Views.DecoNote, note_id: post.id)
       assert dn.local_only == false
     end
 
@@ -372,7 +382,7 @@ defmodule SukhiFedi.Integration.DecoTest do
 
       # notes.visibility 自体は "public" のまま ── 見える範囲は変えず、
       # 連合に出すかどうかだけを変える。
-      note = SukhiFedi.Repo.get(SukhiFedi.Schema.Note, post.id)
+      note = SukhiFedi.Repo.get(SukhiFedi.Views.Note, post.id)
       assert note.visibility == "public"
     end
 
@@ -544,8 +554,8 @@ defmodule SukhiFedi.Integration.DecoTest do
       assert :ok = Deco.delete_post(author, post.id)
 
       assert {:error, :not_found} = Deco.get_post(post.id)
-      refute SukhiFedi.Repo.get(SukhiFedi.Schema.Note, post.id)
-      refute SukhiFedi.Repo.get_by(SukhiFedi.Schema.DecoNote, note_id: post.id)
+      refute SukhiFedi.Repo.get(SukhiFedi.Views.Note, post.id)
+      refute SukhiFedi.Repo.get_by(SukhiFedi.Views.DecoNote, note_id: post.id)
     end
 
     test "自分のレスも消せる", %{author: author, deco: deco} do
@@ -583,7 +593,7 @@ defmodule SukhiFedi.Integration.DecoTest do
       {:ok, reply} = Deco.reply(replier, post.id, %{"status" => "うんうん"})
 
       [notif] = SukhiFedi.Notifications.list(poster.id, [])
-      assert notif.type == "mention"
+      assert notif.kind == "mention"
       assert notif.from_account_id == replier.id
       assert notif.note_id == reply.id
     end
@@ -748,8 +758,8 @@ defmodule SukhiFedi.Integration.DecoTest do
     # 出ていくのは板ではなく、その人の投稿だから。
     test "既定では表札が立つ ── いままでの板の振る舞い", %{deco: deco} do
       assert deco.has_actor == true
-      assert {:ok, record} = Deco.get_actor_record(deco.slug)
-      assert record.public_key_pem =~ "BEGIN PUBLIC KEY"
+      assert {:ok, _record, actor} = Deco.get_actor_record(deco.slug)
+      assert actor.public_key_pem =~ "BEGIN PUBLIC KEY"
     end
 
     test "表札を出さない板は鍵を持たない", %{author: author} do
@@ -765,8 +775,8 @@ defmodule SukhiFedi.Integration.DecoTest do
       assert quiet.has_actor == false
 
       assert {:ok, record} = Deco.get_deco_record(quiet.slug)
-      assert is_nil(record.public_key_pem)
-      assert is_nil(record.private_key_jwk)
+      assert is_nil(record.actor_id)
+      refute SukhiFedi.Accounts.by_local_username("#{quiet.slug}-deco")
 
       # 連合の側から見れば、そこには何も無い（存在も漏らさない）。
       assert {:error, :not_found} = Deco.get_actor_record(quiet.slug)
@@ -980,20 +990,25 @@ defmodule SukhiFedi.Integration.DecoTest do
     end
 
     test "時刻で切れる ── 「今日」の境目は読む人の時計", %{author: author, talk: talk} do
-      {:ok, _old} = Deco.post(author, talk.slug, %{"status" => "きのう"})
-      # 境目は投稿そのものの時刻から取る。id を打つのは store の
-      # `clock_timestamp()` なので、こちらの `DateTime.utc_now()` と
-      # 突き合わせると、二つの時計のズレを測るテストになってしまう。
-      Process.sleep(10)
+      {:ok, old} = Deco.post(author, talk.slug, %{"status" => "きのう"})
+      # 境目は投稿そのものの時刻(記録された時刻、秒まで)から取る。こちらの
+      # `DateTime.utc_now()` と突き合わせると、二つの時計のズレを測るテストに
+      # なってしまう。秒で切るので、二つの投稿は別の秒に置く。
+      Process.sleep(1_100)
       {:ok, fresh} = Deco.post(author, talk.slug, %{"status" => "きょう"})
-      cut = SukhiFedi.Store.Ids.to_datetime(fresh.id)
+      cut = SukhiFedi.Repo.get!(SukhiFedi.Views.Note, fresh.id).registered_at
 
       assert {:ok, [row]} = Deco.list_flow(talk.slug, since: cut)
       assert row.id == fresh.id
 
       # id で言われたらそちらが具体的なので、そちらを採る。
-      assert {:ok, both} = Deco.list_flow(talk.slug, since: cut, since_id: 0)
+      assert {:ok, both} = Deco.list_flow(talk.slug, since: cut, since_id: old.id)
       assert length(both) == 2
+
+      # どの記録も持ったことのない id は、何にも当たらない(store は順の比較に受けない)
+      never = SukhiFedi.Views.Ids.first_at(~U[2000-01-01 00:00:00Z])
+      assert {:ok, []} = Deco.list_flow(talk.slug, since_id: never)
+      assert {:ok, []} = Deco.list_flow(talk.slug, before_id: never)
     end
 
     test "反応も乗る", %{author: author, talk: talk} do
@@ -1307,7 +1322,7 @@ defmodule SukhiFedi.Integration.DecoTest do
 
       assert 1 ==
                SukhiFedi.Repo.aggregate(
-                 from(x in SukhiFedi.Schema.Report, where: x.note_id == ^post.id),
+                 from(x in SukhiFedi.Views.Report, where: x.note_id == ^post.id),
                  :count
                )
     end

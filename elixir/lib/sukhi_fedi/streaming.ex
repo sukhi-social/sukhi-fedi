@@ -17,8 +17,7 @@ defmodule SukhiFedi.Streaming do
   import SukhiShared.Uuid, only: [is_uuid: 1]
 
   alias SukhiFedi.Addons.Streaming.Registry
-  alias SukhiFedi.{Accounts, Repo}
-  alias SukhiFedi.Schema.Notification
+  alias SukhiFedi.Views.Notification
 
   @doc """
   Push a freshly-created DM to each local participant's `direct` stream.
@@ -94,10 +93,7 @@ defmodule SukhiFedi.Streaming do
   end
 
   defp render_and_push(account_id, notif) do
-    notif = Repo.preload(notif, [
-      from_account: &Accounts.by_ids/1,
-      note: [:media, :tags, account: &Accounts.by_ids/1]
-    ])
+    notif = SukhiFedi.Notifications.with_names(notif)
 
     case render_notification(notif) do
       {:ok, json} ->

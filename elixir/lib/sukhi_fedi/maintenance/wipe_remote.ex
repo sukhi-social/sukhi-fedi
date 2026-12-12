@@ -6,15 +6,16 @@ defmodule SukhiFedi.Maintenance.WipeRemote do
   and internal data separate. Use it when a peer fed us bad note data and
   the cleanest fix is to drop the mirror and re-mirror it.
 
-  Scope is strictly remote notes (`ap_id IS NOT NULL`, via
-  `SukhiFedi.Notes.remote_notes/1`). A local note carries no `ap_id`, so
-  this can never touch one. Pass `domain: "peer.example"` to reset just one
+  Scope is strictly remote notes (`domain` set, via
+  `SukhiFedi.Notes.remote_notes/1`). A local note has no `domain`, so this
+  can never touch one. Pass `domain: "peer.example"` to reset just one
   server's notes instead of every remote note.
 
-  Deleting a note cascades to its dependent rows through the existing
-  foreign keys — boosts, bookmarks, reactions, pinned, note_tags,
-  note_media, notifications and poll rows are `on_delete: :delete_all`;
-  `reports.note_id` is `:nilify_all`. **Accounts and follow edges are not
+  Deleting a note takes what points at it in the same write: boosts and
+  reactions (their `ap/object`), and every record whose `note_id` is a
+  `hosi_ref` with `on_delete: :cascade` — bookmarks, pins, notifications,
+  the poll and its options and votes, the preview card; `reports.note_id`
+  is `:nilify`. **Accounts and follow edges are not
   touched**, so local follow relationships survive the wipe. Remote actor
   shadows are corrected separately with `RefetchActors` (in-place update),
   not here — they're protected by a `RESTRICT` on `follows.followee_id`
@@ -47,15 +48,16 @@ defmodule SukhiFedi.Maintenance.WipeRemote do
 
   alias SukhiFedi.Maintenance.Progress
   alias SukhiFedi.{Notes, AccountRepo, Repo}
-  alias SukhiFedi.Schema.{Account, Note}
+  alias SukhiFedi.Schema.Account
+  alias SukhiFedi.Views.Note
 
   @spec run(:dry_run | :execute, keyword()) :: map()
   def run(mode \\ :dry_run, opts \\ []) do
     domain = opts[:domain]
     scope = scope(domain)
     count = Repo.aggregate(scope, :count, :id)
-    # Every (table, column) that cascades when a notes row goes — read from
-    # the catalog so a table added later is reported, not silently missed.
+    # Every (table, column) that goes with a note, or lets go of it — read
+    # from the views so one added later is reported, not silently missed.
     cascades = note_fk_refs()
 
     Logger.info(
@@ -90,11 +92,21 @@ defmodule SukhiFedi.Maintenance.WipeRemote do
   end
 
   @doc """
-  Every `(table, column)` whose foreign key points at `notes(id)`: the rows a wipe takes with it
-  (or detaches). The schemas' `hosi_ref`s are the list of foreign keys.
+  Every `(table, column)` that points at a note: the records a wipe takes with it (or lets go
+  of). A view's `hosi_ref(:note_id, ...)` names them; a `hosi_ref` has no target, so the field
+  name is what says "a note". Boosts and reactions point at it through `ap/object` instead.
   """
   def note_fk_refs do
-    meta = Ecto.Adapter.lookup_meta(SukhiFedi.Repo.get_dynamic_repo())
-    for ref <- Map.get(meta.refs, "notes", []), do: {ref.child, Atom.to_string(ref.field)}
+    {:ok, modules} = :application.get_key(:sukhi_fedi, :modules)
+
+    refs =
+      for m <- modules,
+          String.starts_with?(Atom.to_string(m), "Elixir.SukhiFedi.Views."),
+          Code.ensure_loaded?(m),
+          function_exported?(m, :__hosi__, 1),
+          {:note_id, _opts} <- m.__hosi__(:refs),
+          do: {m.__schema__(:source), "note_id"}
+
+    Enum.sort(refs ++ [{"boosts", "note_id"}, {"reactions", "note_id"}])
   end
 end

@@ -11,7 +11,8 @@ defmodule SukhiDelivery.Keys do
       local actor: `privateKeyJwk` + `keyId`, and the Ed25519 pair when the
       actor has one. `%{}` for anything that is not one of our accounts.
     * `http_private_jwk/1` — the private JWK that signs a POST on behalf of
-      `actor_uri`: an account's, or a 板's (`{slug}-deco`).
+      `actor_uri`: an account's. A 板 (`{slug}-deco`) is a local Group
+      account, so it is found the same way.
 
   The key ids are `SukhiShared.Keys`; how the keys are stored is this
   module's business (today: the owner's row), and the gateway's counterpart is
@@ -21,8 +22,6 @@ defmodule SukhiDelivery.Keys do
   alias SukhiDelivery.{Accounts, Config}
   alias SukhiDelivery.Schema.Account
   alias SukhiShared.Keys, as: KeyIds
-
-  @deco_suffix "-deco"
 
   @doc "The signing fields for a local account's `actor_uri` (`%{}` otherwise)."
   @spec payload_fields(String.t()) :: map()
@@ -72,25 +71,9 @@ defmodule SukhiDelivery.Keys do
 
     case Accounts.by_local_username(username) do
       %Account{private_key_jwk: jwk} when not is_nil(jwk) -> jwk
-      # `{slug}-deco` は板の actor。鍵は accounts ではなく decos が
-      # 自分で持っている ── 板の Announce は板自身が署名する。
-      _ -> deco_private_key_jwk(username)
+      _ -> nil
     end
   end
 
   def http_private_jwk(_), do: nil
-
-  defp deco_private_key_jwk(username) do
-    if String.ends_with?(username, @deco_suffix) do
-      slug = String.trim_trailing(username, @deco_suffix)
-
-      case SukhiDelivery.Repo.get_by(SukhiDelivery.Schema.Deco, slug: slug) do
-        %{private_key_jwk: jwk} when not is_nil(jwk) -> jwk
-        _ -> nil
-      end
-    end
-  rescue
-    # deco addon の無い鯖には decos 表が無い。
-    _ -> nil
-  end
 end

@@ -22,7 +22,10 @@ defmodule SukhiFedi.Integration.RelaysTest do
   alias SukhiFedi.AP.Instructions
   alias SukhiFedi.AP.Instructions.{Follows, Relayed}
   alias SukhiFedi.Relays
-  alias SukhiFedi.Schema.{Account, InstanceBlock, Note, Notification, Relay}
+  alias SukhiFedi.Schema.Account
+  alias SukhiFedi.Views.Note
+  alias SukhiFedi.Views.Notification
+  alias SukhiFedi.Views.Relay
 
   @public "https://www.w3.org/ns/activitystreams#Public"
   @relay_actor "https://relay.example/actor"
@@ -98,7 +101,7 @@ defmodule SukhiFedi.Integration.RelaysTest do
 
     test "a row from before we recorded the Follow leaves locally, quietly" do
       relay =
-        Repo.insert!(%Relay{actor_uri: @relay_actor, inbox_uri: @relay_inbox, state: "accepted"})
+        Repo.insert!(Relay.changeset(%Relay{}, %{actor_uri: @relay_actor, inbox_uri: @relay_inbox, state: "accepted"}))
 
       assert {:ok, _} = manual(fn -> Relays.unsubscribe(relay.id) end)
 
@@ -178,7 +181,7 @@ defmodule SukhiFedi.Integration.RelaysTest do
     end
 
     test "a suspended instance cannot walk in through the relay" do
-      Repo.insert!(%InstanceBlock{domain: "blocked.example", severity: "suspend"})
+      SukhiFedi.Servers.put("blocked.example", %{block_severity: "suspend"}) |> Repo.insert_or_update!()
       uri = remote_note!("https://blocked.example/notes/1")
 
       assert :blocked = Relayed.maybe_ingest(create(uri), "relay.example")
@@ -282,7 +285,7 @@ defmodule SukhiFedi.Integration.RelaysTest do
 
       assert :not_public = Relayed.maybe_ingest(followers_only, "relay.example", true)
 
-      Repo.insert!(%InstanceBlock{domain: "blocked.example", severity: "suspend"})
+      SukhiFedi.Servers.put("blocked.example", %{block_severity: "suspend"}) |> Repo.insert_or_update!()
       remote_author!("blocked.example")
 
       assert :blocked =
@@ -347,7 +350,7 @@ defmodule SukhiFedi.Integration.RelaysTest do
           inbox_uri: @relay_inbox,
           state: state,
           follow_actor_uri: "https://#{SukhiFedi.Config.domain!()}/users/admin",
-          inserted_at: ~U[2026-08-21 00:00:00Z]
+          registered_at: ~U[2026-08-21 00:00:00Z]
         }
       end
 
@@ -400,7 +403,7 @@ defmodule SukhiFedi.Integration.RelaysTest do
         actor_uri: "https://#{URI.parse(ap_id).host}/users/a"
       })
 
-    Repo.insert!(%Note{
+    insert_note!(%Note{
       account_id: author.id,
       content: "relayed",
       visibility: "public",

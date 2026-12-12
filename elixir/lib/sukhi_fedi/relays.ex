@@ -26,7 +26,8 @@ defmodule SukhiFedi.Relays do
   alias SukhiFedi.Federation.ActorFetcher
   alias SukhiShared.UrlGuard
   alias SukhiFedi.Repo
-  alias SukhiFedi.Schema.{Account, Relay}
+  alias SukhiFedi.Schema.Account
+  alias SukhiFedi.Views.Relay
 
   @public_ns "https://www.w3.org/ns/activitystreams#Public"
 
@@ -71,9 +72,9 @@ defmodule SukhiFedi.Relays do
   subscription we can no longer address is one we should stop honouring
   locally either way.
   """
-  @spec unsubscribe(integer() | String.t()) :: {:ok, Relay.t()} | {:error, :not_found}
+  @spec unsubscribe(String.t()) :: {:ok, Relay.t()} | {:error, :not_found}
   def unsubscribe(id) do
-    case Repo.get(Relay, id) do
+    case (uuid = SukhiFedi.Coercion.parse_uuid(id)) && Repo.get(Relay, uuid) do
       nil ->
         {:error, :not_found}
 
@@ -165,7 +166,7 @@ defmodule SukhiFedi.Relays do
       actor_uri: actor_uri,
       inbox_uri: inbox_uri,
       state: "pending",
-      created_by_id: admin.id,
+      decided_by_id: admin.id,
       follow_actor_uri: ActorJson.actor_uri(admin),
       follow_activity_id: mint_activity_id()
     })

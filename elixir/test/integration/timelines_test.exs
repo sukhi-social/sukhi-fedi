@@ -6,7 +6,8 @@ defmodule SukhiFedi.Integration.TimelinesTest do
 
   alias SukhiFedi.{Lists, Notes, Social, Timelines}
   alias SukhiFedi.Addons.Moderation
-  alias SukhiFedi.Schema.{Account, Follow, Note}
+  alias SukhiFedi.Schema.Account
+  alias SukhiFedi.Views.{Follow, Note}
 
   describe "home/2 with circles" do
     test "an exclusive circle's members leave home but stay in the circle feed" do
@@ -353,7 +354,7 @@ defmodule SukhiFedi.Integration.TimelinesTest do
       noisy = create_remote_account!("noisy", "loud.example")
 
       # alice follows the remote author, who posts → normally home + public
-      Repo.insert!(%Follow{
+      insert_view!(%Follow{
         follower_uri: local_uri(alice.username),
         followee_id: noisy.id,
         state: "accepted"
@@ -465,6 +466,48 @@ defmodule SukhiFedi.Integration.TimelinesTest do
     Enum.any?(Timelines.home(viewer), fn row ->
       Map.get(row, :__boost__, false) and row.account.id == booster.id
     end)
+  end
+
+  describe "a cursor from a client" do
+    # hosigraph refuses an id no record ever had in an ordering comparison;
+    # `Views.Ids.cursor/1` reads every cursor first
+    test "a deleted note still names its place; an id never held gives an empty page" do
+      alice = create_account!("alice_cursor")
+      {:ok, n1} = Notes.create_status(alice, %{"status" => "one", "visibility" => "public"})
+      {:ok, n2} = Notes.create_status(alice, %{"status" => "two", "visibility" => "public"})
+      {:ok, _} = Notes.delete_note(alice, n2.id)
+      never = Ecto.UUID.generate(version: 7)
+
+      assert [%{id: id}] = SukhiFedi.Views.Timelines.public(max_id: n2.id)
+      assert id == n1.id
+      assert [] = SukhiFedi.Views.Timelines.public(max_id: never)
+
+      assert [%{id: ^id}] = SukhiFedi.Accounts.list_statuses(alice.id, max_id: n2.id)
+      assert [] = SukhiFedi.Accounts.list_statuses(alice.id, max_id: never)
+      assert [] = SukhiFedi.Accounts.list_statuses(alice.id, since_id: never)
+
+      assert [] = SukhiFedi.Notifications.list(alice.id, max_id: never)
+
+      # a record deleted outright (an undone boost) keeps its id taken, and its place
+      {:ok, _} = Notes.reblog(alice, n1.id)
+      boost = Repo.get_by!(SukhiFedi.Views.Boost, account_id: alice.id, note_id: n1.id)
+      {:ok, _} = Notes.unreblog(alice, n1.id)
+      assert [%{id: ^id}] = SukhiFedi.Accounts.list_statuses(alice.id, max_id: boost.id)
+      # not an id at all: no cursor, as before
+      assert [%{id: ^id}] = SukhiFedi.Accounts.list_statuses(alice.id, max_id: "nope")
+    end
+
+    test "an id no record ever had, beside other conditions, is no record (not a 500)" do
+      alice = create_account!("alice_never")
+      never = Ecto.UUID.generate(version: 7)
+
+      assert nil == SukhiFedi.Notifications.get(alice.id, never)
+      assert :ok = SukhiFedi.Notifications.dismiss(alice.id, never)
+      assert {:error, :not_found} = SukhiFedi.Conversations.mark_read(alice.id, never)
+
+      assert {:error, :media_not_owned} =
+               Notes.create_status(alice, %{"status" => "with", "media_ids" => [never]})
+    end
   end
 
   defp local_uri(username), do: "https://#{SukhiFedi.Config.domain!()}/users/#{username}"

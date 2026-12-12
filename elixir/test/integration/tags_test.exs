@@ -5,7 +5,7 @@ defmodule SukhiFedi.Integration.TagsTest do
   @moduletag :integration
 
   alias SukhiFedi.{Notes, Tags, Timelines}
-  alias SukhiFedi.Schema.{Account, Tag}
+  alias SukhiFedi.Schema.Account
 
   describe "Tags.extract/1" do
     test "lowercases and dedups" do
@@ -22,15 +22,22 @@ defmodule SukhiFedi.Integration.TagsTest do
     end
   end
 
-  describe "Notes.create_status emits hashtag rows" do
-    test "tags upserted, note linked via note_tags" do
+  describe "a note's hashtags" do
+    test "come from its content, lower-cased and once each" do
       a = create_account!("alice_tag")
 
-      {:ok, _} =
+      {:ok, note} =
         Notes.create_status(a, %{"status" => "I love #Elixir and #BEAM, #elixir"})
 
-      assert %Tag{} = Repo.get_by(Tag, name: "elixir")
-      assert %Tag{} = Repo.get_by(Tag, name: "beam")
+      assert Enum.sort(note.tags) == ["beam", "elixir"]
+    end
+
+    test "search finds a tag by its beginning, shortest first, public notes only" do
+      a = create_account!("alice_search")
+      {:ok, _} = Notes.create_status(a, %{"status" => "#elixirconf and #elixir"})
+      {:ok, _} = Notes.create_status(a, %{"status" => "#elitist", "visibility" => "followers"})
+
+      assert [%{name: "elixir"}, %{name: "elixirconf"}] = Tags.search("eli")
     end
 
     test "tag timeline returns matching public notes only" do

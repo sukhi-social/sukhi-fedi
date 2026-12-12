@@ -13,10 +13,11 @@ defmodule SukhiFedi.PullFederation.Stats do
     * `peers/1` — the same counters broken down by peer host
   """
 
-  alias SukhiFedi.Schema.{PeerCapability, PullCursor, PullHost, PullLog, PullPeer, PullPeerStat, PullPending, PullStat}
+  alias SukhiFedi.Schema.{PeerCapability, PullCursor, PullHost, PullPeer, PullPeerStat, PullPending, PullStat}
+  alias SukhiFedi.Views.PullEntry
   import Ecto.Query
 
-  alias SukhiFedi.Repo
+  alias SukhiFedi.{AccountRepo, Repo}
   alias SukhiShared.{Capability, PeerCapabilities}
 
   @type totals :: %{String.t() => %{n: integer(), sum_ms: integer(), max_ms: integer()}}
@@ -29,7 +30,7 @@ defmodule SukhiFedi.PullFederation.Stats do
       group_by: s.kind,
       select: {s.kind, %{n: sum(s.n), sum_ms: sum(s.sum_ms), max_ms: max(s.max_ms)}}
     )
-    |> Repo.all()
+    |> AccountRepo.all()
     |> Map.new(fn {kind, m} ->
       {kind, %{n: to_int(m.n), sum_ms: to_int(m.sum_ms), max_ms: to_int(m.max_ms)}}
     end)
@@ -47,7 +48,7 @@ defmodule SukhiFedi.PullFederation.Stats do
         where: s.bucket >= ^since(hours),
         select: {type(s.bucket, :naive_datetime), s.kind, s.n}
       )
-      |> Repo.all()
+      |> AccountRepo.all()
       |> Enum.group_by(&elem(&1, 0), fn {_, kind, n} -> {kind, n} end)
 
     first = since(hours)
@@ -124,10 +125,10 @@ defmodule SukhiFedi.PullFederation.Stats do
       from(p in PeerCapability,
         select: {type(p.hrefs, {:array, :string}), type(p.seen_at, :naive_datetime_usec)}
       )
-      |> Repo.all()
+      |> AccountRepo.all()
 
     oldest =
-      from(l in PullLog, select: type(min(l.inserted_at), :naive_datetime_usec)) |> Repo.one()
+      from(l in PullEntry, select: min(l.registered_at)) |> Repo.one()
 
     %{
       advertised: Capability.advertised?(),
@@ -136,14 +137,14 @@ defmodule SukhiFedi.PullFederation.Stats do
           href in hrefs and NaiveDateTime.compare(seen, fresh) == :gt
         end),
       known_peers: length(peers),
-      pending_hosts: Repo.one(from(p in PullPending, select: count(p.host, :distinct))),
-      pending_actors: Repo.one(from(p in PullPending, select: count())),
-      failing_hosts: Repo.one(from(h in PullHost, where: h.failures > 0, select: count())),
-      cursors: Repo.one(from(c in PullCursor, select: count())),
-      log_rows: Repo.one(from(l in PullLog, select: count())),
-      log_oldest_s: if(oldest, do: max(NaiveDateTime.diff(now, oldest), 0), else: 0),
+      pending_hosts: AccountRepo.one(from(p in PullPending, select: count(p.host, :distinct))),
+      pending_actors: AccountRepo.one(from(p in PullPending, select: count())),
+      failing_hosts: AccountRepo.one(from(h in PullHost, where: h.failures > 0, select: count())),
+      cursors: AccountRepo.one(from(c in PullCursor, select: count())),
+      log_rows: Repo.one(from(l in PullEntry, select: count())),
+      log_oldest_s: if(oldest, do: max(DateTime.diff(DateTime.utc_now(), oldest), 0), else: 0),
       breaker_open:
-        Repo.one(
+        AccountRepo.one(
           from(p in PullPeer,
             where:
               p.failures >= 5 and p.notified_at > type(^NaiveDateTime.add(now, -1800), :naive_datetime_usec),
@@ -166,7 +167,7 @@ defmodule SukhiFedi.PullFederation.Stats do
   def peers(limit \\ 30) do
     rows =
       from(p in PullPeerStat, select: {p.host, p.kind, p.n, type(p.last_at, :naive_datetime)})
-      |> Repo.all()
+      |> AccountRepo.all()
 
     by_host = Enum.group_by(rows, &elem(&1, 0))
 
@@ -176,14 +177,14 @@ defmodule SukhiFedi.PullFederation.Stats do
       |> Enum.take(limit)
       |> Enum.map(&elem(&1, 0))
 
-    capable = PeerCapabilities.capable_hosts(Repo, hosts)
+    capable = PeerCapabilities.capable_hosts(AccountRepo, hosts)
 
     notify =
       from(p in PullPeer,
         where: p.host in ^hosts,
         select: {p.host, %{failures: p.failures, last_error: p.last_error}}
       )
-      |> Repo.all()
+      |> AccountRepo.all()
       |> Map.new()
 
     pulls =
@@ -191,7 +192,7 @@ defmodule SukhiFedi.PullFederation.Stats do
         where: p.host in ^hosts,
         select: {p.host, %{failures: p.failures, last_error: p.last_error}}
       )
-      |> Repo.all()
+      |> AccountRepo.all()
       |> Map.new()
 
     for host <- hosts do
@@ -214,8 +215,8 @@ defmodule SukhiFedi.PullFederation.Stats do
   @spec prune(pos_integer()) :: non_neg_integer()
   def prune(days) when is_integer(days) and days > 0 do
     cutoff = since(days * 24)
-    {a, _} = Repo.delete_all(from(s in PullStat, where: s.bucket < ^cutoff))
-    {b, _} = Repo.delete_all(from(s in PullPeerStat, where: s.last_at < ^cutoff))
+    {a, _} = AccountRepo.delete_all(from(s in PullStat, where: s.bucket < ^cutoff))
+    {b, _} = AccountRepo.delete_all(from(s in PullPeerStat, where: s.last_at < ^cutoff))
     a + b
   end
 

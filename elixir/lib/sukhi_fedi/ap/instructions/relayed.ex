@@ -38,7 +38,7 @@ defmodule SukhiFedi.AP.Instructions.Relayed do
   alias SukhiFedi.AP.Instructions.{Extract, Mirror, Resolve}
   alias SukhiFedi.Federation.NoteFetcher
   alias SukhiFedi.Relays
-  alias SukhiFedi.Schema.Note
+  alias SukhiFedi.Views.Note
 
   @typedoc """
   Which gate the activity stopped at. `:mirrored` — refetched from the

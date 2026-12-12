@@ -5,7 +5,7 @@ defmodule SukhiFedi.Maintenance.RebuildFromArchive do
 
   Some fields were historically dropped on ingest and only fixed going
   forward: the content warning (AP `summary` → `cw`, fixed v0.2.4), the
-  publish time (AP `published` → `created_at`, fixed v0.2.2), and the
+  publish time (AP `published` → `published_at`, fixed v0.2.2), and the
   media `attachment` (images / video, fixed v0.2.22). Notes mirrored
   before those fixes still show no spoiler, a fetch-time date, and no
   images. The bytes the remote signed are kept verbatim in the `inbound`
@@ -16,10 +16,10 @@ defmodule SukhiFedi.Maintenance.RebuildFromArchive do
   The `inbound_events` index keys on the *activity* id, not the inner
   note's id, so we walk every archived `Create` / `Update`, decompress
   the body, pull the embedded note, and match it to a local row by
-  `ap_id`. We only ever set `cw`, `created_at`, and `emojis`, and only
+  `ap_id`. We only ever set `cw`, `published_at`, and `emojis`, and only
   when the archive has a value that differs — content and everything else
-  were captured correctly at ingest and are left untouched. The numeric
-  id stays put, so reactions / boosts / threading are unaffected.
+  were captured correctly at ingest and are left untouched. The id stays
+  put, so reactions / boosts / threading are unaffected.
 
   Run on the live gateway (needs its Repo + rustfs credentials):
 
@@ -33,7 +33,8 @@ defmodule SukhiFedi.Maintenance.RebuildFromArchive do
   alias SukhiFedi.AP.{Emojis, Instructions, MediaIngest, Published}
   alias SukhiFedi.Maintenance.Progress
   alias SukhiFedi.{Polls, Repo}
-  alias SukhiFedi.Schema.{InboundEvent, Note}
+  alias SukhiFedi.Views.InboundEvent
+  alias SukhiFedi.Views.Note
 
   @note_activities ~w(Create Update)
 
@@ -108,16 +109,24 @@ defmodule SukhiFedi.Maintenance.RebuildFromArchive do
   @spec recreate_for_actor(String.t(), :dry_run | :execute, keyword()) :: map()
   def recreate_for_actor(actor_uri, mode \\ :execute, opts \\ []) when is_binary(actor_uri) do
     limit = Keyword.get(opts, :limit, 300)
-    deleted = deleted_ap_ids_for(actor_uri)
 
-    from(e in InboundEvent,
-      where: e.activity_type == "Create" and e.actor_uri == ^actor_uri,
-      order_by: [desc: e.received_at],
-      limit: ^limit
-    )
-    |> Repo.all()
-    |> Enum.map(&recreate_one(&1, deleted, mode))
-    |> tally()
+    # The archive names its sender by record: an actor we never held has nothing archived.
+    case SukhiFedi.Accounts.by_actor_uri(actor_uri) do
+      nil ->
+        tally([])
+
+      %{id: actor_id} ->
+        deleted = deleted_ap_ids_for(actor_id)
+
+        from(e in InboundEvent,
+          where: e.activity_type == "Create" and e.actor_id == ^actor_id,
+          order_by: [desc: e.received_at],
+          limit: ^limit
+        )
+        |> Repo.all()
+        |> Enum.map(&recreate_one(&1, deleted, mode))
+        |> tally()
+    end
   end
 
   defp recreate_one(ev, deleted, mode) do
@@ -162,9 +171,9 @@ defmodule SukhiFedi.Maintenance.RebuildFromArchive do
   # `Delete`s *by this actor*. A deletion is signed by the author, so
   # scoping to the same actor is both correct and far cheaper than
   # downloading every Delete in the archive.
-  defp deleted_ap_ids_for(actor_uri) do
+  defp deleted_ap_ids_for(actor_id) do
     from(e in InboundEvent,
-      where: e.activity_type == "Delete" and e.actor_uri == ^actor_uri
+      where: e.activity_type == "Delete" and e.actor_id == ^actor_id
     )
     |> Repo.all()
     |> Enum.flat_map(fn ev ->
@@ -392,7 +401,7 @@ defmodule SukhiFedi.Maintenance.RebuildFromArchive do
 
   @doc """
   Backfill the local note matching `note["id"]` from an archived note
-  object. Sets `cw` / `created_at` only when the archive has a value that
+  object. Sets `cw` / `published_at` only when the archive has a value that
   differs from what's stored. Exposed for testing.
   """
   @spec rebuild_note(map(), :dry_run | :execute) :: atom()
@@ -485,7 +494,7 @@ defmodule SukhiFedi.Maintenance.RebuildFromArchive do
   defp note_changes(note, %Note{} = existing) do
     %{}
     |> put_new_value(:cw, content_warning(note), existing.cw)
-    |> put_new_value(:created_at, Published.at(note), existing.created_at)
+    |> put_new_value(:published_at, Published.at(note), existing.published_at)
     |> put_new_value(:emojis, Emojis.from_tag(note["tag"]), existing.emojis)
     # Only ever set sensitive (never clear it): an archived note without the
     # flag yields nil, which put_new_value skips.

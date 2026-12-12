@@ -6,6 +6,7 @@ defmodule SukhiShared.Schema.PullPeerStat do
 
   use Ecto.Schema
 
+  @primary_key {:id, Ecto.UUID, autogenerate: [version: 7, precision: :monotonic]}
   schema "pull_peer_stats" do
     field(:host, :string)
     field(:kind, :string)

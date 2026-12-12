@@ -21,15 +21,26 @@ defmodule SukhiFedi.Integration.InboundArchiveTest do
   @moduletag skip: s3_skip()
 
   alias SukhiFedi.Federation.InboundArchive
-  alias SukhiFedi.Schema.InboundEvent
+  alias SukhiFedi.Views.InboundEvent
 
+  # The index names the sender's record, so the senders are there first (the inbox has fetched
+  # them to check the signature).
   setup do
     _ = SukhiFedi.Addons.Media.Bootstrap.ensure_bucket()
-    :ok
+
+    remote = fn name ->
+      insert_account!(%SukhiFedi.Schema.Account{
+        id: Ecto.UUID.generate(version: 7),
+        username: name,
+        domain: "social.example"
+      })
+    end
+
+    {:ok, bob: remote.("bob"), carol: remote.("carol")}
   end
 
   describe "enqueue/4" do
-    test "archives the original to S3 (zstd) and indexes it in inbound_events" do
+    test "archives the original to S3 (zstd) and indexes it in inbound_events", %{bob: bob} do
       body =
         ~s({"type":"Follow","actor":"https://social.example/users/bob","id":"https://social.example/act/1","object":"https://localhost:4000/users/potato"})
 
@@ -42,7 +53,7 @@ defmodule SukhiFedi.Integration.InboundArchiveTest do
       ev = Repo.get_by!(InboundEvent, body_sha256: sha)
 
       assert ev.activity_type == "Follow"
-      assert ev.actor_uri == "https://social.example/users/bob"
+      assert ev.actor_id == bob.id
       assert ev.activity_id == "https://social.example/act/1"
       assert ev.inbox == "shared"
       assert ev.object_key =~ ~r"^inbound/\d{4}/\d{2}/\d{2}/#{sha}\.json\.zst$"
@@ -55,7 +66,7 @@ defmodule SukhiFedi.Integration.InboundArchiveTest do
       assert compressed |> :zstd.decompress() |> IO.iodata_to_binary() == body
     end
 
-    test "is idempotent — a re-sent activity does not duplicate the index row" do
+    test "is idempotent — a re-sent activity does not duplicate the index row", %{carol: _carol} do
       body =
         ~s({"type":"Like","actor":"https://social.example/users/carol","id":"https://social.example/like/9"})
 

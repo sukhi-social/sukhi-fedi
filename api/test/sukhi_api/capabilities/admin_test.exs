@@ -253,7 +253,7 @@ defmodule SukhiApi.Capabilities.AdminTest do
     test "defaults to status=open, paginated" do
       reports = [
         %{
-          id: 1,
+          id: uuid(1),
           status: "open",
           comment: "spam",
           account: user_fixture(2, "reporter"),
@@ -285,7 +285,7 @@ defmodule SukhiApi.Capabilities.AdminTest do
   describe "POST /api/admin/reports/:id/resolve" do
     test "marks report resolved" do
       resolved = %{
-        id: 1,
+        id: uuid(1),
         status: "resolved",
         comment: "spam",
         account: user_fixture(2, "reporter"),
@@ -301,7 +301,7 @@ defmodule SukhiApi.Capabilities.AdminTest do
         get_report: {:ok, resolved}
       })
 
-      req = authed("POST", "/api/admin/reports/1/resolve", admin_fixture(), ["admin:write"])
+      req = authed("POST", "/api/admin/reports/#{uuid(1)}/resolve", admin_fixture(), ["admin:write"])
       {:ok, resp} = Router.handle(req)
       assert resp.status == 200
 
@@ -318,10 +318,10 @@ defmodule SukhiApi.Capabilities.AdminTest do
       block = %{
         id: 5,
         domain: "evil.example",
-        severity: "suspend",
-        reason: "spam",
-        created_by_id: uuid(1),
-        inserted_at: ~U[2026-04-21 12:00:00Z]
+        block_severity: "suspend",
+        block_reason: "spam",
+        decided_by_id: uuid(1),
+        registered_at: ~U[2026-04-21 12:00:00Z]
       }
 
       Application.put_env(:sukhi_api, :fake_moderation, %{block_instance: {:ok, block}})

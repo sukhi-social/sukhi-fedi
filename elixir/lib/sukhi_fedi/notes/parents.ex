@@ -18,12 +18,13 @@ defmodule SukhiFedi.Notes.Parents do
   import Ecto.Query
 
   alias SukhiFedi.{Accounts, Repo}
-  alias SukhiFedi.Schema.{Account, Note}
+  alias SukhiFedi.Schema.Account
+  alias SukhiFedi.Views.Note
 
   @excerpt_len 80
 
   @type summary :: %{
-          id: integer(),
+          id: String.t(),
           author: %{
             username: String.t(),
             acct: String.t(),
@@ -54,15 +55,8 @@ defmodule SukhiFedi.Notes.Parents do
     end
   end
 
-  @doc """
-  note の id → その note が返している親の一行。
-
-  ローカルの note は `ap_id` を持たない（公開 URL は必要なときに組む）
-  ので、`in_reply_to_ap_id` から辿るのに加えて `/users/…/notes/:id` の
-  形も id として拾う ── そうしないと、この鯖の中で交わされた会話だけ
-  親が付かない、という妙な穴があく。
-  """
-  @spec for_note_ids([integer()]) :: %{integer() => summary()}
+  @doc "note の id → その note が返している親の一行。"
+  @spec for_note_ids([String.t()]) :: %{String.t() => summary()}
   def for_note_ids([]), do: %{}
 
   def for_note_ids(note_ids) when is_list(note_ids) do
@@ -74,38 +68,9 @@ defmodule SukhiFedi.Notes.Parents do
       |> Repo.all()
 
     parents = pairs |> Enum.map(&elem(&1, 1)) |> by_ap_id()
-    local = pairs |> Enum.map(&elem(&1, 1)) |> local_note_ids() |> by_local_id()
 
-    Map.new(pairs, fn {id, parent_ap_id} ->
-      {id, Map.get(parents, parent_ap_id) || Map.get(local, parent_ap_id)}
-    end)
+    Map.new(pairs, fn {id, parent_ap_id} -> {id, Map.get(parents, parent_ap_id)} end)
     |> Map.reject(fn {_id, v} -> is_nil(v) end)
-  end
-
-  # `https://<domain>/users/<u>/notes/<id>` から数字を拾う。他所の鯖の
-  # URL がたまたま同じ形をしていても、下の引きが id で外れるだけ。
-  defp local_note_ids(ap_ids) do
-    domain = SukhiFedi.Config.domain!()
-
-    for uri <- ap_ids,
-        String.contains?(uri, domain),
-        [_, id] <- [Regex.run(~r{/notes/(\d+)$}, uri)],
-        into: %{},
-        do: {uri, String.to_integer(id)}
-  end
-
-  defp by_local_id(uri_to_id) when map_size(uri_to_id) == 0, do: %{}
-
-  defp by_local_id(uri_to_id) do
-    ids = Map.values(uri_to_id)
-
-    rows =
-      from(n in Note, where: n.id in ^ids)
-      |> Repo.all()
-      |> summaries()
-      |> Map.new(fn {n, summary} -> {n.id, summary} end)
-
-    Map.new(uri_to_id, fn {uri, id} -> {uri, Map.get(rows, id)} end)
   end
 
   # `{note, summary}` for each note whose author we have.

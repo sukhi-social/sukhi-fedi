@@ -34,14 +34,14 @@
     <tr>
       <td><strong><%= h(block.domain) %></strong></td>
       <td>
-<%= case block.severity do %>
+<%= case block.block_severity do %>
 <% "suspend" -> %><span class="pill suspended">Suspended</span>
 <% "silence" -> %><span class="pill silenced">Silenced</span>
 <% other -> %><span class="pill"><%= h(other) %></span>
 <% end %>
       </td>
-      <td class="muted"><%= h(block.reason) %></td>
-      <td class="muted"><%= h(NaiveDateTime.to_iso8601(block.inserted_at)) %></td>
+      <td class="muted"><%= h(block.block_reason) %></td>
+      <td class="muted"><%= h(DateTime.to_iso8601(block.registered_at)) %></td>
       <td>
         <form method="post" action="/admin/instance_blocks/<%= URI.encode(block.domain) %>/remove" style="display: inline;">
           <button type="submit">Unblock</button>

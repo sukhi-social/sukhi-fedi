@@ -2,18 +2,11 @@
 defmodule SukhiFedi.Schema.DeliveryReceipt do
   @moduledoc """
   A delivery attempt's outcome per activity and inbox.
-
-  This module is what gives hosigraph the types of its columns. The row's own key is the
-  entity id; the table's old composite key is by convention, not enforced.
   """
 
   use Ecto.Schema
-  use Ecto.Hosi.Schema
 
-  # the catalog's unique indexes, kept by the store
-  hosi_unique([:activity_id, :inbox_url], name: "delivery_receipts_activity_id_inbox_url_index")
-
-  @primary_key {:id, :id, autogenerate: true}
+  @primary_key {:id, Ecto.UUID, autogenerate: [version: 7, precision: :monotonic]}
   schema "delivery_receipts" do
     field(:activity_id, :string)
     field(:inbox_url, :string)

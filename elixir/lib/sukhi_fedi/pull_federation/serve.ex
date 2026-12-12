@@ -14,7 +14,8 @@ defmodule SukhiFedi.PullFederation.Serve do
   signature itself was checked at the edge (`Web.SignedRequest`).
   """
 
-  alias SukhiFedi.Schema.{Follow, PullHead, PullLog}
+  alias SukhiFedi.Views.Follow
+  alias SukhiFedi.Views.{PullEntry, PullHead}
   import Ecto.Query
 
   alias SukhiFedi.AccountRepo
@@ -141,7 +142,7 @@ defmodule SukhiFedi.PullFederation.Serve do
       starts
       |> Enum.sort_by(&elem(&1, 0))
       |> Enum.flat_map(fn {id, _uri, after_seq, _} ->
-        from(l in PullLog,
+        from(l in PullEntry,
           where: l.account_id == ^id and l.seq > ^after_seq,
           order_by: l.seq,
           limit: ^(@page_items + 1),

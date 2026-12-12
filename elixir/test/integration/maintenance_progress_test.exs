@@ -2,6 +2,8 @@
 defmodule SukhiFedi.Integration.MaintenanceProgressTest do
   use SukhiFedi.IntegrationCase, async: false
 
+  alias SukhiFedi.AccountRepo
+
   import Ecto.Query
 
   @moduletag :integration
@@ -10,7 +12,7 @@ defmodule SukhiFedi.Integration.MaintenanceProgressTest do
   alias SukhiFedi.Schema.MaintenanceRun
   alias SukhiFedi.ServerActivity
 
-  defp row(%Progress{id: id}), do: Repo.get!(MaintenanceRun, id)
+  defp row(%Progress{id: id}), do: AccountRepo.get!(MaintenanceRun, id)
 
   test "start → map → finish が行に残る" do
     run = Progress.start("refetch_actors", :execute, 3, "fetching")
@@ -55,15 +57,15 @@ defmodule SukhiFedi.Integration.MaintenanceProgressTest do
     gone = Progress.start("old", :execute, 1)
     Progress.finish(gone)
     kept_running = Progress.start("old_running", :execute, 1)
-    Repo.update_all(MaintenanceRun, set: [finished_at: old, started_at: old])
+    AccountRepo.update_all(MaintenanceRun, set: [finished_at: old, started_at: old])
     # 古くても running のままの行は、掃除の対象にならない
-    Repo.update_all(from(r in MaintenanceRun, where: r.id == ^kept_running.id),
+    AccountRepo.update_all(from(r in MaintenanceRun, where: r.id == ^kept_running.id),
       set: [finished_at: nil]
     )
 
     _ = Progress.start("new", :execute, 1)
 
-    names = Repo.all(from(r in MaintenanceRun, select: r.name)) |> Enum.sort()
+    names = AccountRepo.all(from(r in MaintenanceRun, select: r.name)) |> Enum.sort()
     assert names == ["new", "old_running"]
   end
 
@@ -91,7 +93,7 @@ defmodule SukhiFedi.Integration.MaintenanceProgressTest do
   test "更新の途絶えた run は stale? になる" do
     run = Progress.start("x", :execute, 1)
     old = DateTime.add(DateTime.utc_now(), -1000, :second) |> DateTime.truncate(:second)
-    Repo.update_all(MaintenanceRun, set: [updated_at: old])
+    AccountRepo.update_all(MaintenanceRun, set: [updated_at: old])
 
     assert [%{stale?: true}] = ServerActivity.snapshot().maintenance.running
     _ = run

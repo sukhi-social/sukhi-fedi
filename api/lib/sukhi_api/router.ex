@@ -52,13 +52,13 @@ defmodule SukhiApi.Router do
   @spec handle(map()) :: {:ok, map()}
   def handle(%{} = req) do
     case find_route(req) do
-      {:ok, handler, params, opts} ->
+      {:ok, handler, pattern, params, opts} ->
         req = Map.put(req, :path_params, params)
 
         case authenticate(req, opts) do
           {:ok, req} ->
             try do
-              handler.(req)
+              req |> SukhiApi.ApiIds.to_uuids(pattern) |> handler.()
             rescue
               e ->
                 Logger.error(
@@ -87,7 +87,7 @@ defmodule SukhiApi.Router do
 
       with true <- normalize_method(m) == wanted_method,
            {:ok, params} <- path_match(p, wanted_path) do
-        {:ok, h, params, opts}
+        {:ok, h, p, params, opts}
       else
         _ -> false
       end

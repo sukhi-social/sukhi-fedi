@@ -5,7 +5,7 @@ defmodule SukhiFedi.Web.MapController do
 
   返すのは粗い数と現在時刻だけ:
 
-    * outbox 表の通し番号（最新の行 id）と、まだ渡していない行の数
+    * outbox 表の行の数（行は消さないので通し番号と同じ）と、まだ渡していない行の数
     * 待避線 ── 配達をあきらめた便の数（`SukhiFedi.Metrics.dlq_depth/0`）
     * この 1 日に生まれた note の数（ローカル / リモート別）
     * この 1 日に連合へ届けた便の数（delivery_receipts の delivered）
@@ -28,8 +28,8 @@ defmodule SukhiFedi.Web.MapController do
   alias SukhiFedi.MapPeers
   alias SukhiFedi.Metrics
   alias SukhiFedi.Outbox
-  alias SukhiFedi.Repo
-  alias SukhiFedi.Schema.Note
+  alias SukhiFedi.{AccountRepo, Repo}
+  alias SukhiFedi.Views.Note
   @window_hours 24
 
   def show(conn, _opts) do
@@ -66,7 +66,7 @@ defmodule SukhiFedi.Web.MapController do
         %{}
       else
         from(n in Note,
-          where: n.created_at > ^since and n.domain in ^domains,
+          where: n.registered_at > ^since and n.domain in ^domains,
           group_by: n.domain,
           select: {n.domain, count(n.id)}
         )
@@ -102,7 +102,7 @@ defmodule SukhiFedi.Web.MapController do
   defp recent_notes(since) do
     rows =
       from(n in Note,
-        where: n.created_at > ^since,
+        where: n.registered_at > ^since,
         group_by: is_nil(n.domain),
         select: {is_nil(n.domain), count(n.id)}
       )
@@ -112,8 +112,7 @@ defmodule SukhiFedi.Web.MapController do
     %{local: Map.get(rows, true, 0), remote: Map.get(rows, false, 0)}
   end
 
-  # delivery_receipts は delivery アプリの表だが DB は共有。schema を
-  # 持ち込まず schemaless で数だけ見る（列は naive timestamp なので合わせる）。
+  # delivery_receipts は PostgreSQL の表(列は naive timestamp なので合わせる)。
   defp recent_deliveries(since) do
     since_naive = DateTime.to_naive(since)
 
@@ -121,6 +120,6 @@ defmodule SukhiFedi.Web.MapController do
       where: r.delivered_at > ^since_naive and r.status == "delivered",
       select: count(r.id)
     )
-    |> Repo.one()
+    |> AccountRepo.one()
   end
 end

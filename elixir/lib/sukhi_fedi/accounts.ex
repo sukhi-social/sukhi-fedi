@@ -10,8 +10,9 @@ defmodule SukhiFedi.Accounts do
   import Ecto.Query
 
   alias Ecto.Multi
-  alias SukhiFedi.{HotCache, Outbox, AccountRepo, Repo}
-  alias SukhiFedi.Schema.{Account, Follow, Note, Session}
+  alias SukhiFedi.{HotCache, Names, Outbox, AccountRepo, Repo}
+  alias SukhiFedi.Schema.{Account, Session}
+  alias SukhiFedi.Views.{Follow, Note}
 
   # ── origin ────────────────────────────────────────────────────────────────
 
@@ -26,6 +27,15 @@ defmodule SukhiFedi.Accounts do
   """
   @spec local_accounts(Ecto.Queryable.t()) :: Ecto.Query.t()
   def local_accounts(query \\ Account), do: from(a in query, where: is_nil(a.domain))
+
+  @doc """
+  The local accounts that are people: a board's Group actor (`{slug}-deco`) is a local row too,
+  but it is not someone who signed up, so counts and the admin's list of users leave it out.
+  """
+  @spec local_people(Ecto.Queryable.t()) :: Ecto.Query.t()
+  def local_people(query \\ Account) do
+    from(a in local_accounts(query), where: is_nil(a.actor_type) or a.actor_type != "Group")
+  end
 
   @spec remote_accounts(Ecto.Queryable.t()) :: Ecto.Query.t()
   def remote_accounts(query \\ Account), do: from(a in query, where: not is_nil(a.domain))
@@ -123,6 +133,23 @@ defmodule SukhiFedi.Accounts do
   end
 
   def closed_local_username?(_), do: false
+
+  @doc """
+  The id of the local account its owner closed under `username`, or `nil`. Its name stays taken,
+  so there is at most one.
+  """
+  @spec closed_local_id(String.t() | nil) :: Ecto.UUID.t() | nil
+  def closed_local_id(username) when is_binary(username) do
+    AccountRepo.one(
+      from(a in Account,
+        where: a.username == ^username and is_nil(a.domain) and not is_nil(a.deleted_at),
+        select: a.id,
+        limit: 1
+      )
+    )
+  end
+
+  def closed_local_id(_), do: nil
 
   @doc """
   An HTTP-signature identity for signing outbound fetches against
@@ -404,6 +431,8 @@ defmodule SukhiFedi.Accounts do
     |> AccountRepo.transaction()
     |> case do
       {:ok, %{account: a}} ->
+        # a bot is the name record's kind
+        if Map.has_key?(cs.changes, :is_bot), do: {:ok, _} = Names.ensure(a)
         HotCache.forget({:counts, a.id})
         {:ok, a}
 
@@ -639,10 +668,10 @@ defmodule SukhiFedi.Accounts do
         # ピン留め（featured collection）。id カーソルではなく position 順の
         # 固定の並び。Mastodon クライアントはプロフィール先頭にこれを出す。
         from(n in Note,
-          join: p in SukhiFedi.Schema.PinnedNote,
+          join: p in SukhiFedi.Views.Pin,
           on: p.note_id == n.id and p.account_id == ^account_id,
           where: n.account_id == ^account_id,
-          order_by: [asc: p.position, asc: p.created_at]
+          order_by: [asc: p.position, asc: p.id]
         )
       else
         from(n in Note,
@@ -658,9 +687,9 @@ defmodule SukhiFedi.Accounts do
 
     query =
       Enum.reduce(opts, base, fn
-        {:max_id, v}, q when not is_nil(v) -> from(n in q, where: n.id < ^v)
-        {:since_id, v}, q when not is_nil(v) -> from(n in q, where: n.id > ^v)
-        {:min_id, v}, q when not is_nil(v) -> from(n in q, where: n.id > ^v)
+        {:max_id, v}, q when not is_nil(v) -> SukhiFedi.Views.Ids.after_cursor(q, :lt, v)
+        {:since_id, v}, q when not is_nil(v) -> SukhiFedi.Views.Ids.after_cursor(q, :gt, v)
+        {:min_id, v}, q when not is_nil(v) -> SukhiFedi.Views.Ids.after_cursor(q, :gt, v)
         {:exclude_replies, true}, q -> from(n in q, where: is_nil(n.in_reply_to_ap_id))
         {:only_articles, true}, q -> from(n in q, where: not is_nil(n.title))
         _, q -> q
@@ -672,7 +701,7 @@ defmodule SukhiFedi.Accounts do
       query
       |> limit(^limit)
       |> Repo.all()
-      |> Repo.preload([:media, :tags, account: &by_ids/1])
+      |> SukhiFedi.Notes.Parts.load()
       |> SukhiFedi.Notes.with_refs()
 
     cond do

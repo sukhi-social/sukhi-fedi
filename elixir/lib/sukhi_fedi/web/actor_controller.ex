@@ -26,8 +26,8 @@ defmodule SukhiFedi.Web.ActorController do
       {:error, :not_found} ->
         send_resp(conn, 404, JSON.encode!(%{error: "not found"}))
 
-      {:ok, deco} ->
-        actor = SukhiFedi.AP.GroupJson.build_group(deco)
+      {:ok, deco, group} ->
+        actor = SukhiFedi.AP.GroupJson.build_group(deco, group)
 
         conn
         |> put_resp_content_type("application/activity+json")

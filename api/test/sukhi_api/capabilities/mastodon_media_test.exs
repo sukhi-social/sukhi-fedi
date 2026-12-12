@@ -56,7 +56,7 @@ defmodule SukhiApi.Capabilities.MastodonMediaTest do
       %{
         id: 7,
         url: "http://localhost:4000/uploads/1/abc.png",
-        type: "image",
+        kind: "image",
         description: "test",
         blurhash: nil,
         width: nil,

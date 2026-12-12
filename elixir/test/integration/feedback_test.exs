@@ -73,7 +73,7 @@ defmodule SukhiFedi.Integration.FeedbackTest do
       assert {[%{id: id1}, %{id: id2}], 2} = Feedback.list(%{offset: 0, limit: 10})
       assert [id1, id2] == [b.id, a.id]
 
-      {:ok, done} = Feedback.mark_handled(Integer.to_string(a.id), admin.id)
+      {:ok, done} = Feedback.mark_handled(a.id, admin.id)
       assert done.handled_by_id == admin.id
       assert %DateTime{} = done.handled_at
 

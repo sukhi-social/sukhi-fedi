@@ -6,15 +6,12 @@ defmodule SukhiDelivery.Outbox.Payload do
   the wire.
   """
 
-  alias SukhiDelivery.Repo
-
-  # Local custom emoji only — domain IS NULL row in `custom_emojis`.
+  # This server's custom emoji only (`SukhiDelivery.Store.local_emoji/1`).
   # Unicode reactions and remote shortcodes leave tag absent.
   @doc false
   def maybe_attach_emoji_tag(payload, emoji) when is_binary(emoji) do
     with [_, shortcode] <- Regex.run(~r/^:([^:@]+)(?:@\.)?:$/, emoji),
-         %SukhiDelivery.Schema.CustomEmoji{image_url: url, static_url: static_url} <-
-           Repo.get_by(SukhiDelivery.Schema.CustomEmoji, shortcode: shortcode, domain: nil) do
+         %{url: url, static_url: static_url} <- SukhiDelivery.Store.local_emoji(shortcode) do
       Map.put(payload, :tag, %{name: ":#{shortcode}:", url: url, static_url: static_url})
     else
       _ -> payload

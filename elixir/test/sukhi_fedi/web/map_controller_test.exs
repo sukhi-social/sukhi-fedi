@@ -7,7 +7,8 @@ defmodule SukhiFedi.Web.MapControllerTest do
 
   import Plug.Test
 
-  alias SukhiFedi.Schema.{Account, Note}
+  alias SukhiFedi.Schema.Account
+  alias SukhiFedi.Views.Note
   alias SukhiFedi.Web.MapController
 
   setup do
@@ -70,9 +71,9 @@ defmodule SukhiFedi.Web.MapControllerTest do
         inbox_url: "https://remote.example/users/map_remote/inbox"
       })
 
-    Repo.insert!(%Note{account_id: local.id, content: "hi", visibility: "public"})
+    insert_note!(%Note{account_id: local.id, content: "hi", visibility: "public"})
 
-    Repo.insert!(%Note{
+    insert_note!(%Note{
       account_id: remote.id,
       content: "hello",
       visibility: "public",
@@ -83,8 +84,9 @@ defmodule SukhiFedi.Web.MapControllerTest do
     # delivery_receipts は delivery アプリの表なので schemaless で植える。
     now = NaiveDateTime.utc_now()
 
-    Repo.insert_all("delivery_receipts", [
+    SukhiFedi.AccountRepo.insert_all(SukhiFedi.Schema.DeliveryReceipt, [
       %{
+        id: Ecto.UUID.generate(),
         activity_id: "https://sukhi.test/activities/map-1",
         inbox_url: "https://remote.example/inbox",
         status: "delivered",
@@ -93,6 +95,7 @@ defmodule SukhiFedi.Web.MapControllerTest do
       },
       # failed は数えない
       %{
+        id: Ecto.UUID.generate(),
         activity_id: "https://sukhi.test/activities/map-2",
         inbox_url: "https://remote.example/inbox",
         status: "failed",
@@ -123,7 +126,7 @@ defmodule SukhiFedi.Web.MapControllerTest do
         inbox_url: "https://starry.example/users/map_star/inbox"
       })
 
-    Repo.insert!(%Note{
+    insert_note!(%Note{
       account_id: remote.id,
       content: "twinkle",
       visibility: "public",
@@ -153,7 +156,7 @@ defmodule SukhiFedi.Web.MapControllerTest do
     body = show()
     # キャッシュ窓の内側なので、書き込んでも答えは変わらない。
     local = insert_account!(%Account{username: "map_cache", display_name: "c", summary: ""})
-    Repo.insert!(%Note{account_id: local.id, content: "cached?", visibility: "public"})
+    insert_note!(%Note{account_id: local.id, content: "cached?", visibility: "public"})
     assert show() == body
   end
 end

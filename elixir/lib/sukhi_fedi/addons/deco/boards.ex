@@ -11,20 +11,24 @@ defmodule SukhiFedi.Addons.Deco.Boards do
   変わらない** ── ここに絞りを足すと、あの約束が落ちる。
 
   板が表札(`has_actor`)を出すと Group actor(`{slug}-deco@domain`)を
-  持つ。個人アカウントの username はハイフンを使えないので、この形は
-  名前空間が構造的にぶつからない。表札を出さない板は鍵を持たず、
+  持つ。人と同じ形で持つ ── PostgreSQL の `accounts` に Group の行
+  (鍵はそこ)と、名前の記録。板の記録の `actor_id` がそれを指す。
+  個人アカウントの username はハイフンを使えないので、この形は
+  名前空間が構造的にぶつからない。表札を出さない板は actor も鍵も持たず、
   `get_actor_record/1` が `:not_found` を返す。
   """
 
   import SukhiShared.Uuid, only: [is_uuid: 1]
 
-  alias SukhiFedi.Schema.NoteTag
   import Ecto.Query
 
-  alias SukhiFedi.Repo
+  alias SukhiFedi.{AccountRepo, Names, Repo}
   alias SukhiFedi.Addons.Deco.View
   alias SukhiFedi.Notes.Create, as: NotesCreate
-  alias SukhiFedi.Schema.{Account, Deco, DecoNote, DecoPref, Note, Tag}
+  alias SukhiFedi.Schema.Account
+  alias SukhiFedi.Views.{Deco, DecoNote, DecoPref, Note}
+
+  @notify_kinds ["participating", "all", "quiet"]
 
   @doc """
   板の一覧。新しい順ではなく、名前順 ── 数で競わせないため。
@@ -38,7 +42,7 @@ defmodule SukhiFedi.Addons.Deco.Boards do
   仕事で、その中も外も名前順のまま。活動量で並べ替えないのは、板一覧を
   作ったときの決めごとで、ここに未読を足しても変わらない。
   """
-  @spec list_decos(integer() | nil) :: [map()]
+  @spec list_decos(Ecto.UUID.t() | nil) :: [map()]
   def list_decos(viewer_id \\ nil) do
     counts =
       from(dn in DecoNote, group_by: dn.deco_id, select: {dn.deco_id, count(dn.id)})
@@ -114,13 +118,11 @@ defmodule SukhiFedi.Addons.Deco.Boards do
     end
   end
 
-  # 書いたことがある板。参加が、そのまま「自分の場所」になる。
+  # 書いたことがある板。参加が、そのまま「自分の場所」になる。板の一件は
+  # 書いた人のもの(`account_id`)なので、note を引かずに分かる。
   defp wrote_in(viewer_id, deco_ids) do
     from(dn in DecoNote,
-      join: n in Note,
-      on: n.id == dn.note_id,
-      where: dn.deco_id in ^deco_ids and n.account_id == ^viewer_id,
-      distinct: true,
+      where: dn.deco_id in ^deco_ids and dn.account_id == ^viewer_id,
       select: dn.deco_id
     )
     |> Repo.all()
@@ -136,7 +138,7 @@ defmodule SukhiFedi.Addons.Deco.Boards do
       on: n.id == dn.note_id,
       where: dn.deco_id in ^deco_ids and n.visibility == "public",
       group_by: dn.deco_id,
-      select: {dn.deco_id, max(n.created_at)}
+      select: {dn.deco_id, max(n.registered_at)}
     )
     |> Repo.all()
     |> Map.new()
@@ -206,7 +208,7 @@ defmodule SukhiFedi.Addons.Deco.Boards do
   @spec set_notify(Account.t() | Ecto.UUID.t(), String.t(), String.t()) ::
           {:ok, map()} | {:error, :not_found | :bad_notify}
   def set_notify(account, slug, notify) do
-    if notify in DecoPref.notify_kinds() do
+    if notify in @notify_kinds do
       with {:ok, %{id: deco_id}} <- get_deco(slug) do
         upsert_pref(id_of(account), deco_id, %{"notify" => notify})
         {:ok, %{notify: notify}}
@@ -228,19 +230,21 @@ defmodule SukhiFedi.Addons.Deco.Boards do
   # 読んだ位置は、触るたび「いま」に進む。知らせかたは渡されたときだけ
   # 変える ── 設定を変えただけで、読んだことにはしない。
   #
-  # 行がまだ無いときも同じ。`on_conflict` は既にある行にしか効かないので、
-  # 知らせかただけを変える呼びに `seen_at` を入れると、その一件目が
-  # 「いま読んだ」になってしまう（実際に一度そうなった）。
+  # 記録がまだ無いときも同じ。知らせかただけを変える呼びに `seen_at` を
+  # 入れると、その一件目が「いま読んだ」になってしまう（実際に一度そうなった）。
   defp upsert_pref(account_id, deco_id, extra) do
     now = DateTime.utc_now() |> DateTime.truncate(:second)
-    reading? = not Map.has_key?(extra, "notify")
-    set = if reading?, do: [seen_at: now], else: [notify: extra["notify"]]
-    base = %{"account_id" => account_id, "deco_id" => deco_id}
-    base = if reading?, do: Map.put(base, "seen_at", now), else: base
+    change = if Map.has_key?(extra, "notify"), do: extra, else: %{"seen_at" => now}
 
-    %DecoPref{}
-    |> DecoPref.changeset(Map.merge(base, extra))
-    |> Repo.insert(on_conflict: [set: set], conflict_target: [:account_id, :deco_id])
+    case Repo.get_by(DecoPref, account_id: account_id, deco_id: deco_id) do
+      nil ->
+        %DecoPref{}
+        |> DecoPref.changeset(Map.merge(%{"account_id" => account_id, "deco_id" => deco_id}, change))
+        |> Repo.insert()
+
+      %DecoPref{} = pref ->
+        pref |> DecoPref.changeset(change) |> Repo.update()
+    end
   end
 
   @spec get_deco(String.t()) :: {:ok, map()} | {:error, :not_found}
@@ -259,27 +263,24 @@ defmodule SukhiFedi.Addons.Deco.Boards do
     end
   end
 
-  # attrs here are string-keyed (they merge into the request's params)
-  defp generated_keys do
-    Map.new(SukhiFedi.Keys.new_attrs(), fn {k, v} -> {Atom.to_string(k), v} end)
-  end
-
   @doc """
   外から引ける板だけを返す ── 表札を出していない板は、連合の側から
   見れば「そこには何も無い」。存在まで漏らさないよう `:not_found` で
   揃える(`get_deco_record/1` は中の道なので、そちらは素通し)。
   """
-  @spec get_actor_record(String.t()) :: {:ok, Deco.t()} | {:error, :not_found}
+  @spec get_actor_record(String.t()) :: {:ok, Deco.t(), Account.t()} | {:error, :not_found}
   def get_actor_record(slug) when is_binary(slug) do
-    case get_deco_record(slug) do
-      {:ok, %Deco{has_actor: true} = d} -> {:ok, d}
+    with {:ok, %Deco{actor_id: actor_id} = d} when is_binary(actor_id) <- get_deco_record(slug),
+         %Account{deleted_at: nil} = actor <- SukhiFedi.Accounts.get(actor_id) do
+      {:ok, d, actor}
+    else
       _ -> {:error, :not_found}
     end
   end
 
   @doc """
-  素の `%Deco{}`(鍵込み)を返す ── `get_deco/1` は API 向けの view に
-  削っているので、actor JSON を組むにはこちらを使う。
+  素の `%Deco{}` を返す ── `get_deco/1` は API 向けの view に削っている。
+  actor JSON を組むには `get_actor_record/1`(鍵は actor の行にある)。
   """
   @spec get_deco_record(String.t()) :: {:ok, Deco.t()} | {:error, :not_found}
   def get_deco_record(slug) when is_binary(slug) do
@@ -294,24 +295,84 @@ defmodule SukhiFedi.Addons.Deco.Boards do
   def create_deco(%Account{id: aid}, attrs), do: create_deco(aid, attrs)
 
   def create_deco(account_id, attrs) when is_uuid(account_id) do
-    attrs = stringify(attrs)
+    attrs = attrs |> stringify() |> Map.put("created_by_id", account_id)
+    check = Deco.changeset(%Deco{}, attrs)
 
-    # 鍵は表札のある板だけが持つ。表札を出さない板は actor として
-    # 立たないので、署名する立場そのものが無い ── 使わない秘密鍵を
-    # 置いておかない。
-    key_attrs = if has_actor?(attrs), do: generated_keys(), else: %{}
+    # 先に板の形を確かめる ── 表札の actor を立ててから断られると、
+    # 使われない名前(`{slug}-deco`)が残ってしまうので。
+    cond do
+      not check.valid? ->
+        {:error, {:validation, SukhiFedi.Changeset.errors(check)}}
 
-    %Deco{}
-    |> Deco.changeset(
-      attrs
-      |> Map.put("created_by_id", account_id)
-      |> Map.merge(key_attrs)
+      Repo.get_by(Deco, slug: check.changes.slug) ->
+        {:error, {:validation, %{slug: ["has already been taken"]}}}
+
+      has_actor?(attrs) ->
+        with {:ok, actor} <- create_actor(check.changes.slug, attrs) do
+          insert_deco(Map.put(attrs, "actor_id", actor.id), actor)
+        end
+
+      true ->
+        insert_deco(attrs, nil)
+    end
+  end
+
+  # 表札のある板の actor: 人と同じ `accounts` の行(Group・鍵つき)と、名前の記録。
+  # 鍵は表札のある板だけが持つ ── 表札を出さない板は署名する立場そのものが
+  # 無いので、使わない秘密鍵を置いておかない。
+  defp create_actor(slug, attrs) do
+    %Account{}
+    |> Ecto.Changeset.change(
+      Map.merge(
+        %{
+          username: SukhiFedi.AP.GroupJson.deco_username(slug),
+          display_name: attrs["name"],
+          summary: attrs["description"] || "",
+          actor_type: "Group"
+        },
+        SukhiFedi.Keys.new_attrs()
+      )
     )
+    |> Ecto.Changeset.unique_constraint(:username, name: :accounts_local_username_index)
+    |> AccountRepo.insert()
+    |> case do
+      {:ok, actor} ->
+        {:ok, _} = Names.ensure(actor)
+        {:ok, actor}
+
+      {:error, cs} ->
+        {:error, {:validation, SukhiFedi.Changeset.errors(cs)}}
+    end
+  end
+
+  defp insert_deco(attrs, actor) do
+    %Deco{}
+    |> Deco.changeset(attrs)
     |> Repo.insert()
     |> case do
-      {:ok, d} -> {:ok, View.deco(d, 0)}
-      {:error, cs} -> {:error, {:validation, SukhiFedi.Changeset.errors(cs)}}
+      {:ok, d} ->
+        {:ok, View.deco(d, 0)}
+
+      {:error, cs} ->
+        # 先に同じ slug で立った板がある。立てた actor は誰の表札にもならない。
+        if actor, do: retire_actor(actor.id)
+        {:error, {:validation, SukhiFedi.Changeset.errors(cs)}}
     end
+  end
+
+  # 表札を下ろす。人が閉じたときと同じで、行は残して名前を引退させ、鍵は消す。
+  defp retire_actor(nil), do: :ok
+
+  defp retire_actor(actor_id) do
+    AccountRepo.update_all(from(a in Account, where: a.id == ^actor_id),
+      set: [
+        deleted_at: DateTime.utc_now() |> DateTime.truncate(:second),
+        private_key_jwk: nil,
+        ed25519_private_key_jwk: nil
+      ]
+    )
+
+    :ok
   end
 
   @doc """
@@ -332,10 +393,21 @@ defmodule SukhiFedi.Addons.Deco.Boards do
       |> Deco.changeset(attrs |> stringify() |> Map.take(["name", "name_i18n", "kind"]))
       |> Repo.update()
       |> case do
-        {:ok, updated} -> {:ok, View.deco(updated, count_posts(updated.id))}
+        {:ok, updated} ->
+          rename_actor(updated)
+          {:ok, View.deco(updated, count_posts(updated.id))}
+
         {:error, cs} -> {:error, {:validation, SukhiFedi.Changeset.errors(cs)}}
       end
     end
+  end
+
+  # actor の表示名も板の名前に合わせる(人の検索や一覧に出るのは、こちら)。
+  defp rename_actor(%Deco{actor_id: nil}), do: :ok
+
+  defp rename_actor(%Deco{actor_id: id, name: name}) do
+    AccountRepo.update_all(from(a in Account, where: a.id == ^id), set: [display_name: name])
+    :ok
   end
 
   @doc """
@@ -353,19 +425,20 @@ defmodule SukhiFedi.Addons.Deco.Boards do
         from(dn in DecoNote,
           join: n in Note,
           on: n.id == dn.note_id,
-          join: nt in NoteTag,
-          on: nt.note_id == n.id,
-          join: t in Tag,
-          on: t.id == nt.tag_id,
           where: dn.deco_id == ^d.id and n.visibility == "public",
-          group_by: t.name,
-          order_by: [desc: count(n.id), asc: t.name],
-          select: %{name: t.name, count: count(n.id)}
+          select: n.tags
         )
 
       q = if d.kind == "talk", do: q, else: where(q, [dn, n], is_nil(n.in_reply_to_ap_id))
 
-      {:ok, Repo.all(q)}
+      # タグは note の多値の事実なので、数えるのはここ(一つの note の同じタグは一度)。
+      {:ok,
+       q
+       |> Repo.all()
+       |> Enum.flat_map(&Enum.uniq(&1 || []))
+       |> Enum.frequencies()
+       |> Enum.map(fn {name, count} -> %{name: name, count: count} end)
+       |> Enum.sort_by(&{-&1.count, &1.name})}
     end
   end
 
@@ -394,6 +467,7 @@ defmodule SukhiFedi.Addons.Deco.Boards do
         end)
 
         Repo.delete(d)
+        retire_actor(d.actor_id)
         :ok
     end
   end

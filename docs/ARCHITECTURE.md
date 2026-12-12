@@ -151,7 +151,8 @@ application code reaches as if it were Ecto (`docs/STORE.md`).
                                 │
                   Ecto.Adapters.Hosi (ecto_hosi)
                   Ecto queries compiled to Datalog;
-                  hosigraph over one `dtlv`, one database, one writer.
+                  hosigraph, its khana (khana-rkt) in this process;
+                  one database, one writer.
                   Not crash-atomic. docs/STORE.md
 
    Accounts, audit, outbox ── PostgreSQL (`DB_*`, `SukhiFedi.AccountRepo`);

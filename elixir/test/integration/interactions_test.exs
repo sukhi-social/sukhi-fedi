@@ -15,7 +15,9 @@ defmodule SukhiFedi.Integration.InteractionsTest do
   import Ecto.Query
 
   alias SukhiFedi.Notes
-  alias SukhiFedi.Schema.{Account, Boost, Bookmark, OutboxEvent, PinnedNote, Reaction}
+  alias SukhiFedi.Schema.{Account, OutboxEvent}
+  alias SukhiFedi.Views.{Boost, Reaction}
+  alias SukhiFedi.Views.{Bookmark, Pin}
 
   describe "favourite/2" do
     test "inserts Reaction + emits sns.outbox.like.created" do
@@ -82,6 +84,29 @@ defmodule SukhiFedi.Integration.InteractionsTest do
              )
     end
   end
+
+  describe "the Undo of a row moved from the old store" do
+    # A row the old store moved here keeps the address its Like / Announce went out with (ap_id);
+    # delivery names that address in the Undo, so the remote can match it.
+    test "carries the row's ap_id; a new row's is nil" do
+      a = create_account!("alice_old_undo")
+      b = create_account!("bob_old_undo")
+      {:ok, n} = Notes.create_status(b, %{"status" => "hi"})
+      {:ok, _} = Notes.favourite(a, n.id)
+      {:ok, _} = Notes.reblog(a, n.id)
+
+      r = Repo.get_by!(Reaction, account_id: a.id, note_id: n.id, emoji: "⭐")
+      Repo.update!(Ecto.Changeset.change(r, ap_id: "https://old.example/likes/1234"))
+      {:ok, _} = Notes.unfavourite(a, n.id)
+      {:ok, _} = Notes.unreblog(a, n.id)
+
+      assert undone("sns.outbox.like.undone").payload["ap_id"] == "https://old.example/likes/1234"
+      assert undone("sns.outbox.announce.undone").payload["ap_id"] == nil
+    end
+  end
+
+  defp undone(subject),
+    do: SukhiFedi.AccountRepo.one!(from e in OutboxEvent, where: e.subject == ^subject)
 
   describe "react/3" do
     test "inserts a custom-emoji Reaction + emits sns.outbox.reaction.created" do
@@ -171,7 +196,7 @@ defmodule SukhiFedi.Integration.InteractionsTest do
       {:ok, n} = Notes.create_status(a, %{"status" => "pinnable"})
 
       assert {:ok, _} = Notes.pin(a, n.id)
-      assert Repo.get_by!(PinnedNote, account_id: a.id, note_id: n.id)
+      assert Repo.get_by!(Pin, account_id: a.id, note_id: n.id)
 
       assert SukhiFedi.AccountRepo.exists?(
                from e in OutboxEvent, where: e.subject == "sns.outbox.add.created"
@@ -194,7 +219,7 @@ defmodule SukhiFedi.Integration.InteractionsTest do
       {:ok, _} = Notes.pin(a, n.id)
 
       assert {:ok, _} = Notes.unpin(a, n.id)
-      refute Repo.get_by(PinnedNote, account_id: a.id, note_id: n.id)
+      refute Repo.get_by(Pin, account_id: a.id, note_id: n.id)
 
       assert SukhiFedi.AccountRepo.exists?(
                from e in OutboxEvent, where: e.subject == "sns.outbox.remove.created"

@@ -25,7 +25,7 @@ defmodule SukhiFedi.PreviewCards do
 
   alias SukhiFedi.Fedi.HttpFetch
   alias SukhiFedi.Repo
-  alias SukhiFedi.Schema.PreviewCard
+  alias SukhiFedi.Views.{Note, PreviewCard}
   alias SukhiShared.UrlGuard
 
   @url_re ~r{https?://[^\s"'<>)\]]+}i
@@ -60,7 +60,7 @@ defmodule SukhiFedi.PreviewCards do
   end
 
   @doc "Cards keyed by note id, for the status hydration batch."
-  @spec for_notes([integer()]) :: %{integer() => map()}
+  @spec for_notes([String.t()]) :: %{String.t() => map()}
   def for_notes(note_ids) when is_list(note_ids) do
     from(c in PreviewCard, where: c.note_id in ^note_ids)
     |> Repo.all()
@@ -73,13 +73,13 @@ defmodule SukhiFedi.PreviewCards do
       title: c.title,
       description: c.description,
       image: c.image,
-      type: c.type,
+      type: c.kind,
       provider_name: c.provider_name
     }
   end
 
   @doc "Fetch `url`, parse its card, and store it against `note_id` (replacing any prior)."
-  @spec generate(integer(), String.t()) :: :ok
+  @spec generate(String.t(), String.t()) :: :ok
   def generate(note_id, url) do
     case fetch_card(url) do
       {:ok, attrs} -> upsert(note_id, attrs)
@@ -89,14 +89,28 @@ defmodule SukhiFedi.PreviewCards do
     :ok
   end
 
+  # The card takes its note's owner. A note gone meanwhile gets no card.
   defp upsert(note_id, attrs) do
-    %PreviewCard{}
-    |> PreviewCard.changeset(Map.put(attrs, "note_id", note_id))
-    |> Repo.insert(
-      on_conflict: {:replace_all_except, [:id, :note_id, :created_at]},
-      conflict_target: :note_id
-    )
+    case Repo.get(Note, note_id) do
+      nil ->
+        :ok
+
+      note ->
+        attrs = attrs |> Map.delete("type") |> Map.put("kind", kind(attrs["type"]))
+
+        note
+        |> PreviewCard.for_note(attrs)
+        |> SukhiFedi.Views.Upsert.put(
+          [:note_id],
+          {:replace, [:url, :title, :description, :image, :kind, :provider_name]}
+        )
+    end
   end
+
+  # A page says its `og:type` (website, article, video.movie, ...); a card is one of Mastodon's
+  # four kinds. Only a video page shows as one; the rest are links.
+  defp kind("video" <> _), do: "video"
+  defp kind(_), do: "link"
 
   # ── safe fetch ───────────────────────────────────────────────────────────
 

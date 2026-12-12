@@ -153,7 +153,7 @@ defmodule SukhiFedi.Integration.LocalAccountsTest do
       uri = "https://#{SukhiFedi.Config.domain!()}/users/#{follower.username}"
 
       SukhiFedi.Repo.exists?(
-        from f in SukhiFedi.Schema.Follow,
+        from f in SukhiFedi.Views.Follow,
           where: f.follower_uri == ^uri and f.followee_id == ^target_id
       )
     end

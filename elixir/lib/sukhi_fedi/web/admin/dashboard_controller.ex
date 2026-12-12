@@ -12,20 +12,21 @@ defmodule SukhiFedi.Web.Admin.DashboardController do
 
   import Ecto.Query
 
-  alias SukhiFedi.AccountRepo
+  alias SukhiFedi.{AccountRepo, Accounts}
 
   alias SukhiFedi.Repo
-  alias SukhiFedi.Schema.{Account, InstanceBlock, Report}
+  alias SukhiFedi.Views.{Report, Server}
   alias SukhiFedi.ServerActivity
   alias SukhiFedi.Web.Admin.Render
 
   def index(conn) do
     counts = %{
-      local_users: AccountRepo.aggregate(from(a in Account, where: is_nil(a.domain)), :count),
+      local_users: AccountRepo.aggregate(Accounts.local_people(), :count),
       suspended_users:
-        AccountRepo.aggregate(from(a in Account, where: is_nil(a.domain) and not is_nil(a.suspended_at)), :count),
+        AccountRepo.aggregate(from(a in Accounts.local_people(), where: not is_nil(a.suspended_at)), :count),
       open_reports: Repo.aggregate(from(r in Report, where: r.status == "open"), :count),
-      instance_blocks: Repo.aggregate(InstanceBlock, :count)
+      instance_blocks:
+        Repo.aggregate(from(s in Server, where: not is_nil(s.block_severity)), :count)
     }
 
     pull = SukhiFedi.PullFederation.Stats.derive(SukhiFedi.PullFederation.Stats.totals(24))

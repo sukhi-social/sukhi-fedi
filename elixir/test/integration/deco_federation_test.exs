@@ -193,6 +193,20 @@ defmodule SukhiFedi.Integration.DecoFederationTest do
   describe "板を追う（外から）" do
     alias SukhiFedi.Addons.Deco, as: D
 
+    # 追う人は、名前の記録のある account。外へ取りに行かないよう、先に置いておく。
+    setup do
+      insert_account!(%SukhiFedi.Schema.Account{
+        username: "a",
+        display_name: "a",
+        summary: "",
+        domain: "remote.test",
+        actor_uri: "https://remote.test/users/a",
+        inbox_url: "https://remote.test/inbox"
+      })
+
+      :ok
+    end
+
     defp uri_of(deco), do: SukhiFedi.AP.GroupJson.actor_uri(deco.slug)
 
     test "Follow を受けると、その相手が残る", %{deco: deco} do

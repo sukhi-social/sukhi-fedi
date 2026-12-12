@@ -478,12 +478,13 @@ defmodule SukhiFedi.Web.Router do
   # ブラウザ以外(LLM のクローラ等、JS を実行しない/しないクライアント)
   # が直接見に来たときは、投稿をそのまま Markdown で返す。ブラウザには
   # 頁を持っている web(front)が答える ── ここは頁を持たない。
+  # the id in the address is the UUID, its `s1k` form, or a note's number from before UUIDv7
   get "/posts/:id" do
-    serve_post_page(conn, conn.path_params["id"])
+    serve_post_page(conn, SukhiFedi.Views.Ids.to_uuid(conn.path_params["id"], :note))
   end
 
   get "/d/:slug/p/:id" do
-    serve_post_page(conn, conn.path_params["id"])
+    serve_post_page(conn, SukhiFedi.Views.Ids.to_uuid(conn.path_params["id"], :note))
   end
 
   get "/api/nodeinfo" do
@@ -757,8 +758,7 @@ defmodule SukhiFedi.Web.Router do
   end
 
   defp redirect_to_ap_object(conn, id_raw) do
-    with {id, ""} <- Integer.parse(id_raw || ""),
-         {:ok, ap_id} <- SukhiFedi.Addons.Deco.ap_id_for_post(id) do
+    with {:ok, ap_id} <- SukhiFedi.Addons.Deco.ap_id_for_post(id_raw) do
       conn
       |> put_resp_header("location", ap_id)
       |> send_resp(302, "")
@@ -791,8 +791,7 @@ defmodule SukhiFedi.Web.Router do
   end
 
   defp serve_post_markdown(conn, id_raw) do
-    with {id, ""} <- Integer.parse(id_raw || ""),
-         {:ok, post} <- SukhiFedi.Addons.Deco.get_post(id) do
+    with {:ok, post} <- SukhiFedi.Addons.Deco.get_post(id_raw) do
       conn
       |> put_resp_content_type("text/markdown")
       |> send_resp(200, render_post_markdown(post))

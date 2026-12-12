@@ -59,7 +59,7 @@
 <%= for p <- current do %>
     <tr>
       <td><strong><%= h(p.domain) %></strong></td>
-      <td class="muted"><%= h(NaiveDateTime.to_iso8601(p.inserted_at)) %></td>
+      <td class="muted"><%= h(DateTime.to_iso8601(p.registered_at)) %></td>
       <td>
         <form method="post" action="/admin/map_peers/<%= URI.encode(p.domain) %>/remove" style="display: inline;">
           <button type="submit">Remove</button>

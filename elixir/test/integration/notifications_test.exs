@@ -16,7 +16,8 @@ defmodule SukhiFedi.Integration.NotificationsTest do
   import Ecto.Query
 
   alias SukhiFedi.{Notes, Notifications, Social}
-  alias SukhiFedi.Schema.{Account, Note}
+  alias SukhiFedi.Schema.Account
+  alias SukhiFedi.Views.Note
 
   describe "Social.request_follow/2 (local target)" do
     test "emits a `follow` notification for the followee" do
@@ -26,7 +27,7 @@ defmodule SukhiFedi.Integration.NotificationsTest do
       {:ok, _} = Social.request_follow(alice, bob.id)
 
       [n] = Notifications.list(bob.id, [])
-      assert n.type == "follow"
+      assert n.kind == "follow"
       assert n.from_account_id == alice.id
     end
 
@@ -46,7 +47,7 @@ defmodule SukhiFedi.Integration.NotificationsTest do
       {:ok, _} = Notes.favourite(bob, note.id)
 
       [n] = Notifications.list(alice.id, [])
-      assert n.type == "favourite"
+      assert n.kind == "favourite"
       assert n.from_account_id == bob.id
       assert n.note_id == note.id
     end
@@ -68,7 +69,7 @@ defmodule SukhiFedi.Integration.NotificationsTest do
       {:ok, _} = Notes.reblog(bob, note.id)
 
       [n] = Notifications.list(alice.id, [])
-      assert n.type == "reblog"
+      assert n.kind == "reblog"
       assert n.from_account_id == bob.id
     end
   end
@@ -83,10 +84,10 @@ defmodule SukhiFedi.Integration.NotificationsTest do
       note = create_note!(alice.id, "x")
       {:ok, _} = Notes.favourite(carol, note.id)
 
-      assert [%{type: "favourite"}] =
+      assert [%{kind: "favourite"}] =
                Notifications.list(alice.id, types: ["favourite"])
 
-      assert [%{type: "follow"}] =
+      assert [%{kind: "follow"}] =
                Notifications.list(alice.id, exclude_types: ["favourite"])
 
       assert length(Notifications.list(alice.id, [])) == 2
@@ -140,14 +141,14 @@ defmodule SukhiFedi.Integration.NotificationsTest do
       at = DateTime.utc_now() |> DateTime.add(-minutes * 60, :second) |> DateTime.truncate(:second)
 
       Repo.update_all(
-        from(n in SukhiFedi.Schema.Notification, where: n.id == ^notification.id),
-        set: [created_at: at]
+        from(n in SukhiFedi.Views.Notification, where: n.id == ^notification.id),
+        set: [registered_at: at]
       )
     end
 
     test "nothing is held until the account chooses", %{alice: alice, bob: bob, note: note} do
       {:ok, _} = Notes.favourite(bob, note.id)
-      assert [%{type: "favourite"}] = Notifications.list(alice.id, [])
+      assert [%{kind: "favourite"}] = Notifications.list(alice.id, [])
       assert %{hold_minutes: 0, grouping: false} = Notifications.pace(alice.id)
     end
 
@@ -161,31 +162,31 @@ defmodule SukhiFedi.Integration.NotificationsTest do
         Notifications.create(%{
           account_id: alice.id,
           from_account_id: bob.id,
-          type: "mention",
+          kind: "mention",
           note_id: note.id
         })
 
-      types = alice.id |> Notifications.list([]) |> Enum.map(& &1.type)
+      types = alice.id |> Notifications.list([]) |> Enum.map(& &1.kind)
       assert types == ["mention"]
 
-      [fav] = Repo.all(from(n in SukhiFedi.Schema.Notification, where: n.type == "favourite"))
+      [fav] = Repo.all(from(n in SukhiFedi.Views.Notification, where: n.kind == "favourite"))
       age!(fav, 61)
-      assert "favourite" in (alice.id |> Notifications.list([]) |> Enum.map(& &1.type))
+      assert "favourite" in (alice.id |> Notifications.list([]) |> Enum.map(& &1.kind))
     end
 
     test "a held row cannot be fetched, dismissed or cleared yet",
          %{alice: alice, bob: bob, note: note} do
       set_pace!(alice, 60)
       {:ok, _} = Notes.favourite(bob, note.id)
-      [fav] = Repo.all(from(n in SukhiFedi.Schema.Notification, where: n.type == "favourite"))
+      [fav] = Repo.all(from(n in SukhiFedi.Views.Notification, where: n.kind == "favourite"))
 
       assert Notifications.get(alice.id, fav.id) == nil
       assert :ok = Notifications.dismiss(alice.id, fav.id)
       assert :ok = Notifications.clear(alice.id)
 
       age!(fav, 61)
-      assert %{type: "favourite"} = Notifications.get(alice.id, fav.id)
-      assert [%{type: "favourite"}] = Notifications.list(alice.id, [])
+      assert %{kind: "favourite"} = Notifications.get(alice.id, fav.id)
+      assert [%{kind: "favourite"}] = Notifications.list(alice.id, [])
     end
 
     test "grouping folds ambient rows of one kind and leaves the rest",
@@ -196,29 +197,29 @@ defmodule SukhiFedi.Integration.NotificationsTest do
       {:ok, _} = Social.request_follow(bob, alice.id)
 
       rows = Notifications.list(alice.id, [])
-      assert Enum.sort(Enum.map(rows, & &1.type)) == ["favourite", "follow"]
+      assert Enum.sort(Enum.map(rows, & &1.kind)) == ["favourite", "follow"]
 
-      fav = Enum.find(rows, &(&1.type == "favourite"))
+      fav = Enum.find(rows, &(&1.kind == "favourite"))
       assert length(fav.group) == 2
       assert fav.cursor_id < fav.id
-      assert Enum.find(rows, &(&1.type == "follow")).group == nil
+      assert Enum.find(rows, &(&1.kind == "follow")).group == nil
     end
 
     test "a client can ask for a slower pace than the account chose, never a faster one",
          %{alice: alice, bob: bob, note: note} do
       {:ok, _} = Notes.favourite(bob, note.id)
-      [fav] = Repo.all(from(n in SukhiFedi.Schema.Notification, where: n.type == "favourite"))
+      [fav] = Repo.all(from(n in SukhiFedi.Views.Notification, where: n.kind == "favourite"))
 
       # account chose nothing; the client asks for an hour
       assert Notifications.list(alice.id, hold_minutes: 60) == []
       assert Notifications.get(alice.id, fav.id, hold_minutes: 60) == nil
-      assert [%{type: "favourite"}] = Notifications.list(alice.id, [])
+      assert [%{kind: "favourite"}] = Notifications.list(alice.id, [])
 
       # account chose an hour; a client asking for none does not undo it
       set_pace!(alice, 60)
       assert Notifications.list(alice.id, hold_minutes: 0) == []
       age!(fav, 61)
-      assert [%{type: "favourite"}] = Notifications.list(alice.id, hold_minutes: 30)
+      assert [%{kind: "favourite"}] = Notifications.list(alice.id, hold_minutes: 30)
     end
 
     test "a client can ask for grouping", %{alice: alice, bob: bob, carol: carol, note: note} do
@@ -257,6 +258,6 @@ defmodule SukhiFedi.Integration.NotificationsTest do
       content: content,
       visibility: "public"
     }
-    |> Repo.insert!()
+    |> insert_note!()
   end
 end

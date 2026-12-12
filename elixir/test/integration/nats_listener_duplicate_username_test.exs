@@ -12,7 +12,8 @@ defmodule SukhiFedi.Integration.NatsListenerDuplicateUsernameTest do
 
   alias SukhiFedi.{LocalAccounts, Repo}
   alias SukhiFedi.Addons.Streaming.NatsListener
-  alias SukhiFedi.Schema.{Account, Follow}
+  alias SukhiFedi.Schema.Account
+  alias SukhiFedi.Views.Follow
 
   defp remote!(username, domain) do
     %Account{}
@@ -34,7 +35,7 @@ defmodule SukhiFedi.Integration.NatsListenerDuplicateUsernameTest do
 
     author = SukhiFedi.Accounts.by_local_username(name)
 
-    Repo.insert!(%Follow{
+    insert_view!(%Follow{
       follower_uri: "https://#{domain}/users/#{name}",
       followee_id: author.id,
       state: "accepted"

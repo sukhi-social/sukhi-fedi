@@ -29,7 +29,8 @@ defmodule SukhiFedi.AP.Instructions.Migrations do
   alias Ecto.Multi
   alias SukhiFedi.AP.Instructions.{Extract, Resolve}
   alias SukhiFedi.{Outbox, AccountRepo, Repo}
-  alias SukhiFedi.Schema.{Account, Follow}
+  alias SukhiFedi.Schema.Account
+  alias SukhiFedi.Views.Follow
 
   @doc """
   Inbound `Move`: re-point local follows from `old` to `new` once the new
@@ -128,7 +129,7 @@ defmodule SukhiFedi.AP.Instructions.Migrations do
     Multi.insert(
       multi,
       :follow,
-      Ecto.Changeset.change(%Follow{}, %{
+      Follow.changeset(%Follow{}, %{
         follower_uri: old_follow.follower_uri,
         follower_id: old_follow.follower_id,
         followee_id: new_account.id,
@@ -175,6 +176,7 @@ defmodule SukhiFedi.AP.Instructions.Migrations do
       fn _ ->
         %{
           follow_id: old_follow.id,
+          ap_id: old_follow.ap_id,
           follower_uri: old_follow.follower_uri,
           followee_id: old_follow.followee_id
         }

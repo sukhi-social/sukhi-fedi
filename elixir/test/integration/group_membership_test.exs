@@ -14,7 +14,9 @@ defmodule SukhiFedi.Integration.GroupMembershipTest do
 
   alias SukhiFedi.{Repo, Social}
   alias SukhiFedi.AP.Instructions.{Boosts, Follows, Memberships}
-  alias SukhiFedi.Schema.{Account, Follow, GroupMembership, Note, OutboxEvent}
+  alias SukhiFedi.Schema.{Account, OutboxEvent}
+  alias SukhiFedi.Views.GroupMembership
+  alias SukhiFedi.Views.{Follow, Note}
 
   @group_uri "https://bonfire.test/pub/group/libs"
 
@@ -26,7 +28,7 @@ defmodule SukhiFedi.Integration.GroupMembershipTest do
       {:ok, m} = Social.join_group(alice, group.id)
 
       assert m.state == "pending"
-      assert m.member_uri == local_uri("alice_jg")
+      assert m.member_id == alice.id
       assert m.group_id == group.id
 
       # joining follows — Boosts only materialise from followed actors
@@ -35,7 +37,7 @@ defmodule SukhiFedi.Integration.GroupMembershipTest do
 
       ev = event("sns.outbox.join.requested", m.id)
       assert ev.payload["membership_id"] == m.id
-      assert ev.payload["member_uri"] == m.member_uri
+      assert ev.payload["member_uri"] == local_uri("alice_jg")
       assert ev.payload["group_id"] == group.id
     end
 
@@ -55,7 +57,7 @@ defmodule SukhiFedi.Integration.GroupMembershipTest do
       bob = account!("bob_jg3")
 
       assert {:error, :not_remote} = Social.join_group(alice, bob.id)
-      assert Repo.all(GroupMembership) |> Enum.filter(&(&1.member_uri == local_uri("alice_jg3"))) == []
+      assert Repo.all(GroupMembership) |> Enum.filter(&(&1.member_id == alice.id)) == []
     end
 
     test "an unknown group is :not_found" do

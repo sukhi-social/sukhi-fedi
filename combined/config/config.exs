@@ -15,3 +15,6 @@ import_config "../../api/config/config.exs"
 # The fedify service (SukhiFedi.Fedi.Service) is in this very VM, so the
 # delivery side calls it directly instead of over NATS to itself.
 config :sukhi_delivery, :fedify_service, SukhiFedi.Fedi.Service
+
+# The store's one entry (SukhiShared.Store) is the gateway, in this very VM.
+config :sukhi_delivery, :store, SukhiFedi.Store.Entry

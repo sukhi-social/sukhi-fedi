@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 defmodule SukhiFedi.Addons.NodeinfoMonitor.PollWorker do
   @moduledoc """
-  Polls one `MonitoredInstance`:
+  Polls one watched server (`SukhiFedi.Views.Server`):
 
     1. fetch NodeInfo
     2. persist a snapshot + update last-polled state

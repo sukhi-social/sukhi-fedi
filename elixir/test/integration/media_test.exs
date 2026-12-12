@@ -15,7 +15,8 @@ defmodule SukhiFedi.Integration.MediaTest do
 
   alias SukhiFedi.{Notes}
   alias SukhiFedi.Addons.Media, as: MediaCtx
-  alias SukhiFedi.Schema.{Account, Media}
+  alias SukhiFedi.Schema.Account
+  alias SukhiFedi.Views.Media
 
   setup do
     # Bucket は app boot 時の Bootstrap が作るが、test では Application.start

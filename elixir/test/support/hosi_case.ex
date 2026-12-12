@@ -50,6 +50,6 @@ defmodule SukhiFedi.HosiCase do
   only keeps their ids), so this is the struct alone.
   """
   def account!(username \\ "ada") do
-    %Schema.Account{id: System.unique_integer([:positive]), username: username}
+    %Schema.Account{id: Ecto.UUID.generate(version: 7), username: username}
   end
 end

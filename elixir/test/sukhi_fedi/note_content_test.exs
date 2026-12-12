@@ -6,7 +6,7 @@ defmodule SukhiFedi.NoteContentTest do
   @moduletag :integration
 
   import Ecto.Changeset, only: [get_change: 2]
-  alias SukhiFedi.Schema.Note
+  alias SukhiFedi.Views.Note
 
   @account_id "019a0000-0000-7000-8000-000000000001"
 

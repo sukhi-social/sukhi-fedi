@@ -24,7 +24,7 @@ defmodule SukhiFedi.PullFederation.Puller do
   import Ecto.Query
 
   alias SukhiFedi.PullFederation.{Notify, Pull}
-  alias SukhiFedi.Repo
+  alias SukhiFedi.AccountRepo
   alias SukhiShared.Capability
 
   @default_tick 1_000
@@ -125,14 +125,14 @@ defmodule SukhiFedi.PullFederation.Puller do
         group_by: p.host,
         select: {p.host, min(p.received_at)}
       )
-      |> Repo.all()
+      |> AccountRepo.all()
 
     next =
       from(h in PullHost,
         where: h.host in ^Enum.map(waiting, &elem(&1, 0)),
         select: {h.host, type(h.next_pull_at, :naive_datetime_usec)}
       )
-      |> Repo.all()
+      |> AccountRepo.all()
       |> Map.new()
 
     waiting
@@ -169,9 +169,9 @@ defmodule SukhiFedi.PullFederation.Puller do
     ensure_host(host)
 
     from(h in PullHost, where: h.host == ^host)
-    |> Repo.update_all(inc: [failures: 1], set: [last_error: String.slice(inspect(reason), 0, 300)])
+    |> AccountRepo.update_all(inc: [failures: 1], set: [last_error: String.slice(inspect(reason), 0, 300)])
 
-    failures = Repo.one(from(h in PullHost, where: h.host == ^host, select: h.failures))
+    failures = AccountRepo.one(from(h in PullHost, where: h.host == ^host, select: h.failures))
     set_next(host, backoff_ms(failures))
     :ok
   end
@@ -181,16 +181,16 @@ defmodule SukhiFedi.PullFederation.Puller do
     now = NaiveDateTime.utc_now()
 
     from(h in PullHost, where: h.host == ^host)
-    |> Repo.update_all(set: [next_pull_at: now, failures: 0, last_ok_at: now, last_error: nil])
+    |> AccountRepo.update_all(set: [next_pull_at: now, failures: 0, last_ok_at: now, last_error: nil])
 
     :ok
   end
 
   # A row for `host` to update; one that is already there is left as it is.
   defp ensure_host(host) do
-    Repo.insert_all(
+    AccountRepo.insert_all(
       PullHost,
-      [%{host: host, next_pull_at: NaiveDateTime.utc_now(), failures: 0}],
+      [%{id: new_id(), host: host, next_pull_at: NaiveDateTime.utc_now(), failures: 0}],
       on_conflict: :nothing,
       conflict_target: [:host]
     )
@@ -200,9 +200,12 @@ defmodule SukhiFedi.PullFederation.Puller do
     at = NaiveDateTime.add(NaiveDateTime.utc_now(), delay_ms, :millisecond)
 
     from(h in PullHost, where: h.host == ^host)
-    |> Repo.update_all(set: [next_pull_at: at])
+    |> AccountRepo.update_all(set: [next_pull_at: at])
   end
 
   @doc false
   def pending_count, do: length(Notify.pending_hosts(10_000))
+
+  # `insert_all` does not make the UUIDv7 key the schema autogenerates on `insert`.
+  defp new_id, do: Ecto.UUID.generate(version: 7, precision: :monotonic)
 end

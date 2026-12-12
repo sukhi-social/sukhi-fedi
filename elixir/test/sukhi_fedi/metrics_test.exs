@@ -3,6 +3,8 @@ defmodule SukhiFedi.MetricsTest do
   # Touches the Repo and toggles the global :metrics_token, so not async.
   use SukhiFedi.IntegrationCase, async: false
 
+  alias SukhiFedi.AccountRepo
+
   @moduletag :integration
 
   import Plug.Test
@@ -14,7 +16,7 @@ defmodule SukhiFedi.MetricsTest do
   defp at(unix), do: DateTime.from_unix!(unix * 1_000_000, :microsecond)
 
   defp insert_at(unix, attrs \\ []) do
-    Repo.insert!(struct(MetricSample, [sampled_at: at(unix), cpu_percent: 1.0] ++ attrs))
+    AccountRepo.insert!(struct(MetricSample, [sampled_at: at(unix), cpu_percent: 1.0] ++ attrs))
   end
 
   defp get(path), do: conn(:get, path) |> Plug.Conn.fetch_query_params()
@@ -24,7 +26,7 @@ defmodule SukhiFedi.MetricsTest do
 
   describe "record/0" do
     test "persists one row from the live snapshot" do
-      before = Repo.aggregate(MetricSample, :count, :id)
+      before = AccountRepo.aggregate(MetricSample, :count, :id)
       row = Metrics.record()
       assert %MetricSample{} = row
       assert row.cpu_percent >= 0.0
@@ -32,7 +34,7 @@ defmodule SukhiFedi.MetricsTest do
       # DLQ depth rides along: nil when `oban_jobs` isn't there (the
       # delivery migrations are the delivery app's), a count otherwise.
       assert is_nil(row.outbox_dlq_depth) or is_integer(row.outbox_dlq_depth)
-      assert Repo.aggregate(MetricSample, :count, :id) == before + 1
+      assert AccountRepo.aggregate(MetricSample, :count, :id) == before + 1
     end
 
     test "dlq_depth/0 is nil or a non-negative integer, never raises" do
@@ -63,11 +65,11 @@ defmodule SukhiFedi.MetricsTest do
     test "deletes rows older than the cutoff, keeps the rest" do
       old = DateTime.add(DateTime.utc_now(), -100 * 86_400, :second)
       fresh = DateTime.add(DateTime.utc_now(), -1 * 86_400, :second)
-      Repo.insert!(%MetricSample{sampled_at: old, cpu_percent: 1.0})
-      kept = Repo.insert!(%MetricSample{sampled_at: fresh, cpu_percent: 1.0})
+      AccountRepo.insert!(%MetricSample{sampled_at: old, cpu_percent: 1.0})
+      kept = AccountRepo.insert!(%MetricSample{sampled_at: fresh, cpu_percent: 1.0})
 
       assert Metrics.prune(90) >= 1
-      ids = Repo.all(MetricSample) |> Enum.map(& &1.id)
+      ids = AccountRepo.all(MetricSample) |> Enum.map(& &1.id)
       assert kept.id in ids
     end
   end

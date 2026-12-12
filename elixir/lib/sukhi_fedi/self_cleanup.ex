@@ -34,6 +34,7 @@ defmodule SukhiFedi.SelfCleanup do
 
   alias SukhiFedi.{Notes, Repo}
   alias SukhiFedi.SelfCleanup.Worker
+  alias SukhiFedi.Views.{CleanupEntry, Pin}
 
   # The named Oban instance (the app supervises it as `SukhiFedi.Oban`, not the
   # default `Oban`), matching how ScheduledStatuses enqueues.
@@ -90,7 +91,7 @@ defmodule SukhiFedi.SelfCleanup do
   idempotency — a retried job won't re-process what a previous run finished.
   Capped at `@batch`.
   """
-  @spec next_batch(integer(), integer()) :: [integer()]
+  @spec next_batch(String.t(), integer()) :: [String.t()]
   def next_batch(account_id, older_than_days) do
     target_scope(account_id, older_than_days)
     |> order_by([n], asc: n.id)
@@ -109,34 +110,27 @@ defmodule SukhiFedi.SelfCleanup do
     Notes.local_notes()
     |> where([n], n.account_id == ^account_id)
     |> where([n], n.visibility in ^SukhiFedi.Visibility.not_direct())
-    |> exclude_pinned()
-    |> exclude_ledger()
+    |> without_ids(pinned_ids(account_id))
+    |> without_ids(ledger_ids(account_id))
     |> older_than(older_than_days)
   end
 
-  defp exclude_pinned(query) do
-    from(n in query,
-      where:
-        fragment(
-          "NOT EXISTS (SELECT 1 FROM pinned_notes p WHERE p.note_id = ?)",
-          n.id
-        )
-    )
-  end
+  # The pins and the ledger are records in the store, kept per account: read
+  # their note ids once and leave those notes out. With none, there is no
+  # clause (`not in []` is always true but still costs the store a check).
+  defp pinned_ids(account_id),
+    do: Repo.all(from(p in Pin, where: p.account_id == ^account_id, select: p.note_id))
 
-  defp exclude_ledger(query) do
-    from(n in query,
-      where:
-        fragment(
-          "NOT EXISTS (SELECT 1 FROM note_cleanup_ledger l WHERE l.note_id = ?)",
-          n.id
-        )
-    )
-  end
+  defp ledger_ids(account_id),
+    do: Repo.all(from(l in CleanupEntry, where: l.account_id == ^account_id, select: l.note_id))
 
+  defp without_ids(query, []), do: query
+  defp without_ids(query, ids), do: from(n in query, where: n.id not in ^ids)
+
+  # A note's age is when it was stored here: for a local note, when it was written.
   defp older_than(query, days) when days > 0 do
     cutoff = DateTime.utc_now() |> DateTime.add(-days * 86_400, :second)
-    from(n in query, where: n.created_at < ^cutoff)
+    from(n in query, where: n.registered_at < ^cutoff)
   end
 
   defp older_than(query, _days), do: query
@@ -147,15 +141,14 @@ defmodule SukhiFedi.SelfCleanup do
     base =
       Notes.local_notes()
       |> where([n], n.account_id == ^account_id)
-      |> exclude_ledger()
+      |> without_ids(ledger_ids(account_id))
       |> older_than(older_than_days)
 
     pinned =
-      from(n in base,
-        where:
-          fragment("EXISTS (SELECT 1 FROM pinned_notes p WHERE p.note_id = ?)", n.id)
-      )
-      |> Repo.aggregate(:count, :id)
+      case pinned_ids(account_id) do
+        [] -> 0
+        ids -> from(n in base, where: n.id in ^ids) |> Repo.aggregate(:count, :id)
+      end
 
     direct =
       from(n in base, where: n.visibility == "direct")

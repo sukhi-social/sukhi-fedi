@@ -12,7 +12,8 @@ defmodule SukhiFedi.PullFederation.Notify do
   the activities themselves arrive later, through `Puller` and `AP.Ingest`.
   """
 
-  alias SukhiFedi.Schema.{Follow, PullCursor, PullPending}
+  alias SukhiFedi.Schema.{PullCursor, PullPending}
+  alias SukhiFedi.Views.Follow
   import Ecto.Query
 
   alias SukhiFedi.AccountRepo
@@ -110,7 +111,7 @@ defmodule SukhiFedi.PullFederation.Notify do
 
     cursors =
       from(c in PullCursor, where: c.actor_uri in ^uris, select: {c.actor_uri, c.seq})
-      |> Repo.all()
+      |> AccountRepo.all()
       |> Map.new()
 
     keep =
@@ -123,10 +124,10 @@ defmodule SukhiFedi.PullFederation.Notify do
     at = now |> DateTime.to_naive() |> NaiveDateTime.add(0, :microsecond)
 
     if keep != [] do
-      Repo.insert_all(
+      AccountRepo.insert_all(
         PullPending,
         Enum.map(keep, fn {uri, seq} ->
-          %{host: origin, actor_uri: uri, head: seq, received_at: at}
+          %{id: new_id(), host: origin, actor_uri: uri, head: seq, received_at: at}
         end),
         on_conflict: :nothing,
         conflict_target: [:host, :actor_uri]
@@ -134,10 +135,10 @@ defmodule SukhiFedi.PullFederation.Notify do
 
       for {uri, seq} <- keep do
         from(p in PullPending, where: p.host == ^origin and p.actor_uri == ^uri and p.head < ^seq)
-        |> Repo.update_all(set: [head: seq])
+        |> AccountRepo.update_all(set: [head: seq])
 
         from(p in PullPending, where: p.host == ^origin and p.actor_uri == ^uri)
-        |> Repo.update_all(set: [received_at: at])
+        |> AccountRepo.update_all(set: [received_at: at])
       end
     end
 
@@ -153,6 +154,9 @@ defmodule SukhiFedi.PullFederation.Notify do
       limit: ^limit,
       select: p.host
     )
-    |> Repo.all()
+    |> AccountRepo.all()
   end
+
+  # `insert_all` does not make the UUIDv7 key the schema autogenerates on `insert`.
+  defp new_id, do: Ecto.UUID.generate(version: 7, precision: :monotonic)
 end

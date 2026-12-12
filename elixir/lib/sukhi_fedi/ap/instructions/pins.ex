@@ -26,7 +26,7 @@ defmodule SukhiFedi.AP.Instructions.Pins do
         else: nil
 
     if account && String.ends_with?(target_uri, "/featured") do
-      note = Repo.get_by(SukhiFedi.Schema.Note, ap_id: note_uri)
+      note = Repo.get_by(SukhiFedi.Views.Note, ap_id: note_uri)
       if note, do: PinnedNotes.pin(account.id, note.id)
     end
   end
@@ -47,7 +47,7 @@ defmodule SukhiFedi.AP.Instructions.Pins do
         else: nil
 
     if account && String.ends_with?(target_uri, "/featured") do
-      note = Repo.get_by(SukhiFedi.Schema.Note, ap_id: note_uri)
+      note = Repo.get_by(SukhiFedi.Views.Note, ap_id: note_uri)
       if note, do: PinnedNotes.unpin(account.id, note.id)
     end
   end

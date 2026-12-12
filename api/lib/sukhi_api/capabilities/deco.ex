@@ -146,7 +146,7 @@ defmodule SukhiApi.Capabilities.Deco do
     opts =
       []
       |> put_int(:limit, q["limit"])
-      |> put_int(:before_id, q["before_id"])
+      |> put_id(:before_id, q["before_id"])
       |> put_datetime(:before_activity_at, q["before_activity_at"])
       |> put_tag(q["tag"])
 
@@ -165,8 +165,8 @@ defmodule SukhiApi.Capabilities.Deco do
     opts =
       []
       |> put_int(:limit, q["limit"])
-      |> put_int(:before_id, q["before_id"])
-      |> put_int(:since_id, q["since_id"])
+      |> put_id(:before_id, q["before_id"])
+      |> put_id(:since_id, q["since_id"])
       # 「今日」の境目は読む人の時計が決める ── ここは受け取った時刻を
       # そのまま渡すだけで、サーバは今日を知らない。
       |> put_datetime(:since, q["since"])
@@ -310,6 +310,10 @@ defmodule SukhiApi.Capabilities.Deco do
       _ -> opts
     end
   end
+
+  # 投稿の id(UUID)。形を確かめるのは gateway の側(`Ids.parse_id/1`)で一度だけ。
+  defp put_id(opts, _key, raw) when raw in [nil, ""], do: opts
+  defp put_id(opts, key, raw), do: Keyword.put(opts, key, to_string(raw))
 
   # `?tag=` で絞る。空なら絞らない。
   defp put_tag(opts, tag) when is_binary(tag) and tag != "", do: Keyword.put(opts, :tag, tag)

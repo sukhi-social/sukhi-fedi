@@ -17,9 +17,9 @@ defmodule SukhiFedi.AP.Instructions.Memberships do
 
   import Ecto.Query
 
-  alias SukhiFedi.AP.Instructions.Extract
+  alias SukhiFedi.AP.Instructions.{Extract, Resolve}
   alias SukhiFedi.{Accounts, Repo}
-  alias SukhiFedi.Schema.GroupMembership
+  alias SukhiFedi.Views.GroupMembership
 
   @spec maybe_handle_join_reply(map()) :: :ok
   def maybe_handle_join_reply(%{"type" => type, "actor" => actor, "object" => joined})
@@ -44,10 +44,11 @@ defmodule SukhiFedi.AP.Instructions.Memberships do
   # that is answering.
   defp membership_for(%{"type" => "Join"} = join, group_uri) do
     with member_uri when is_binary(member_uri) <- Extract.extract_uri(join["actor"]),
-         ^group_uri <- Extract.extract_uri(join["object"]) do
+         ^group_uri <- Extract.extract_uri(join["object"]),
+         member_id when is_binary(member_id) <- Resolve.local_account_id_from_uri(member_uri) do
       group_uri
       |> asked()
-      |> where([m], m.member_uri == ^member_uri)
+      |> where([m], m.member_id == ^member_id)
       |> Repo.one()
     else
       _ -> nil
@@ -59,7 +60,8 @@ defmodule SukhiFedi.AP.Instructions.Memberships do
     prefix = "https://#{SukhiFedi.Config.domain!()}/joins/"
 
     with true <- String.starts_with?(join_id, prefix),
-         {id, ""} <- join_id |> String.replace_prefix(prefix, "") |> Integer.parse() do
+         id when is_binary(id) <-
+           join_id |> String.replace_prefix(prefix, "") |> SukhiFedi.Views.Ids.held() do
       group_uri
       |> asked()
       |> where([m], m.id == ^id)

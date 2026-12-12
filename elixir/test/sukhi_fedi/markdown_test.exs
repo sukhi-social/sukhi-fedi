@@ -7,7 +7,7 @@ defmodule SukhiFedi.MarkdownTest do
 
   import Ecto.Changeset, only: [get_change: 2]
   alias SukhiFedi.Markdown
-  alias SukhiFedi.Schema.Note
+  alias SukhiFedi.Views.Note
 
   describe "to_html/1" do
     test "a line break the author typed stays a line break" do

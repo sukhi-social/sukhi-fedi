@@ -13,11 +13,13 @@ defmodule SukhiFedi.Integration.PullFederationHttpTest do
 
   import Ecto.Query, only: [from: 2]
 
+  alias SukhiFedi.AccountRepo
   alias SukhiFedi.Cache.Ets
   alias SukhiShared.{HttpSignature, JWK}
   alias SukhiFedi.FediGolden
   alias SukhiFedi.PullTables
-  alias SukhiFedi.Schema.{Account, Follow}
+  alias SukhiFedi.Schema.Account
+  alias SukhiFedi.Views.Follow
   alias SukhiFedi.Web.Router
 
   @opts Router.init([])
@@ -30,7 +32,7 @@ defmodule SukhiFedi.Integration.PullFederationHttpTest do
     Hammer.delete_buckets("pull_notify:#{@peer}")
 
     # The peer published where it takes notifications and serves its log.
-    SukhiShared.PeerCapabilities.learn(Repo, %{
+    SukhiShared.PeerCapabilities.learn(AccountRepo, %{
       "id" => "https://#{@peer}/users/x",
       "generator" => SukhiShared.Capability.generator(),
       "endpoints" => SukhiShared.Capability.endpoints(@peer)
@@ -106,7 +108,7 @@ defmodule SukhiFedi.Integration.PullFederationHttpTest do
         inbox_url: FediGolden.actor() <> "/inbox"
       })
 
-    Repo.insert!(%Follow{
+    insert_view!(%Follow{
       follower_uri: "https://#{@domain}/users/#{reader.username}",
       followee_id: shiro.id,
       state: "accepted"
@@ -117,7 +119,7 @@ defmodule SukhiFedi.Integration.PullFederationHttpTest do
 
   describe "POST /pull/v1/notify" do
     test "an origin that never published its endpoints gets 404, so its sender pushes" do
-      Repo.delete_all(from(p in "peer_capabilities", where: p.host == ^@peer))
+      AccountRepo.delete_all(from(p in "peer_capabilities", where: p.host == ^@peer))
 
       conn =
         signed_post("/pull/v1/notify", %{
@@ -163,7 +165,7 @@ defmodule SukhiFedi.Integration.PullFederationHttpTest do
         |> Router.call(@opts)
 
       assert conn.status == 401
-      assert Repo.all(from(p in "pull_pending", select: 1)) == []
+      assert AccountRepo.all(from(p in "pull_pending", select: 1)) == []
     end
 
     test "the signer must be the origin it names" do
@@ -191,7 +193,7 @@ defmodule SukhiFedi.Integration.PullFederationHttpTest do
     end
 
     test "a suspended instance is refused" do
-      Repo.insert!(%SukhiFedi.Schema.InstanceBlock{domain: @peer, severity: "suspend"})
+      SukhiFedi.Servers.put(@peer, %{block_severity: "suspend"}) |> Repo.insert_or_update!()
 
       conn =
         signed_post("/pull/v1/notify", %{
@@ -221,7 +223,7 @@ defmodule SukhiFedi.Integration.PullFederationHttpTest do
     setup do
       alice = insert_account!(%Account{username: "alice", display_name: "a", summary: ""})
 
-      Repo.insert!(%Follow{
+      insert_view!(%Follow{
         follower_uri: FediGolden.actor(),
         followee_id: alice.id,
         state: "accepted"
@@ -230,14 +232,7 @@ defmodule SukhiFedi.Integration.PullFederationHttpTest do
       PullTables.put_head(alice.id, 2)
 
       for seq <- 1..2 do
-        Repo.insert_all("pull_log", [
-          %{
-            account_id: alice.id,
-            seq: seq,
-            activity_id: "act-#{seq}",
-            body: %{"id" => "act-#{seq}", "type" => "Create"}
-          }
-        ])
+        PullTables.put_log(alice.id, seq, %{"id" => "act-#{seq}", "type" => "Create"})
       end
 
       {:ok,

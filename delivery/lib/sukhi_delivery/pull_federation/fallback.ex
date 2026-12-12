@@ -11,30 +11,24 @@ defmodule SukhiDelivery.PullFederation.Fallback do
   `(activity, inbox)` a no-op.
   """
 
-  alias SukhiDelivery.Schema.{PullLog, PullPeer}
+  alias SukhiDelivery.Schema.PullPeer
   import Ecto.Query
 
   alias SukhiDelivery.Accounts
   alias SukhiDelivery.Delivery.Worker
   alias SukhiDelivery.Outbox.Recipients
   alias SukhiDelivery.PullFederation.Peers
-  alias SukhiDelivery.Repo
+  alias SukhiDelivery.QueueRepo
   alias SukhiShared.{PeerCapabilities, PullStats}
 
   @spec push(String.t()) :: non_neg_integer()
   def push(host) do
     through =
-      Repo.one(from(p in PullPeer, where: p.host == ^host, select: p.notified_through)) || 0
+      QueueRepo.one(from(p in PullPeer, where: p.host == ^host, select: p.notified_through))
 
     domain = SukhiDelivery.Config.domain!()
 
-    entries =
-      from(l in PullLog,
-        where: l.id > ^through,
-        order_by: l.id,
-        select: %{id: l.id, activity_id: l.activity_id, body: l.body, account_id: l.account_id}
-      )
-      |> Repo.all()
+    entries = SukhiDelivery.Store.pull_after(through)
 
     usernames = Accounts.usernames(Enum.map(entries, & &1.account_id))
 

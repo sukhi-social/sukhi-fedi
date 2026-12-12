@@ -12,7 +12,8 @@ defmodule SukhiFedi.AP.Instructions.Boosts do
   alias SukhiFedi.AP.Published
   alias SukhiFedi.Federation.NoteFetcher
   alias SukhiFedi.{Notifications, Repo}
-  alias SukhiFedi.Schema.{Account, Boost, Follow, Note}
+  alias SukhiFedi.Schema.Account
+  alias SukhiFedi.Views.{Boost, Follow, Note}
 
   @doc "Inbound `Announce` of a local note → reblog notification."
   def maybe_notify_announce(%{
@@ -26,7 +27,7 @@ defmodule SukhiFedi.AP.Instructions.Boosts do
         account_id: recipient_id,
         from_account_id: from_id,
         note_id: note_id,
-        type: "reblog"
+        kind: "reblog"
       })
     end
 
@@ -54,17 +55,16 @@ defmodule SukhiFedi.AP.Instructions.Boosts do
          {:ok, %Account{id: booster_id} = booster} <- Resolve.resolve_or_ingest_actor(actor_uri),
          true <- followed_locally?(booster_id),
          {:ok, %Note{id: note_id} = note} <- resolve_or_fetch_note(uri) do
-      # `created_at` orders the boost in the home feed (Timelines mints the
-      # cursor from it), so stamp the Announce's `published` — not the
-      # insert time, which would pile every back-filled boost onto "now".
+      # The home feed places a boost by its id (when it was stored here);
+      # `published_at` keeps the Announce's own time, for showing it.
       # `:replace` lets a re-run of the backfill correct an earlier row.
       %Boost{}
       |> Boost.changeset(%{account_id: booster_id, note_id: note_id})
       |> Published.stamp(activity)
-      |> Repo.insert(on_conflict: {:replace, [:created_at]}, conflict_target: [:account_id, :note_id])
+      |> SukhiFedi.Views.Upsert.put([:account_id, :note_id], {:replace, [:published_at]})
       |> case do
-        # `:replace` returns the row (id set) whether inserted or refreshed,
-        # so we can't tell new from updated here — both count as materialised.
+        # `:replace` gives the row whether inserted or refreshed, so we
+        # can't tell new from updated here — both count as materialised.
         {:ok, %Boost{}} ->
           stamp_group_audience(note, booster)
           :created

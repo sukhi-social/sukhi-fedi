@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 defmodule SukhiFedi.Integration.PullFederationStatsTest do
   use SukhiFedi.IntegrationCase, async: false
+
+  alias SukhiFedi.AccountRepo
   @moduletag :integration
 
   alias SukhiFedi.PullFederation.Stats
@@ -10,9 +12,9 @@ defmodule SukhiFedi.Integration.PullFederationStatsTest do
 
   setup do
     # Counters are one global table; start from empty so the assertions are exact.
-    PullStats.flush(Repo)
-    Repo.delete_all("pull_stats")
-    Repo.delete_all("pull_peer_stats")
+    PullStats.flush(AccountRepo)
+    AccountRepo.delete_all("pull_stats")
+    AccountRepo.delete_all("pull_peer_stats")
     :ok
   end
 
@@ -22,8 +24,8 @@ defmodule SukhiFedi.Integration.PullFederationStatsTest do
     PullStats.bump("notify_failed", host: "a.example")
     PullStats.bump("pull_routed", n: 5)
 
-    assert Repo.aggregate("pull_stats", :count) == 0
-    assert PullStats.flush(Repo) > 0
+    assert AccountRepo.aggregate("pull_stats", :count) == 0
+    assert PullStats.flush(AccountRepo) > 0
 
     totals = Stats.totals(1)
     assert totals["notify_sent"] == %{n: 2, sum_ms: 100, max_ms: 80}
@@ -31,17 +33,17 @@ defmodule SukhiFedi.Integration.PullFederationStatsTest do
     assert totals["pull_routed"].n == 5
 
     # Flushing again adds nothing: what was counted is not counted twice.
-    PullStats.flush(Repo)
+    PullStats.flush(AccountRepo)
     assert Stats.totals(1)["notify_sent"].n == 2
 
     # And counting continues into the same hourly row.
     PullStats.bump("notify_sent", ms: 200)
-    PullStats.flush(Repo)
+    PullStats.flush(AccountRepo)
     assert Stats.totals(1)["notify_sent"] == %{n: 3, sum_ms: 300, max_ms: 200}
   end
 
   test "peers are listed busiest first with their capability and breaker state" do
-    PeerCapabilities.learn(Repo, %{
+    PeerCapabilities.learn(AccountRepo, %{
       "id" => "https://busy.example/users/x",
       "endpoints" => Capability.endpoints("busy.example"),
       "generator" => %{"implements" => [%{"href" => Capability.pull_federation()}]}
@@ -49,7 +51,7 @@ defmodule SukhiFedi.Integration.PullFederationStatsTest do
 
     PullStats.bump("notify_sent", n: 7, host: "busy.example")
     PullStats.bump("pull_ok", n: 3, host: "quiet.example")
-    PullStats.flush(Repo)
+    PullStats.flush(AccountRepo)
 
     PullTables.put_peer("busy.example", 2, "status 503")
 
@@ -64,7 +66,7 @@ defmodule SukhiFedi.Integration.PullFederationStatsTest do
 
   test "hourly has a row for every hour of the window, empty ones included" do
     PullStats.bump("pull_ok")
-    PullStats.flush(Repo)
+    PullStats.flush(AccountRepo)
     rows = Stats.hourly(24)
     assert length(rows) == 25
     assert Enum.sum(for r <- rows, do: Map.get(r.kinds, "pull_ok", 0)) == 1
@@ -81,15 +83,21 @@ defmodule SukhiFedi.Integration.PullFederationStatsTest do
   end
 
   test "prune drops old buckets only" do
-    now = NaiveDateTime.utc_now() |> NaiveDateTime.truncate(:second)
+    # the schema makes the ids; its `:naive_datetime_usec` wants that precision
+    now = %{NaiveDateTime.utc_now() | microsecond: {0, 6}}
 
-    Repo.insert_all("pull_stats", [
-      %{bucket: NaiveDateTime.add(now, -100 * 86_400), kind: "pull_ok", n: 1},
-      %{bucket: now, kind: "pull_ok", n: 1}
+    AccountRepo.insert_all(SukhiFedi.Schema.PullStat, [
+      %{
+        id: Ecto.UUID.generate(),
+        bucket: NaiveDateTime.add(now, -100 * 86_400),
+        kind: "pull_ok",
+        n: 1
+      },
+      %{id: Ecto.UUID.generate(), bucket: now, kind: "pull_ok", n: 1}
     ])
 
     assert Stats.prune(90) == 1
-    assert Repo.aggregate("pull_stats", :count) == 1
+    assert AccountRepo.aggregate("pull_stats", :count) == 1
   end
 
   test "the admin page renders with data, with none, and the dashboard card renders" do
@@ -97,7 +105,7 @@ defmodule SukhiFedi.Integration.PullFederationStatsTest do
     PullStats.bump("push_routed", n: 1)
     PullStats.bump("activities_applied", n: 2, ms: 1500, host: "h.example")
     PullStats.bump("notify_failed", host: "h.example")
-    PullStats.flush(Repo)
+    PullStats.flush(AccountRepo)
 
     PullTables.put_peer("h.example", 1, "<b>x</b>")
 
@@ -120,8 +128,8 @@ defmodule SukhiFedi.Integration.PullFederationStatsTest do
     refute html =~ "<b>x</b>"
     assert html =~ "&lt;b&gt;x&lt;/b&gt;"
 
-    Repo.delete_all("pull_stats")
-    Repo.delete_all("pull_peer_stats")
+    AccountRepo.delete_all("pull_stats")
+    AccountRepo.delete_all("pull_peer_stats")
 
     assert Render.render_template("pull_federation/index.html.eex", assigns.()) =~
              "No peer has exchanged anything yet."

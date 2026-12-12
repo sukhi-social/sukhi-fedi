@@ -6,22 +6,23 @@ defmodule SukhiFedi.Integration.PreviewCardsTest do
 
   alias SukhiFedi.PreviewCards
   alias SukhiFedi.Repo
-  alias SukhiFedi.Schema.{Account, Note, PreviewCard}
+  alias SukhiFedi.Schema.Account
+  alias SukhiFedi.Views.{Note, PreviewCard}
 
   describe "for_notes/1" do
     test "returns stored cards keyed by note id" do
       alice = %Account{username: "alice_pc", display_name: "alice", summary: ""} |> insert_account!()
-      note = %Note{account_id: alice.id, content: "see example.com", visibility: "public"} |> Repo.insert!()
+      note = %Note{account_id: alice.id, content: "see example.com", visibility: "public"} |> insert_note!()
 
-      %PreviewCard{
-        note_id: note.id,
+      note
+      |> PreviewCard.for_note(%{
         url: "https://example.com/p",
         title: "Example",
         description: "a page",
         image: "https://cdn.example/i.png",
-        type: "link",
+        kind: "link",
         provider_name: "Example"
-      }
+      })
       |> Repo.insert!()
 
       cards = PreviewCards.for_notes([note.id])
@@ -32,7 +33,7 @@ defmodule SukhiFedi.Integration.PreviewCardsTest do
 
     test "is empty for a note with no card" do
       alice = %Account{username: "bob_pc", display_name: "bob", summary: ""} |> insert_account!()
-      note = %Note{account_id: alice.id, content: "no links", visibility: "public"} |> Repo.insert!()
+      note = %Note{account_id: alice.id, content: "no links", visibility: "public"} |> insert_note!()
 
       assert PreviewCards.for_notes([note.id]) == %{}
     end

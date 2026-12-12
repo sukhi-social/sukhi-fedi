@@ -19,8 +19,8 @@ defmodule SukhiFedi.Integration.PublicPreviewTest do
 
   @moduletag :integration
 
-  alias SukhiFedi.Repo
-  alias SukhiFedi.Schema.{Account, Note}
+  alias SukhiFedi.Schema.Account
+  alias SukhiFedi.Views.Note
   alias SukhiFedi.Web.Router
 
   @opts Router.init([])
@@ -55,7 +55,7 @@ defmodule SukhiFedi.Integration.PublicPreviewTest do
 
   defp insert_note!(account_id, content, visibility) do
     %Note{account_id: account_id, content: content, visibility: visibility}
-    |> Repo.insert!()
+    |> insert_note!()
   end
 
   # ── AP consumers are untouched ───────────────────────────────────────────
@@ -157,5 +157,33 @@ defmodule SukhiFedi.Integration.PublicPreviewTest do
 
     assert conn.status == 404
     refute conn.resp_body =~ "secret followers note"
+  end
+
+  # ── the forms of an ID in the address ──────────────────────────────────
+
+  test "a note's address answers to its UUID, its s1 form and its number from before UUIDv7",
+       %{account: account, public: note} do
+    {:ok, bin} = Ecto.UUID.dump(note.id)
+
+    SukhiFedi.AccountRepo.insert_all("legacy_ids", [
+      %{kind: "notes", old_id: 123_456_789, id: bin},
+      %{kind: "accounts", old_id: 7, id: bin}
+    ])
+
+    s1 = SukhiFedi.Views.Ids.s1(bin, "on")
+    ap = [{"accept", "application/activity+json"}]
+
+    for form <- [note.id, s1, "123456789"] do
+      conn = get("/users/#{account.username}/notes/#{form}", ap)
+      assert conn.status == 200, "#{form}: #{conn.status}"
+      assert conn.resp_body =~ note.id
+    end
+
+    # a number is looked up among the notes' numbers only; one nobody gave is no note
+    assert get("/users/#{account.username}/notes/7", ap).status == 404
+    assert get("/users/#{account.username}/notes/42", ap).status == 404
+
+    assert SukhiFedi.Views.Ids.to_uuids([{"123456789", :status}, {"7", :account}, {"x", :note}]) ==
+             [note.id, note.id, nil]
   end
 end

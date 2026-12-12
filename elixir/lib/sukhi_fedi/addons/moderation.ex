@@ -19,13 +19,17 @@ defmodule SukhiFedi.Addons.Moderation do
   alias SukhiFedi.Accounts
   alias Ecto.Multi
   alias SukhiFedi.{Audit, Outbox, AccountRepo, Repo}
-  alias SukhiFedi.Schema.{Mute, Block, Report, InstanceBlock, BubbleInstance, Account, AdminAudit}
+  alias SukhiFedi.Schema.{Account, AdminAudit}
+  alias SukhiFedi.Servers
+  alias SukhiFedi.Views.{Block, Mute, Note, Report, Server}
 
   # ── user-level mutes / blocks (no admin outbox) ──────────────────────────
 
   def mute(account_id, target_id, expires_at \\ nil) do
-    %Mute{account_id: account_id, target_id: target_id, expires_at: expires_at}
-    |> Repo.insert(on_conflict: :nothing)
+    %Mute{}
+    |> Mute.changeset(%{account_id: account_id, target_id: target_id, expires_at: expires_at})
+    |> SukhiFedi.Views.Upsert.put([:account_id, :target_id], :nothing)
+    |> SukhiFedi.Views.Upsert.ok()
   end
 
   def unmute(account_id, target_id) do
@@ -42,8 +46,10 @@ defmodule SukhiFedi.Addons.Moderation do
   end
 
   def block(account_id, target_id) do
-    %Block{account_id: account_id, target_id: target_id}
-    |> Repo.insert(on_conflict: :nothing)
+    %Block{}
+    |> Block.changeset(%{account_id: account_id, target_id: target_id})
+    |> SukhiFedi.Views.Upsert.put([:account_id, :target_id], :nothing)
+    |> SukhiFedi.Views.Upsert.ok()
   end
 
   def unblock(account_id, target_id) do
@@ -139,32 +145,25 @@ defmodule SukhiFedi.Addons.Moderation do
     |> Ecto.Changeset.cast(attrs, [:account_id, :target_id, :note_id, :comment])
     |> Ecto.Changeset.validate_required([:target_id])
     |> Ecto.Changeset.put_change(:status, "open")
+    |> SukhiFedi.Views.Ids.put_new_id(:registered_at)
     |> Repo.insert()
   end
 
-  @spec get_report(integer() | binary()) ::
-          {:ok, Report.t()} | {:error, :not_found}
+  @spec get_report(binary()) :: {:ok, map()} | {:error, :not_found}
   def get_report(id) do
     case coerce_id(id) && Repo.get(Report, coerce_id(id)) do
       nil -> {:error, :not_found}
-      %Report{} = report ->
-        {:ok,
-         Repo.preload(report, [
-           :note,
-           account: &Accounts.by_ids/1,
-           target: &Accounts.by_ids/1,
-           resolved_by: &Accounts.by_ids/1
-         ])}
+      %Report{} = report -> {:ok, report |> List.wrap() |> with_names() |> hd()}
     end
   end
 
   @doc """
   List reports filtered by status with offset pagination. Returns
-  `{:ok, {reports, total}}`. Reports are preloaded with `account`
-  (reporter), `target`, `note`, and `resolved_by`.
+  `{:ok, {reports, total}}`. Each report comes with `account`
+  (reporter), `target`, `note`, and `resolved_by` (`with_names/1`).
   """
   @spec list_reports(String.t(), %{offset: non_neg_integer(), limit: pos_integer()}) ::
-          {:ok, {[Report.t()], non_neg_integer()}}
+          {:ok, {[map()], non_neg_integer()}}
   def list_reports(status, %{offset: offset, limit: limit})
       when is_binary(status) and is_integer(offset) and is_integer(limit) do
     base = from r in Report, where: r.status == ^status
@@ -173,22 +172,45 @@ defmodule SukhiFedi.Addons.Moderation do
 
     reports =
       base
-      |> order_by([r], desc: r.inserted_at)
+      |> order_by([r], desc: r.id)
       |> offset(^offset)
       |> limit(^limit)
-      |> preload([
-        :note,
-        account: ^(&Accounts.by_ids/1),
-        target: ^(&Accounts.by_ids/1),
-        resolved_by: ^(&Accounts.by_ids/1)
-      ])
       |> Repo.all()
+      |> with_names()
 
     {:ok, {reports, total}}
   end
 
-  @spec resolve_report(integer() | binary(), String.t()) ::
-          {:ok, Report.t()} | {:error, :not_found}
+  # A report holds only ids. The accounts (PostgreSQL) and the notes (the store) it names are
+  # read once for the whole page, and each report comes back as a map that carries them.
+  defp with_names(reports) do
+    accounts =
+      reports
+      |> Enum.flat_map(&[&1.account_id, &1.target_id, &1.resolved_by_id])
+      |> Enum.reject(&is_nil/1)
+      |> Accounts.map_by_ids()
+
+    notes =
+      case reports |> Enum.map(& &1.note_id) |> Enum.reject(&is_nil/1) |> Enum.uniq() do
+        [] -> %{}
+        ids -> Repo.all(from n in Note, where: n.id in ^ids) |> Map.new(&{&1.id, &1})
+      end
+
+    for r <- reports do
+      r
+      |> Map.from_struct()
+      |> Map.delete(:__meta__)
+      |> Map.merge(%{
+        account: accounts[r.account_id],
+        target: accounts[r.target_id],
+        resolved_by: accounts[r.resolved_by_id],
+        note: notes[r.note_id]
+      })
+    end
+  end
+
+  @spec resolve_report(binary(), String.t()) ::
+          {:ok, map()} | {:error, :not_found}
   def resolve_report(report_id, resolved_by_id) when is_uuid(resolved_by_id) do
     case coerce_id(report_id) && Repo.get(Report, coerce_id(report_id)) do
       nil ->
@@ -223,7 +245,7 @@ defmodule SukhiFedi.Addons.Moderation do
         end)
         |> Repo.transaction()
         |> case do
-          {:ok, %{report: r}} -> {:ok, r}
+          {:ok, %{report: r}} -> {:ok, r |> List.wrap() |> with_names() |> hd()}
           {:error, _, reason, _} -> {:error, reason}
         end
     end
@@ -232,37 +254,36 @@ defmodule SukhiFedi.Addons.Moderation do
   # ── instance blocks ──────────────────────────────────────────────────────
 
   @spec block_instance(String.t(), String.t(), String.t() | nil, String.t()) ::
-          {:ok, InstanceBlock.t()} | {:error, term()}
-  def block_instance(domain, severity, reason, created_by_id)
-      when is_binary(domain) and is_binary(severity) and is_uuid(created_by_id) do
+          {:ok, %Server{}} | {:error, term()}
+  def block_instance(domain, severity, reason, by_id)
+      when is_binary(domain) and is_binary(severity) and is_uuid(by_id) do
+    # A domain already blocked keeps its block as it was (unblock first to change it).
     changeset =
-      Ecto.Changeset.cast(
-        %InstanceBlock{},
-        %{
-          domain: domain,
-          severity: severity,
-          reason: reason,
-          created_by_id: created_by_id
-        },
-        [:domain, :severity, :reason, :created_by_id]
-      )
-      |> Ecto.Changeset.validate_required([:domain, :severity])
+      case Servers.get(domain) do
+        %Server{block_severity: s} = server when is_binary(s) ->
+          Ecto.Changeset.change(server)
+
+        _ ->
+          domain
+          |> Servers.put(%{block_severity: severity, block_reason: reason, decided_by_id: by_id})
+          |> Ecto.Changeset.validate_required([:block_severity])
+      end
 
     Multi.new()
-    |> Multi.insert(:block, changeset, on_conflict: :nothing, conflict_target: :domain)
+    |> Multi.insert_or_update(:block, changeset)
     |> Outbox.enqueue_multi(
       :outbox_event,
       "sns.outbox.admin.instance_blocked",
       "instance_block",
       & &1.block.id,
       fn %{block: b} ->
-        %{domain: b.domain, severity: b.severity, reason: b.reason, by_id: created_by_id}
+        %{domain: b.domain, severity: b.block_severity, reason: b.block_reason, by_id: by_id}
       end
     )
     |> Audit.add_multi(fn _ ->
       %{
         action: "instance_blocked",
-        admin_account_id: created_by_id,
+        admin_account_id: by_id,
         target_domain: domain,
         reason: reason,
         metadata: %{severity: severity}
@@ -278,13 +299,12 @@ defmodule SukhiFedi.Addons.Moderation do
   @spec unblock_instance(String.t(), String.t()) ::
           {:ok, %{domain: String.t()}} | {:error, :not_found}
   def unblock_instance(domain, by_id) when is_binary(domain) and is_uuid(by_id) do
-    case Repo.get_by(InstanceBlock, domain: domain) do
-      nil ->
-        {:error, :not_found}
+    case Servers.get(domain) do
+      %Server{block_severity: s} = block when is_binary(s) ->
+        cleared = %{block_severity: nil, block_reason: nil, decided_by_id: by_id}
 
-      %InstanceBlock{} = block ->
         Multi.new()
-        |> Multi.delete(:block, block)
+        |> Multi.update(:block, Ecto.Changeset.change(block, cleared))
         |> Outbox.enqueue_multi(
           :outbox_event,
           "sns.outbox.admin.instance_unblocked",
@@ -304,11 +324,14 @@ defmodule SukhiFedi.Addons.Moderation do
           {:ok, %{block: b}} -> {:ok, %{domain: b.domain}}
           {:error, _, reason, _} -> {:error, reason}
         end
+
+      _ ->
+        {:error, :not_found}
     end
   end
 
   def instance_blocked?(domain) do
-    Repo.exists?(from i in InstanceBlock, where: i.domain == ^domain)
+    Repo.exists?(from s in Server, where: s.domain == ^domain and not is_nil(s.block_severity))
   end
 
   @doc """
@@ -324,7 +347,7 @@ defmodule SukhiFedi.Addons.Moderation do
   """
   @spec instance_policy(String.t() | nil) :: :reject | :silence | :pass
   def instance_policy(host) when is_binary(host) do
-    case Repo.one(from i in InstanceBlock, where: i.domain == ^host, select: i.severity) do
+    case Repo.one(from s in Server, where: s.domain == ^host, select: s.block_severity) do
       "silence" -> :silence
       "suspend" -> :reject
       _ -> :pass
@@ -346,7 +369,7 @@ defmodule SukhiFedi.Addons.Moderation do
     # within that window.
     SukhiFedi.HotCache.fetch(:silenced_author_ids, SukhiFedi.HotCache.ttl(:moderation_sets), fn ->
       domains =
-        Repo.all(from i in InstanceBlock, where: i.severity == "silence", select: i.domain)
+        Repo.all(from s in Server, where: s.block_severity == "silence", select: s.domain)
 
       if domains == [],
         do: [],
@@ -359,14 +382,14 @@ defmodule SukhiFedi.Addons.Moderation do
   `{:ok, {blocks, total}}`.
   """
   @spec list_instance_blocks(%{offset: non_neg_integer(), limit: pos_integer()}) ::
-          {:ok, {[InstanceBlock.t()], non_neg_integer()}}
+          {:ok, {[%Server{}], non_neg_integer()}}
   def list_instance_blocks(%{offset: offset, limit: limit})
       when is_integer(offset) and is_integer(limit) do
-    base = InstanceBlock
+    base = from(s in Server, where: not is_nil(s.block_severity))
     total = Repo.aggregate(base, :count, :id)
 
     blocks =
-      from(i in base, order_by: [desc: i.inserted_at])
+      from(s in base, order_by: [desc: s.id])
       |> offset(^offset)
       |> limit(^limit)
       |> Repo.all()
@@ -387,23 +410,18 @@ defmodule SukhiFedi.Addons.Moderation do
   @spec bubble_domains() :: [String.t()]
   def bubble_domains do
     SukhiFedi.HotCache.fetch(:bubble_domains, SukhiFedi.HotCache.ttl(:moderation_sets), fn ->
-      Repo.all(from b in BubbleInstance, select: b.domain)
+      Repo.all(from s in Server, where: s.bubble == true, select: s.domain)
     end)
   end
 
   @spec add_bubble_instance(String.t(), String.t()) ::
-          {:ok, BubbleInstance.t()} | {:error, term()}
+          {:ok, %Server{}} | {:error, term()}
   def add_bubble_instance(domain, created_by_id)
       when is_binary(domain) and is_uuid(created_by_id) do
-    changeset =
-      Ecto.Changeset.cast(%BubbleInstance{}, %{domain: domain, created_by_id: created_by_id}, [
-        :domain,
-        :created_by_id
-      ])
-      |> Ecto.Changeset.validate_required([:domain])
+    changeset = Servers.put(domain, %{bubble: true, decided_by_id: created_by_id})
 
     Multi.new()
-    |> Multi.insert(:bubble, changeset, on_conflict: :nothing, conflict_target: :domain)
+    |> Multi.insert_or_update(:bubble, changeset)
     |> Outbox.enqueue_multi(
       :outbox_event,
       "sns.outbox.admin.bubble_instance_added",
@@ -428,13 +446,10 @@ defmodule SukhiFedi.Addons.Moderation do
   @spec remove_bubble_instance(String.t(), String.t()) ::
           {:ok, %{domain: String.t()}} | {:error, :not_found}
   def remove_bubble_instance(domain, by_id) when is_binary(domain) and is_uuid(by_id) do
-    case Repo.get_by(BubbleInstance, domain: domain) do
-      nil ->
-        {:error, :not_found}
-
-      %BubbleInstance{} = bubble ->
+    case Servers.get(domain) do
+      %Server{bubble: true} = bubble ->
         Multi.new()
-        |> Multi.delete(:bubble, bubble)
+        |> Multi.update(:bubble, Ecto.Changeset.change(bubble, bubble: false, decided_by_id: by_id))
         |> Outbox.enqueue_multi(
           :outbox_event,
           "sns.outbox.admin.bubble_instance_removed",
@@ -454,6 +469,9 @@ defmodule SukhiFedi.Addons.Moderation do
           {:ok, %{bubble: b}} -> {:ok, %{domain: b.domain}}
           {:error, _, reason, _} -> {:error, reason}
         end
+
+      _ ->
+        {:error, :not_found}
     end
   end
 
@@ -462,9 +480,9 @@ defmodule SukhiFedi.Addons.Moderation do
   first — for the admin page. `bubble_domains/0` stays the lean string-only
   read the timeline hot path uses.
   """
-  @spec list_bubble_instances() :: [BubbleInstance.t()]
+  @spec list_bubble_instances() :: [%Server{}]
   def list_bubble_instances do
-    Repo.all(from b in BubbleInstance, order_by: [desc: b.id])
+    Repo.all(from s in Server, where: s.bubble == true, order_by: [desc: s.id])
   end
 
   @doc """
@@ -606,5 +624,5 @@ defmodule SukhiFedi.Addons.Moderation do
 
   # ── helpers ──────────────────────────────────────────────────────────────
 
-  defp coerce_id(id), do: SukhiFedi.Coercion.parse_id(id)
+  defp coerce_id(id), do: SukhiFedi.Coercion.parse_uuid(id)
 end

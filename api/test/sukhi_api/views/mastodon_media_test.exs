@@ -8,7 +8,7 @@ defmodule SukhiApi.Views.MastodonMediaTest do
 
   defp media(attrs) do
     Map.merge(
-      %{id: 7, type: "image", url: nil, remote_url: nil, description: nil, blurhash: nil},
+      %{id: 7, kind: "image", url: nil, remote_url: nil, description: nil, blurhash: nil},
       attrs
     )
   end

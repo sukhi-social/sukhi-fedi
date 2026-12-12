@@ -16,7 +16,8 @@ defmodule SukhiFedi.AP.Instructions.Follows do
   alias SukhiFedi.AP.{ActorJson, FollowAcceptWorker}
   alias SukhiFedi.AP.Instructions.{Extract, Resolve}
   alias SukhiFedi.{Notifications, Outbox, Relays, Repo}
-  alias SukhiFedi.Schema.{Account, Follow, FollowRequest, Note}
+  alias SukhiFedi.Schema.Account
+  alias SukhiFedi.Views.{Follow, FollowRequest, Note}
 
   # How many recent public posts to replay to a brand-new follower so
   # their timeline isn't blank until our next outbound post.
@@ -41,15 +42,16 @@ defmodule SukhiFedi.AP.Instructions.Follows do
   def handle_accepted_follow(save_data, reply, inbox_url) do
     followee = local_followee(save_data)
 
-    if locked_and_uninvited?(save_data, followee) do
-      # Locked account → the Follow waits in the request queue for the
-      # owner. We deliberately do NOT send the prepared Accept; it goes
-      # out (rebuilt) only once the owner authorizes.
-      hold_pending_request(save_data, inbox_url, followee)
-    else
-      with {:error, _} <- accept_follow(save_data, reply, inbox_url, followee) do
-        retry_later(save_data, reply, inbox_url, followee)
-      end
+    # Locked account → the Follow waits in the request queue for the
+    # owner. We deliberately do NOT send the prepared Accept; it goes
+    # out (rebuilt) only once the owner authorizes.
+    result =
+      if locked_and_uninvited?(save_data, followee),
+        do: hold_pending_request(save_data, followee),
+        else: accept_follow(save_data, reply, inbox_url, followee)
+
+    with {:error, _} <- result do
+      retry_later(save_data, reply, inbox_url, followee)
     end
   end
 
@@ -66,7 +68,7 @@ defmodule SukhiFedi.AP.Instructions.Follows do
         :ok
 
       locked_and_uninvited?(save_data, followee) ->
-        hold_pending_request(save_data, inbox_url, followee)
+        hold_pending_request(save_data, followee)
 
       true ->
         accept_follow(save_data, reply, inbox_url, followee)
@@ -123,18 +125,19 @@ defmodule SukhiFedi.AP.Instructions.Follows do
   # local followee or no follower there is nothing to record.
   defp record_follow(%Account{id: followee_id}, follower_uri) when is_binary(follower_uri) do
     with {:ok, %Account{id: follower_id}} <- Resolve.resolve_or_ingest_actor(follower_uri) do
-      %Follow{
+      %Follow{}
+      |> Follow.changeset(%{
         follower_uri: follower_uri,
         follower_id: follower_id,
         followee_id: followee_id,
         state: "accepted"
-      }
-      |> Repo.insert(on_conflict: :nothing)
+      })
+      |> SukhiFedi.Views.Upsert.put([:follower_uri, :followee_id], :nothing)
 
       Notifications.create(%{
         account_id: followee_id,
         from_account_id: follower_id,
-        type: "follow"
+        kind: "follow"
       })
 
       :ok
@@ -174,42 +177,39 @@ defmodule SukhiFedi.AP.Instructions.Follows do
     maybe_backfill_recent_notes(followee_uri, inbox_url)
   end
 
-  # Park a Follow aimed at a locked account. Idempotent on (followee,
-  # follower) so a re-sent Follow doesn't pile up, and it notifies the
-  # owner once so they know someone is waiting.
-  defp hold_pending_request(save_data, inbox_url, %Account{id: followee_id}) do
+  # Park a Follow aimed at a locked account. The request names its follower's
+  # record, so the follower is resolved first (and retried like an accept when
+  # it cannot be yet). A re-sent Follow does not pile up: the store keeps one
+  # request per (followee, follower), and the owner is told once.
+  defp hold_pending_request(save_data, %Account{id: followee_id}) do
     follow_data = save_data["follow"]
-    follower_uri = follow_data && Extract.extract_uri(follow_data["actor"])
 
-    if is_binary(follower_uri) do
-      {:ok, _} =
-        %FollowRequest{
-          followee_id: followee_id,
-          follower_uri: follower_uri,
-          follow_activity: follow_data,
-          follower_inbox: inbox_url
-        }
-        |> Repo.insert(
-          on_conflict: :nothing,
-          conflict_target: [:followee_id, :follower_uri]
-        )
-
-      maybe_notify_follow_request(followee_id, follower_uri)
-    end
-
-    :ok
-  end
-
-  defp maybe_notify_follow_request(followee_id, follower_uri) do
-    with {:ok, %Account{id: from_id}} <- Resolve.resolve_or_ingest_actor(follower_uri) do
-      Notifications.create(%{
-        account_id: followee_id,
-        from_account_id: from_id,
-        type: "follow_request"
+    with uri when is_binary(uri) <- follower_uri(save_data),
+         {:ok, %Account{id: follower_id}} <- Resolve.resolve_or_ingest_actor(uri) do
+      %FollowRequest{}
+      |> FollowRequest.changeset(%{
+        followee_id: followee_id,
+        follower_id: follower_id,
+        follow_activity: follow_data
       })
-    end
+      |> Repo.insert()
+      |> case do
+        {:ok, _} ->
+          Notifications.create(%{
+            account_id: followee_id,
+            from_account_id: follower_id,
+            kind: "follow_request"
+          })
 
-    :ok
+        {:error, _already_waiting} ->
+          :ok
+      end
+
+      :ok
+    else
+      nil -> :ok
+      _ -> {:error, :ingest_failed}
+    end
   end
 
   @doc """
@@ -222,13 +222,16 @@ defmodule SukhiFedi.AP.Instructions.Follows do
     requests =
       from(r in FollowRequest,
         where: r.followee_id == ^followee_id,
-        order_by: [desc: r.created_at],
-        select: %{request_id: r.id, follower_uri: r.follower_uri}
+        order_by: [desc: r.id],
+        select: %{request_id: r.id, follower_id: r.follower_id}
       )
       |> Repo.all()
 
-    accounts = Accounts.map_by_actor_uris(Enum.map(requests, & &1.follower_uri))
-    Enum.map(requests, &Map.put(&1, :account, accounts[&1.follower_uri]))
+    accounts = Accounts.map_by_ids(Enum.map(requests, & &1.follower_id))
+
+    for %{request_id: id, follower_id: fid} <- requests, %Account{} = a <- [accounts[fid]] do
+      %{request_id: id, follower_uri: follower_uri_of(a), account: a}
+    end
   end
 
   @doc """
@@ -238,24 +241,27 @@ defmodule SukhiFedi.AP.Instructions.Follows do
   Mastodon's `POST /follow_requests/:account_id/authorize`.
   """
   def authorize(followee_id, follower_account_id) when is_uuid(followee_id) do
-    with uri when is_binary(uri) <- follower_uri_for(follower_account_id),
-         %FollowRequest{} = req <- get_request_by_uri(followee_id, uri),
+    with %Account{} = follower <- Accounts.get(follower_account_id),
+         %FollowRequest{} = req <- get_request(followee_id, follower.id),
          %Account{} = followee <- Accounts.get(followee_id) do
       actor_uri = ActorJson.actor_uri(followee.username)
-      deliver_follow_reply("Accept", actor_uri, req.follow_activity, req.follower_inbox)
+      uri = follower_uri_of(follower)
+      deliver_follow_reply("Accept", actor_uri, req.follow_activity, follower.inbox_url)
 
-      %Follow{
-        follower_uri: req.follower_uri,
-        follower_id: follower_account_id,
+      # Already following is the same thing: the store keeps one follow per pair.
+      %Follow{}
+      |> Follow.changeset(%{
+        follower_uri: uri,
+        follower_id: follower.id,
         followee_id: followee_id,
         state: "accepted"
-      }
-      |> Repo.insert(on_conflict: :nothing)
+      })
+      |> Repo.insert()
 
       Repo.delete(req)
-      maybe_enqueue_actor_update(actor_uri, req.follower_inbox)
-      maybe_backfill_recent_notes(actor_uri, req.follower_inbox)
-      {:ok, req.follower_uri}
+      maybe_enqueue_actor_update(actor_uri, follower.inbox_url)
+      maybe_backfill_recent_notes(actor_uri, follower.inbox_url)
+      {:ok, uri}
     else
       _ -> {:error, :not_found}
     end
@@ -263,13 +269,13 @@ defmodule SukhiFedi.AP.Instructions.Follows do
 
   @doc "Owner rejects the pending request from `follower_account_id`."
   def reject(followee_id, follower_account_id) when is_uuid(followee_id) do
-    with uri when is_binary(uri) <- follower_uri_for(follower_account_id),
-         %FollowRequest{} = req <- get_request_by_uri(followee_id, uri),
+    with %Account{} = follower <- Accounts.get(follower_account_id),
+         %FollowRequest{} = req <- get_request(followee_id, follower.id),
          %Account{} = followee <- Accounts.get(followee_id) do
       actor_uri = ActorJson.actor_uri(followee.username)
-      deliver_follow_reply("Reject", actor_uri, req.follow_activity, req.follower_inbox)
+      deliver_follow_reply("Reject", actor_uri, req.follow_activity, follower.inbox_url)
       Repo.delete(req)
-      {:ok, req.follower_uri}
+      {:ok, follower_uri_of(follower)}
     else
       _ -> {:error, :not_found}
     end
@@ -277,20 +283,11 @@ defmodule SukhiFedi.AP.Instructions.Follows do
 
   # The actor URI a follower account is known by: a remote's stored
   # `actor_uri`, or a local account's synthesized `/users/<u>` URL.
-  defp follower_uri_for(account_id) do
-    case Accounts.get(account_id) do
-      %Account{actor_uri: uri} when is_binary(uri) and uri != "" -> uri
-      %Account{domain: nil, username: u} -> ActorJson.actor_uri(u)
-      _ -> nil
-    end
-  end
+  defp follower_uri_of(%Account{actor_uri: uri}) when is_binary(uri) and uri != "", do: uri
+  defp follower_uri_of(%Account{domain: nil, username: u}), do: ActorJson.actor_uri(u)
 
-  defp get_request_by_uri(followee_id, follower_uri) do
-    Repo.one(
-      from(r in FollowRequest,
-        where: r.followee_id == ^followee_id and r.follower_uri == ^follower_uri
-      )
-    )
+  defp get_request(followee_id, follower_id) do
+    Repo.get_by(FollowRequest, followee_id: followee_id, follower_id: follower_id)
   end
 
   # Build an Accept/Reject whose object is the original Follow and hand it
@@ -381,7 +378,8 @@ defmodule SukhiFedi.AP.Instructions.Follows do
     prefix = "https://#{SukhiFedi.Config.domain!()}/follows/"
 
     with true <- String.starts_with?(follow_id, prefix),
-         {id, ""} <- follow_id |> String.replace_prefix(prefix, "") |> Integer.parse(),
+         id when is_binary(id) <-
+           follow_id |> String.replace_prefix(prefix, "") |> SukhiFedi.Coercion.parse_uuid(),
          %Follow{follower_uri: follower_uri, followee_id: followee_id} <- Repo.get(Follow, id),
          %Account{actor_uri: followee_uri} when is_binary(followee_uri) <-
            Accounts.get(followee_id),
@@ -479,7 +477,7 @@ defmodule SukhiFedi.AP.Instructions.Follows do
       %Account{id: account_id} ->
         from(n in Note,
           where: n.account_id == ^account_id and n.visibility == "public",
-          order_by: [desc: n.created_at],
+          order_by: [desc: n.id],
           limit: ^@backfill_limit,
           select: %{
             id: n.id,

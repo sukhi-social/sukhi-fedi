@@ -170,19 +170,33 @@ defmodule SukhiFedi.Release do
       fun.()
     else
       {:ok, result, _apps} =
-        Ecto.Migrator.with_repo(SukhiFedi.Repo, fn _repo ->
-          {:ok, result, _apps} =
-            Ecto.Migrator.with_repo(SukhiFedi.AccountRepo, fn _repo -> fun.() end)
-
-          result
-        end)
+        Ecto.Migrator.with_repo(SukhiFedi.AccountRepo, fn _repo -> with_store(fun) end)
 
       result
     end
   end
 
+  # The store is not opened with Ecto.Migrator.with_repo: that gives a repo 5
+  # seconds to stop, and hosigraph's close waits for the khana to finish its
+  # files, which after a large write (the legacy import) takes longer.
+  @store_close_timeout :timer.minutes(5)
+
+  defp with_store(fun) do
+    {:ok, _pid} = SukhiFedi.Repo.start_link(pool_size: 2)
+
+    try do
+      fun.()
+    after
+      SukhiFedi.Repo.stop(@store_close_timeout)
+    end
+  end
+
   defp load_app do
     Application.load(@app)
+  end
+
+  defp name!(account) do
+    {:ok, _} = SukhiFedi.Names.ensure(account)
   end
 
   @doc """
@@ -233,15 +247,49 @@ defmodule SukhiFedi.Release do
             )
           )
           |> SukhiFedi.AccountRepo.insert!()
+          |> name!()
 
           :created
 
-        _existing ->
+        existing ->
+          name!(existing)
           :already_exists
       end
     end
 
     {:ok, with_stores(do_seed)}
+  end
+
+  @doc """
+  Move the rows of the old Datalevin store into this version (`SukhiFedi.Legacy.Import`).
+  `rows_path` is the `rows.edn` that `sukhi-export` wrote from a cold copy. Only into an empty
+  store and an empty `accounts` table, whose tables are already migrated (a boot does it, or
+  `SukhiFedi.AccountRepo.Migrate`). Prints and returns the report.
+
+      bin/combined eval 'SukhiFedi.Release.import_legacy("/import/rows.edn")'
+
+  ## If it stops partway
+
+  Every batch is committed as it is written, so a stop leaves part of the rows in both places, and
+  a second run refuses (it only fills empty ones). The old store and the cold backup are never
+  written, so starting over loses nothing:
+
+    1. stop the gateway;
+    2. move `$DATALEVIN_DIR/ecto_hosi` away;
+    3. in PostgreSQL: `TRUNCATE accounts, legacy_ids CASCADE`;
+    4. run the import again. If it names a table that still holds rows, truncate that one too.
+
+  It has finished when it prints its report and exits 0; the report's `written` counts per table
+  are what to set beside the export's manifest.
+  """
+  def import_legacy(rows_path) when is_binary(rows_path) do
+    load_app()
+    report = with_stores(fn -> SukhiFedi.Legacy.Import.run(rows_path) end)
+
+    for {table, counts} <- Enum.sort(report),
+        do: IO.puts("#{table}: #{inspect(counts)}")
+
+    report
   end
 
   @doc """

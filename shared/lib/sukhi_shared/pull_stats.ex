@@ -1,13 +1,13 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 defmodule SukhiShared.PullStats do
   @moduledoc """
-  Pull Federation metrics: counted in memory, written to the store in
+  Pull Federation metrics: counted in memory, written to PostgreSQL in
   batches. This is the one place the `pull_stats` / `pull_peer_stats`
   tables are written, from both nodes.
 
   `bump/2` is a handful of ETS operations, so it is safe on the hot path
   (one call per notification, per served page, per applied activity). The
-  flusher (`start_link/1`, one per node, given that node's `Repo`) folds
+  flusher (`start_link/1`, one per node, given a PostgreSQL repo) folds
   the counters into hourly rows every few seconds — pay once per batch,
   never one row update per event. Counters are the *only* thing lost if a
   node dies mid-interval; nothing else depends on them, so they stay out of
@@ -146,7 +146,7 @@ defmodule SukhiShared.PullStats do
   defp add_stat(repo, bucket, kind, n, sum, max) do
     repo.insert_all(
       PullStat,
-      [%{bucket: bucket, kind: kind, n: 0, sum_ms: 0, max_ms: 0}],
+      [%{id: new_id(), bucket: bucket, kind: kind, n: 0, sum_ms: 0, max_ms: 0}],
       on_conflict: :nothing,
       conflict_target: [:bucket, :kind]
     )
@@ -168,7 +168,7 @@ defmodule SukhiShared.PullStats do
   defp add_peer_stat(repo, host, kind, n, at) do
     repo.insert_all(
       PullPeerStat,
-      [%{host: host, kind: kind, n: 0, last_at: at}],
+      [%{id: new_id(), host: host, kind: kind, n: 0, last_at: at}],
       on_conflict: :nothing,
       conflict_target: [:host, :kind]
     )
@@ -210,4 +210,7 @@ defmodule SukhiShared.PullStats do
   end
 
   def handle_info(_, state), do: {:noreply, state}
+
+  # `insert_all` does not make the UUIDv7 key the schema autogenerates on `insert`.
+  defp new_id, do: Ecto.UUID.generate(version: 7, precision: :monotonic)
 end

@@ -17,7 +17,9 @@ defmodule SukhiFedi.Integration.NoteFederationTest do
 
   alias SukhiFedi.{Config, Conversations, Notes}
   alias SukhiFedi.AP.Instructions
-  alias SukhiFedi.Schema.{Account, ConversationParticipant, Note, Notification, Reaction}
+  alias SukhiFedi.Schema.Account
+  alias SukhiFedi.Views.{Note, Reaction}
+  alias SukhiFedi.Views.{ConversationParticipant, Notification}
 
   describe "stage-0 smoke" do
     test "mock remote bypass is openable", %{mock_remote: bypass} do
@@ -49,7 +51,7 @@ defmodule SukhiFedi.Integration.NoteFederationTest do
                account_id: author.id,
                from_account_id: reactor.id,
                note_id: note.id,
-               type: "favourite"
+               kind: "favourite"
              )
     end
 
@@ -119,7 +121,7 @@ defmodule SukhiFedi.Integration.NoteFederationTest do
                })
 
       note = Repo.get_by(Note, ap_id: note_uri)
-      assert DateTime.compare(note.created_at, ~U[2021-03-14 09:26:53Z]) == :eq
+      assert DateTime.compare(note.published_at, ~U[2021-03-14 09:26:53Z]) == :eq
     end
 
     test "Create(Note) without published falls back to insert time" do
@@ -144,7 +146,7 @@ defmodule SukhiFedi.Integration.NoteFederationTest do
                })
 
       note = Repo.get_by(Note, ap_id: note_uri)
-      assert DateTime.compare(note.created_at, before) == :gt
+      assert DateTime.compare(note.published_at, before) == :gt
     end
   end
 
@@ -378,7 +380,7 @@ defmodule SukhiFedi.Integration.NoteFederationTest do
                account_id: mentioned.id,
                from_account_id: author.id,
                note_id: note.id,
-               type: "mention"
+               kind: "mention"
              )
     end
   end

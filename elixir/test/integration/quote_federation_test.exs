@@ -20,22 +20,38 @@ defmodule SukhiFedi.Integration.QuoteFederationTest do
 
   alias SukhiFedi.{Config, Notes, Repo}
   alias SukhiFedi.AP.Instructions
-  alias SukhiFedi.Schema.{Account, Note, QuoteAuthorization}
+  alias SukhiFedi.Schema.Account
+  alias SukhiFedi.Views.{Note, QuoteAuthorization}
   alias SukhiFedi.Web.Router
 
   @opts Router.init([])
   @requester "https://remote.test/users/bob"
   @quote_post "https://remote.test/users/bob/notes/9"
 
+  # The requester is held as its record: it is here already, so nothing is fetched.
+  setup do
+    requester =
+      insert_account!(%Account{
+        username: "bob",
+        display_name: "bob",
+        summary: "",
+        domain: "remote.test",
+        actor_uri: @requester,
+        inbox_url: "#{@requester}/inbox"
+      })
+
+    %{requester: requester}
+  end
+
   describe "inbound QuoteRequest" do
-    test "a public note is auto-approved: stamp persisted + Accept enqueued" do
+    test "a public note is auto-approved: stamp persisted + Accept enqueued", %{requester: bob} do
       author = create_account!("alice_qok")
       {:ok, note} = Notes.create_status(author, %{"status" => "quote me", "visibility" => "public"})
 
       run_quote_request(quote_request(author, note))
 
       auth = Repo.one!(from(q in QuoteAuthorization, where: q.note_id == ^note.id))
-      assert auth.requester_actor_uri == @requester
+      assert auth.requester_id == bob.id
       assert auth.interacting_object_uri == @quote_post
       assert auth.state == "approved"
 
@@ -120,17 +136,18 @@ defmodule SukhiFedi.Integration.QuoteFederationTest do
   end
 
   describe "serving the QuoteAuthorization" do
-    test "GET /users/:name/quote-auth/:id returns the AP object" do
+    test "GET /users/:name/quote-auth/:id returns the AP object", %{requester: bob} do
       author = create_account!("alice_serve")
       {:ok, note} = Notes.create_status(author, %{"status" => "served", "visibility" => "public"})
 
       auth =
-        Repo.insert!(%QuoteAuthorization{
-          note_id: note.id,
-          requester_actor_uri: @requester,
+        note
+        |> QuoteAuthorization.for_note(%{
+          requester_id: bob.id,
           interacting_object_uri: @quote_post,
           state: "approved"
         })
+        |> Repo.insert!()
 
       conn =
         conn(:get, "/users/alice_serve/quote-auth/#{auth.id}")
@@ -200,12 +217,12 @@ defmodule SukhiFedi.Integration.QuoteFederationTest do
   # A local note that quotes a remote post (our outbound quote), awaiting
   # the author's Accept.
   defp insert_quote_note!(%Account{id: aid}, quoted_uri) do
-    Repo.insert!(%Note{
+    insert_note!(%Note{
       account_id: aid,
       content: "quoting remote",
       visibility: "public",
       quote_of_ap_id: quoted_uri,
-      created_at: DateTime.utc_now() |> DateTime.truncate(:second)
+      published_at: DateTime.utc_now() |> DateTime.truncate(:second)
     })
   end
 

@@ -13,9 +13,10 @@ defmodule SukhiFedi.Web.NoteController do
 
   import Plug.Conn
   alias SukhiFedi.AP.{ActorJson, MediaSerialize, Titled}
-  alias SukhiFedi.Notes.Replies
+  alias SukhiFedi.Notes.{Parts, Replies}
   alias SukhiFedi.Repo
-  alias SukhiFedi.Schema.{Account, Note}
+  alias SukhiFedi.Schema.Account
+  alias SukhiFedi.Views.Note
 
   @public_ns "https://www.w3.org/ns/activitystreams#Public"
 
@@ -44,12 +45,12 @@ defmodule SukhiFedi.Web.NoteController do
     note_id_raw = conn.path_params["note_id"]
     actor_uri = ActorJson.actor_uri(username)
 
-    with {note_id, ""} <- Integer.parse(note_id_raw || ""),
+    with note_id when is_binary(note_id) <- SukhiFedi.Views.Ids.to_uuid(note_id_raw, :note),
          %Account{id: aid} <- SukhiFedi.Accounts.by_local_username(username),
          %Note{} = note <- Repo.get(Note, note_id),
          true <- note.account_id == aid,
          true <- note.visibility == "public" do
-      note = Repo.preload(note, :media)
+      note = Parts.load(note, [:media])
       send_json(conn, 200, note_to_ap(note, actor_uri, username))
     else
       _ -> send_json(conn, 404, %{error: "not found"})
@@ -61,16 +62,14 @@ defmodule SukhiFedi.Web.NoteController do
   def replies(conn, _opts) do
     username = conn.path_params["name"]
     note_id_raw = conn.path_params["note_id"]
-    actor_uri = ActorJson.actor_uri(username)
 
-    with {note_id, ""} <- Integer.parse(note_id_raw || ""),
+    with note_id when is_binary(note_id) <- SukhiFedi.Views.Ids.to_uuid(note_id_raw, :note),
          %Account{id: aid} <- SukhiFedi.Accounts.by_local_username(username),
          %Note{} = note <- Repo.get(Note, note_id),
          true <- note.account_id == aid,
          true <- note.visibility == "public" do
-      note_uri = "#{actor_uri}/notes/#{note.id}"
-      parent_ap_ids = Enum.uniq([note_uri | List.wrap(note.ap_id)])
-      items = Replies.public_reply_uris(parent_ap_ids)
+      note_uri = note.ap_id
+      items = Replies.public_reply_uris([note_uri])
 
       send_json(conn, 200, %{
         "@context" => "https://www.w3.org/ns/activitystreams",
@@ -94,7 +93,7 @@ defmodule SukhiFedi.Web.NoteController do
 
     %{
       "@context" => @context,
-      "id" => "#{actor_uri}/notes/#{n.id}",
+      "id" => n.ap_id,
       "type" => Titled.type(wire.as_article, n.title),
       # 人が読む頁のありか。`id` は機械の識別子なので、別に要る ──
       # 無いと、受け取った側は「元の投稿を見る」の行き先を作れない。
@@ -103,11 +102,11 @@ defmodule SukhiFedi.Web.NoteController do
       "attributedTo" => actor_uri,
       # AP `content` is HTML by contract, so the rendered form goes out.
       "content" => Titled.content(Note.html(n), n.title, handle, actor_uri),
-      "published" => DateTime.to_iso8601(n.created_at),
+      "published" => DateTime.to_iso8601(n.published_at),
       "to" => [@public_ns],
       "cc" => ["#{actor_uri}/followers"],
       # FEP-7458: where the thread under this note can be discovered.
-      "replies" => "#{actor_uri}/notes/#{n.id}/replies",
+      "replies" => "#{n.ap_id}/replies",
       # We let anyone quote our public posts with automatic approval.
       "interactionPolicy" => @quote_policy
     }

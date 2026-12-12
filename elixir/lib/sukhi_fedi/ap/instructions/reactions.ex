@@ -9,7 +9,8 @@ defmodule SukhiFedi.AP.Instructions.Reactions do
 
   alias SukhiFedi.AP.Instructions.{Extract, Resolve}
   alias SukhiFedi.{Notes, Notifications, Repo}
-  alias SukhiFedi.Schema.{Account, Note, Reaction}
+  alias SukhiFedi.Schema.Account
+  alias SukhiFedi.Views.{Note, Reaction}
 
   @doc """
   Inbound `Like` (Mastodon favourite) or `EmojiReact` (Misskey custom
@@ -32,7 +33,7 @@ defmodule SukhiFedi.AP.Instructions.Reactions do
         note_id: note_id,
         emoji: stored_emoji
       })
-      |> Repo.insert(on_conflict: :nothing)
+      |> SukhiFedi.Views.Upsert.put([:account_id, :note_id, :emoji], :nothing)
 
       # Mastodon clients have no `reaction` notification type, so a
       # custom-emoji reaction surfaces as `favourite` — the emoji itself
@@ -41,7 +42,7 @@ defmodule SukhiFedi.AP.Instructions.Reactions do
         account_id: author_id,
         from_account_id: reactor_id,
         note_id: note_id,
-        type: "favourite"
+        kind: "favourite"
       })
     end
 

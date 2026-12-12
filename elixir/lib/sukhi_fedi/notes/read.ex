@@ -11,9 +11,10 @@ defmodule SukhiFedi.Notes.Read do
   import Ecto.Query
 
   alias SukhiFedi.Accounts
-  alias SukhiFedi.Notes.Ids
+  alias SukhiFedi.Notes.{Ids, Parts}
   alias SukhiFedi.Repo
-  alias SukhiFedi.Schema.{Account, ConversationParticipant, Follow, Note}
+  alias SukhiFedi.Schema.Account
+  alias SukhiFedi.Views.{ConversationParticipant, Follow, Note, Poll}
 
   @doc """
   Load a single note by id with the assocs Mastodon Status JSON
@@ -25,10 +26,10 @@ defmodule SukhiFedi.Notes.Read do
   status the caller isn't authorised to see. Without this, any caller
   could read followers-only and direct (DM) notes by guessing the id.
   """
-  @spec get_note(integer() | binary(), integer() | nil) ::
+  @spec get_note(String.t(), String.t() | nil) ::
           {:ok, Note.t()} | {:error, :not_found}
   def get_note(id, viewer_id \\ nil) do
-    case Ids.parse_int(id) do
+    case Ids.parse_id(id) do
       nil ->
         {:error, :not_found}
 
@@ -39,7 +40,7 @@ defmodule SukhiFedi.Notes.Read do
 
           note ->
             if visible_to?(note, viewer_id) do
-              {:ok, Repo.preload(note, [:media, :poll, :reactions, account: &Accounts.by_ids/1]) |> with_refs(viewer_id)}
+              {:ok, note |> Parts.load([:account, :media, :poll, :reactions]) |> with_refs(viewer_id)}
             else
               {:error, :not_found}
             end
@@ -60,7 +61,7 @@ defmodule SukhiFedi.Notes.Read do
   single-status read, thread context, poll reads/votes and the
   favourite/boost/bookmark interactions.
   """
-  @spec visible_to?(Note.t(), integer() | nil) :: boolean()
+  @spec visible_to?(Note.t(), String.t() | nil) :: boolean()
   def visible_to?(%Note{visibility: v} = note, viewer_id) do
     cond do
       v in SukhiFedi.Visibility.public_only() -> true
@@ -86,7 +87,7 @@ defmodule SukhiFedi.Notes.Read do
   endpoint can't enumerate someone's followers-only or direct posts. A
   `nil` viewer (unauthenticated) sees only public/unlisted.
   """
-  @spec scope_profile_statuses(Ecto.Query.t(), integer(), integer() | nil) :: Ecto.Query.t()
+  @spec scope_profile_statuses(Ecto.Query.t(), String.t(), String.t() | nil) :: Ecto.Query.t()
   def scope_profile_statuses(query, account_id, viewer_id) do
     followers_visible? =
       viewer_id == account_id or
@@ -149,7 +150,7 @@ defmodule SukhiFedi.Notes.Read do
 
   Accepts a list or a single note; anything else passes through.
   """
-  @spec with_refs([Note.t()] | Note.t() | any(), integer() | nil) ::
+  @spec with_refs([Note.t()] | Note.t() | any(), String.t() | nil) ::
           [Note.t()] | Note.t() | any()
   def with_refs(notes, viewer_id \\ nil)
 
@@ -189,7 +190,7 @@ defmodule SukhiFedi.Notes.Read do
   defp poll_views_for([], _viewer_id), do: %{}
 
   defp poll_views_for(note_ids, viewer_id) do
-    from(p in SukhiFedi.Schema.Poll, where: p.note_id in ^note_ids, select: {p.note_id, p.id})
+    from(p in Poll, where: p.note_id in ^note_ids, select: {p.note_id, p.id})
     |> Repo.all()
     |> Map.new(fn {note_id, poll_id} ->
       case SukhiFedi.Polls.get_with_results(poll_id, viewer_id) do
@@ -213,56 +214,14 @@ defmodule SukhiFedi.Notes.Read do
     end
   end
 
-  # Resolve each ref URI to its local Note (account preloaded), keyed by
-  # the URI string the caller holds. A ref is either a remote `ap_id` or
-  # one of our synthesized local note URLs (whose row has a NULL `ap_id`),
-  # so match remote refs by `ap_id` and local ones by the id in the URL —
-  # otherwise a reply/quote whose parent is local never resolves.
+  # Resolve each ref URI to the Note here that has it as its AP id (author put on), keyed by
+  # that URI. Every note keeps its AP id, local or remote.
   defp resolve_refs([]), do: %{}
 
   defp resolve_refs(refs) do
-    {local_pairs, remote_uris} =
-      Enum.reduce(refs, {[], []}, fn uri, {locals, remotes} ->
-        case Ids.local_note_id_from_uri(uri) do
-          nil -> {locals, [uri | remotes]}
-          id -> {[{id, uri} | locals], remotes}
-        end
-      end)
-
-    remote_map =
-      if remote_uris == [] do
-        %{}
-      else
-        from(n in Note, where: n.ap_id in ^remote_uris)
-        |> Repo.all()
-        |> Repo.preload(account: &Accounts.by_ids/1)
-        |> Map.new(fn n -> {n.ap_id, n} end)
-      end
-
-    local_ids = Enum.map(local_pairs, fn {id, _uri} -> id end)
-
-    local_rows =
-      if local_ids == [] do
-        %{}
-      else
-        from(n in Note, where: n.id in ^local_ids)
-        |> Repo.all()
-        |> Repo.preload(account: &Accounts.by_ids/1)
-        |> Map.new(fn n -> {n.id, n} end)
-      end
-
-    # Re-key the local rows by the synthesized URL the caller looks up with;
-    # drop any whose note id no longer exists (e.g. deleted parent).
-    local_map =
-      local_pairs
-      |> Enum.flat_map(fn {id, uri} ->
-        case Map.get(local_rows, id) do
-          nil -> []
-          n -> [{uri, n}]
-        end
-      end)
-      |> Map.new()
-
-    Map.merge(remote_map, local_map)
+    from(n in Note, where: n.ap_id in ^refs)
+    |> Repo.all()
+    |> Parts.load([:account])
+    |> Map.new(fn n -> {n.ap_id, n} end)
   end
 end

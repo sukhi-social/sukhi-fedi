@@ -6,13 +6,17 @@ defmodule SukhiDelivery.Application do
 
   @impl true
   def start(_type, _args) do
+    SukhiDelivery.Store.check!()
+
+    # The queue connection, its tables, then Oban: the relay below
+    # enqueues as soon as it starts, so the queue has to be there first.
     children =
       [
         SukhiDelivery.PromEx,
         SukhiDelivery.Repo,
         SukhiDelivery.Cache.Ets,
         # Pull Federation counters, folded into pull_stats in batches.
-        {SukhiShared.PullStats, repo: SukhiDelivery.Repo},
+        {SukhiShared.PullStats, repo: SukhiDelivery.QueueRepo},
         # Outbound HTTP pool for remote inbox POSTs. Tune via
         # `sukhi_delivery_pool_utilization` (stays near 1.0 → scale up).
         # Sizing comes from `:finch_pool` (see runtime.exs).
@@ -22,8 +26,6 @@ defmodule SukhiDelivery.Application do
            default: Application.get_env(:sukhi_delivery, :finch_pool, size: 50, count: 4)
          }}
       ] ++
-        # The queue connection, its tables, then Oban: the relay below
-        # enqueues as soon as it starts, so the queue has to be there first.
         SukhiDelivery.Queue.children() ++
         [
           # Outbox relay: turns `outbox` rows (written by the

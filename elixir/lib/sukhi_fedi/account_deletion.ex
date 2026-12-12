@@ -22,8 +22,11 @@ defmodule SukhiFedi.AccountDeletion do
   self-cleanup uses, so every `Delete(Note)` federates — and last one
   actor `Delete`, enqueued with the "finished" mark in one transaction.
 
-  Follow rows are kept on purpose: the actor `Delete` is fanned out to
-  the followers' inboxes *after* this runs, and reads them.
+  Follow records are kept on purpose: the actor `Delete` is fanned out to
+  the followers' inboxes *after* this runs, and reads them. Once it is
+  queued for every inbox, the delivery node asks the store to erase what the
+  account made (`SukhiShared.Store.erase_account/1`); its name record stays
+  as a tombstone.
   """
 
   import SukhiShared.Uuid, only: [is_uuid: 1]
@@ -33,7 +36,8 @@ defmodule SukhiFedi.AccountDeletion do
   alias SukhiFedi.Accounts
   alias SukhiFedi.{AccountRepo, Mailer, Outbox, Repo}
   alias SukhiFedi.Notes.Create
-  alias SukhiFedi.Schema.{Account, AccountDeletion, Note}
+  alias SukhiFedi.Schema.{Account, AccountDeletion}
+  alias SukhiFedi.Views.Note
 
   @grace_seconds 86_400
   @batch 50
@@ -166,15 +170,15 @@ defmodule SukhiFedi.AccountDeletion do
   ]
 
   @kept_rows [
-    SukhiFedi.Schema.PushSubscription,
-    SukhiFedi.Schema.PinnedNote,
-    SukhiFedi.Schema.Bookmark,
-    SukhiFedi.Schema.Mute,
-    SukhiFedi.Schema.Block,
-    SukhiFedi.Schema.NoteDraft,
-    SukhiFedi.Schema.ScheduledStatus,
-    SukhiFedi.Schema.Marker,
-    SukhiFedi.Schema.Notification
+    SukhiFedi.Views.PushSubscription,
+    SukhiFedi.Views.Pin,
+    SukhiFedi.Views.Bookmark,
+    SukhiFedi.Views.Mute,
+    SukhiFedi.Views.Block,
+    SukhiFedi.Views.Draft,
+    SukhiFedi.Views.Scheduled,
+    SukhiFedi.Views.Marker,
+    SukhiFedi.Views.Notification
   ]
 
   defp clear_kept_rows(account_id), do: delete_rows(Repo, @kept_rows, account_id)

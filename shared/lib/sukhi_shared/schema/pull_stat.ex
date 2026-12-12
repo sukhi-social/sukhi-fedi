@@ -6,6 +6,7 @@ defmodule SukhiShared.Schema.PullStat do
 
   use Ecto.Schema
 
+  @primary_key {:id, Ecto.UUID, autogenerate: [version: 7, precision: :monotonic]}
   schema "pull_stats" do
     field(:bucket, :naive_datetime_usec)
     field(:kind, :string)

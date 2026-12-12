@@ -32,13 +32,13 @@ defmodule SukhiDelivery.PullFederation.NotifyWorker do
     max_attempts: 6,
     unique: [period: 30, keys: [:host], states: [:available, :scheduled]]
 
-  alias SukhiDelivery.Schema.{Follow, PullLog, PullPeer}
+  alias SukhiDelivery.Schema.PullPeer
   import Ecto.Query
 
   alias SukhiDelivery.Accounts
   alias SukhiDelivery.Delivery.Worker
   alias SukhiDelivery.PullFederation.{Fallback, Peers}
-  alias SukhiDelivery.Repo
+  alias SukhiDelivery.QueueRepo
   alias SukhiShared.{PeerCapabilities, PullStats}
 
   @max_snooze 300
@@ -122,7 +122,7 @@ defmodule SukhiDelivery.PullFederation.NotifyWorker do
   defp endpoint(host) do
     case Application.get_env(:sukhi_delivery, :pull_notify_endpoint) do
       fun when is_function(fun, 1) -> fun.(host)
-      _ -> with %{notify: url} <- PeerCapabilities.endpoints(Repo, host), do: url
+      _ -> with %{notify: url} <- PeerCapabilities.endpoints(QueueRepo, host), do: url
     end
   end
 
@@ -132,13 +132,7 @@ defmodule SukhiDelivery.PullFederation.NotifyWorker do
   defp heads(host, through) do
     domain = SukhiDelivery.Config.domain!()
 
-    newest =
-      from(l in PullLog,
-        where: l.id > ^through,
-        group_by: l.account_id,
-        select: %{account_id: l.account_id, seq: max(l.seq), max_id: max(l.id)}
-      )
-      |> Repo.all()
+    newest = SukhiDelivery.Store.pull_heads_after(through)
 
     followed = followed_from(String.downcase(host), Enum.map(newest, & &1.account_id))
     usernames = Accounts.usernames(MapSet.to_list(followed))
@@ -152,17 +146,14 @@ defmodule SukhiDelivery.PullFederation.NotifyWorker do
   defp followed_from(_host, []), do: MapSet.new()
 
   defp followed_from(host, account_ids) do
-    from(f in Follow,
-      where: f.followee_id in ^account_ids and f.state == "accepted",
-      select: {f.followee_id, f.follower_uri}
-    )
-    |> Repo.all()
-    |> Enum.filter(fn {_, uri} -> PeerCapabilities.host_of(uri) == host end)
-    |> MapSet.new(fn {id, _} -> id end)
+    account_ids
+    |> SukhiDelivery.Store.followers()
+    |> Enum.filter(&(PeerCapabilities.host_of(&1.actor_uri) == host))
+    |> MapSet.new(& &1.account_id)
   end
 
   defp notified_through(host) do
-    Repo.one(from(p in PullPeer, where: p.host == ^host, select: p.notified_through)) || 0
+    QueueRepo.one(from(p in PullPeer, where: p.host == ^host, select: p.notified_through))
   end
 
   defp mark_ok(host, through), do: Peers.ok(host, through)

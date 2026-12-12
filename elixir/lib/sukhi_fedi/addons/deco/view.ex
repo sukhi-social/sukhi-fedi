@@ -14,7 +14,8 @@ defmodule SukhiFedi.Addons.Deco.View do
   """
 
   alias SukhiFedi.Accounts
-  alias SukhiFedi.Schema.{Account, Deco}
+  alias SukhiFedi.Schema.Account
+  alias SukhiFedi.Views.Deco
 
   @doc "板一枚の形。`post_count` は呼び出し側が数えて渡す。"
   def deco(%Deco{} = d, post_count) do
@@ -26,13 +27,13 @@ defmodule SukhiFedi.Addons.Deco.View do
       description: d.description,
       description_i18n: d.description_i18n || %{},
       local_only: d.local_only || false,
-      has_actor: d.has_actor,
+      has_actor: not is_nil(d.actor_id),
       kind: d.kind || "thread",
       topic: d.topic,
       topic_by: topic_by(d),
       topic_at: d.topic_at,
       post_count: post_count,
-      created_at: d.created_at
+      created_at: d.registered_at
     }
   end
 

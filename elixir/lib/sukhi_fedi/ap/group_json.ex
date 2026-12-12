@@ -6,11 +6,11 @@ defmodule SukhiFedi.AP.GroupJson do
   デコには「フォロー中」「非公開」「移行」のような個人固有の概念が
   無いので、それらは持たせない。
 
-  段階の最初(actor が引ける・webfinger で見つかる)だけをここで持つ。
-  Follow の受理・followers/outbox の中身・Announce 中継はまだ先。
+  名前と説明は板の記録から、鍵は板の actor(`accounts` の Group の行)から。
   """
 
-  alias SukhiFedi.Schema.Deco
+  alias SukhiFedi.Schema.Account
+  alias SukhiFedi.Views.Deco
 
   @doc "デコの Group actor URI。preferredUsername は `{slug}-deco`。"
   @spec actor_uri(Deco.t() | String.t()) :: String.t()
@@ -36,8 +36,8 @@ defmodule SukhiFedi.AP.GroupJson do
   def deco_username(%Deco{slug: slug}), do: deco_username(slug)
   def deco_username(slug) when is_binary(slug), do: "#{slug}-deco"
 
-  @spec build_group(Deco.t()) :: map()
-  def build_group(%Deco{} = deco) do
+  @spec build_group(Deco.t(), Account.t()) :: map()
+  def build_group(%Deco{} = deco, %Account{} = actor) do
     domain = SukhiFedi.Config.domain!()
     actor_uri = actor_uri(deco)
 
@@ -67,10 +67,10 @@ defmodule SukhiFedi.AP.GroupJson do
       "publicKey" => %{
         "id" => SukhiShared.Keys.main_key_id(actor_uri),
         "owner" => actor_uri,
-        "publicKeyPem" => deco.public_key_pem || ""
+        "publicKeyPem" => actor.public_key_pem || ""
       }
     }
-    |> maybe_put_assertion_method(deco, actor_uri)
+    |> maybe_put_assertion_method(actor, actor_uri)
     |> maybe_put_lang_map("nameMap", deco.name, deco.name_i18n)
     |> maybe_put_lang_map("summaryMap", deco.description, deco.description_i18n)
   end
@@ -90,7 +90,7 @@ defmodule SukhiFedi.AP.GroupJson do
     Map.put(map, key, Map.put(i18n, primary_lang, primary || ""))
   end
 
-  defp maybe_put_assertion_method(map, %Deco{ed25519_public_multibase: mb}, actor_uri)
+  defp maybe_put_assertion_method(map, %Account{ed25519_public_multibase: mb}, actor_uri)
        when is_binary(mb) and mb != "" do
     Map.put(map, "assertionMethod", [
       %{
@@ -102,5 +102,5 @@ defmodule SukhiFedi.AP.GroupJson do
     ])
   end
 
-  defp maybe_put_assertion_method(map, _deco, _actor_uri), do: map
+  defp maybe_put_assertion_method(map, _actor, _actor_uri), do: map
 end

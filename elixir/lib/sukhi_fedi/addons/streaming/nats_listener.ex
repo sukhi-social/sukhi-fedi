@@ -174,7 +174,7 @@ defmodule SukhiFedi.Addons.Streaming.NatsListener do
     domain = SukhiFedi.Config.domain!()
 
     SukhiFedi.Repo.all(
-      from(f in SukhiFedi.Schema.Follow,
+      from(f in SukhiFedi.Views.Follow,
         where: f.followee_id == ^account_id and f.state == "accepted",
         where: fragment("? LIKE ?", f.follower_uri, ^"https://#{domain}%"),
         select: f.follower_uri

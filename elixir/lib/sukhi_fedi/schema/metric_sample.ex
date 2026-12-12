@@ -8,6 +8,8 @@ defmodule SukhiFedi.Schema.MetricSample do
   offline analysis (Julia) wants. See `SukhiFedi.Metrics`.
   """
 
+  @primary_key {:id, Ecto.UUID, autogenerate: [version: 7, precision: :monotonic]}
+
   schema "metric_samples" do
     field(:sampled_at, :utc_datetime_usec)
 

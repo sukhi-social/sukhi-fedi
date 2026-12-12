@@ -22,13 +22,13 @@ defmodule SukhiDelivery.Delivery.WorkerTest do
 
       inbox_url = "http://localhost:#{bypass.port}/inbox"
 
-      # Integration test expects the docker-compose.test.yml stack: DB
-      # seeded with an account whose username matches the object_id's
-      # actor, with a private key. Without a key, signing falls through to
-      # `:skip` and the POST goes out unsigned — the assertion above will
-      # fail in that mode.
+      # Integration test expects the combined stack, with a local account named
+      # as in the actor URI, with a private key. Without a key, signing falls
+      # through to `:skip` and the POST goes out unsigned — the assertion above
+      # will fail in that mode.
       args = %{
-        "object_id" => 1,
+        "raw_json" => %{"type" => "Create"},
+        "actor_uri" => "https://localhost/users/alice",
         "inbox_url" => inbox_url
       }
 

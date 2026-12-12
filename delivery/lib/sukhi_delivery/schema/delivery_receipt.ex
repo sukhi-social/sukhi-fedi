@@ -7,6 +7,7 @@ defmodule SukhiDelivery.Schema.DeliveryReceipt do
   use Ecto.Schema
   import Ecto.Changeset
 
+  @primary_key {:id, Ecto.UUID, autogenerate: [version: 7, precision: :monotonic]}
   schema "delivery_receipts" do
     field :activity_id, :string
     field :inbox_url, :string

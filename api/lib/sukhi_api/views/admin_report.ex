@@ -21,7 +21,7 @@ defmodule SukhiApi.Views.AdminReport do
       note: render_note_ref(Map.get(report, :note)),
       resolved_at: Timestamp.iso8601(Map.get(report, :resolved_at)),
       resolved_by: report |> Map.get(:resolved_by) |> AdminAccount.render(),
-      created_at: Timestamp.iso8601(Map.get(report, :inserted_at))
+      created_at: Timestamp.iso8601(Map.get(report, :registered_at))
     }
   end
 

@@ -20,8 +20,10 @@ defmodule SukhiFedi.Addons.WebPush do
   use SukhiFedi.Addon, id: :web_push
 
   import Ecto.Query
+  alias Ecto.Multi
   alias SukhiFedi.{Accounts, AccountRepo, Repo}
-  alias SukhiFedi.Schema.{Account, Notification, PushSubscription}
+  alias SukhiFedi.Schema.Account
+  alias SukhiFedi.Views.{Notification, PushSubscription}
 
   require Logger
 
@@ -45,18 +47,30 @@ defmodule SukhiFedi.Addons.WebPush do
 
   # ── Subscriptions ───────────────────────────────────────────────────────
 
+  # A device is one endpoint, held by the account that last subscribed it: its keys are replaced
+  # in place, and a device that moved to another account leaves the old one.
   def subscribe(account_id, endpoint, p256dh_key, auth_key, alerts \\ %{}) do
-    %PushSubscription{
+    mine = Repo.get_by(PushSubscription, endpoint: endpoint, account_id: account_id)
+
+    attrs = %{
       account_id: account_id,
       endpoint: endpoint,
       p256dh_key: p256dh_key,
       auth_key: auth_key,
       alerts: alerts
     }
-    |> Repo.insert(
-      on_conflict: {:replace, [:account_id, :p256dh_key, :auth_key, :alerts, :updated_at]},
-      conflict_target: :endpoint
+
+    Multi.new()
+    |> Multi.delete_all(
+      :moved,
+      from(p in PushSubscription, where: p.endpoint == ^endpoint and p.account_id != ^account_id)
     )
+    |> Multi.insert_or_update(:sub, PushSubscription.changeset(mine || %PushSubscription{}, attrs))
+    |> Repo.transaction()
+    |> case do
+      {:ok, %{sub: sub}} -> {:ok, sub}
+      {:error, _step, reason, _done} -> {:error, reason}
+    end
   end
 
   def unsubscribe(endpoint) do
@@ -137,7 +151,7 @@ defmodule SukhiFedi.Addons.WebPush do
   """
   @spec notify(Notification.t()) :: :ok
   def notify(%Notification{} = notif) do
-    if configured?() and interruptible_tier?(notif.type) do
+    if configured?() and interruptible_tier?(notif.kind) do
       do_notify(notif)
     end
 
@@ -189,7 +203,7 @@ defmodule SukhiFedi.Addons.WebPush do
     payload = payload_for(notif)
 
     for row <- rows,
-        deliverable?(notif.type, row.alerts || %{}, %{quiet_until: row.quiet_until, now: now}) do
+        deliverable?(notif.kind, row.alerts || %{}, %{quiet_until: row.quiet_until, now: now}) do
       enqueue(row, payload, topic_for(row, notif))
     end
   end
@@ -218,7 +232,7 @@ defmodule SukhiFedi.Addons.WebPush do
   def topic_for(row, %Notification{} = notif) do
     # Collapse per (sender, kind): a burst from one person folds into one
     # knock, while a follow request from someone else still gets its own.
-    key = "#{notif.type}:#{notif.from_account_id}"
+    key = "#{notif.kind}:#{notif.from_account_id}"
 
     :hmac
     |> :crypto.mac(:sha256, row.auth_key || "", key)
@@ -243,7 +257,7 @@ defmodule SukhiFedi.Addons.WebPush do
   def payload_for(%Notification{} = notif) do
     %{
       notification_id: notif.id,
-      notification_type: notif.type,
+      notification_type: notif.kind,
       # Who, by handle — no display name, no avatar, no body.
       from: from_acct(notif.from_account_id),
       note_id: notif.note_id

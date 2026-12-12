@@ -10,10 +10,6 @@ defmodule SukhiDelivery.Delivery.FollowersSync do
   drives the enqueue of a follow-up Oban job.
   """
 
-  import Ecto.Query
-  alias SukhiDelivery.Repo
-  alias SukhiDelivery.Schema.Follow
-
   @doc """
   Extract the authoritative item list from a fetched collection body. Only an
   inline `items`/`orderedItems` list counts: a paginated collection keeps its
@@ -41,12 +37,10 @@ defmodule SukhiDelivery.Delivery.FollowersSync do
 
     if account do
       follower_uris =
-        from(f in Follow,
-          where: f.followee_id == ^account.id and f.state == "accepted",
-          select: f.follower_uri,
-          order_by: f.follower_uri
-        )
-        |> Repo.all()
+        [account.id]
+        |> SukhiDelivery.Store.followers()
+        |> Enum.map(& &1.actor_uri)
+        |> Enum.sort()
 
       :crypto.hash(:sha256, Enum.join(follower_uris, "\n"))
       |> Base.encode16(case: :lower)
@@ -96,22 +90,14 @@ defmodule SukhiDelivery.Delivery.FollowersSync do
     sender = SukhiDelivery.Accounts.by_actor_uri(sender_actor_uri)
 
     if sender do
-      local_follows =
-        from(f in Follow,
-          where:
-            f.followee_id == ^sender.id and f.state == "accepted" and
-              like(f.follower_uri, ^(local_prefix <> "%")),
-          select: %{id: f.id, follower_uri: f.follower_uri}
-        )
-        |> Repo.all()
-
       stale_ids =
-        for %{id: id, follower_uri: uri} <- local_follows,
+        for %{follow_id: id, actor_uri: uri} <- SukhiDelivery.Store.followers([sender.id]),
+            String.starts_with?(uri, local_prefix),
             uri not in collection_items,
             do: id
 
       unless stale_ids == [] do
-        from(f in Follow, where: f.id in ^stale_ids) |> Repo.delete_all()
+        SukhiDelivery.Store.forget_follows(stale_ids)
       end
     end
 

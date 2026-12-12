@@ -17,13 +17,9 @@ defmodule SukhiDelivery.Push.Worker do
 
   use Oban.Worker, queue: :push, max_attempts: 5
 
-  alias SukhiDelivery.Schema.PushSubscription
-  alias SukhiDelivery.Repo
   alias WebPush.Subscription
 
   require Logger
-
-  import Ecto.Query
 
   @impl Oban.Worker
   def perform(%Oban.Job{args: args}) do
@@ -72,15 +68,9 @@ defmodule SukhiDelivery.Push.Worker do
     end
   end
 
-  defp forget(subscription_id) when is_integer(subscription_id) do
-    {n, _} =
-      Repo.delete_all(
-        from p in PushSubscription,
-          where: p.id == ^subscription_id
-      )
-
-    if n > 0, do: Logger.info("[push] dropped a revoked subscription")
-    :ok
+  defp forget(subscription_id) when is_binary(subscription_id) do
+    :ok = SukhiDelivery.Store.forget_push_subscription(subscription_id)
+    Logger.info("[push] forgot a revoked subscription")
   end
 
   defp forget(_), do: :ok

@@ -39,7 +39,7 @@ defmodule SukhiFedi.DeliveryStatus do
 
   import SukhiShared.Uuid, only: [is_uuid: 1]
 
-  alias SukhiFedi.Schema.Note
+  alias SukhiFedi.Views.Note
   import Ecto.Query
 
   alias SukhiFedi.AccountRepo
@@ -70,7 +70,7 @@ defmodule SukhiFedi.DeliveryStatus do
   older than the window are left out, so the result can be handed straight
   to a renderer: a missing key means "show nothing".
   """
-  @spec for_own_notes(integer() | nil, [integer()], DateTime.t()) :: %{integer() => map()}
+  @spec for_own_notes(String.t() | nil, [String.t()], DateTime.t()) :: %{String.t() => map()}
   def for_own_notes(account_id, note_ids, now \\ DateTime.utc_now())
   def for_own_notes(nil, _note_ids, _now), do: %{}
   def for_own_notes(_account_id, [], _now), do: %{}
@@ -82,7 +82,7 @@ defmodule SukhiFedi.DeliveryStatus do
       from(n in Note,
         where:
           n.id in ^note_ids and n.account_id == ^account_id and not is_nil(n.ap_id) and
-            n.created_at > ^since,
+            n.registered_at > ^since,
         select: {n.id, n.ap_id}
       )
       |> Repo.all()
@@ -99,7 +99,7 @@ defmodule SukhiFedi.DeliveryStatus do
   for notes the caller has just deleted for their owner; it does not check
   ownership, which `Notes.delete_note/2` already did.
   """
-  @spec for_deleted_notes([integer()]) :: %{integer() => map()}
+  @spec for_deleted_notes([String.t()]) :: %{String.t() => map()}
   def for_deleted_notes([]), do: %{}
 
   def for_deleted_notes(note_ids) do
@@ -111,7 +111,7 @@ defmodule SukhiFedi.DeliveryStatus do
         select: {o.aggregate_id, fragment("?->>'ap_id'", o.payload)}
       )
       |> AccountRepo.all()
-      |> Map.new(fn {aggregate_id, ap_id} -> {String.to_integer(aggregate_id), ap_id} end)
+      |> Map.new()
 
     activity_ids =
       for {id, ap_id} <- ap_ids, is_binary(ap_id), into: %{}, do: {id, ap_id <> "#delete"}
@@ -216,9 +216,7 @@ defmodule SukhiFedi.DeliveryStatus do
       select: {o.aggregate_id, type(o.id, Ecto.UUID), o.status}
     )
     |> AccountRepo.all()
-    |> Map.new(fn {aggregate_id, id, status} ->
-      {String.to_integer(aggregate_id), {id, status}}
-    end)
+    |> Map.new(fn {aggregate_id, id, status} -> {aggregate_id, {id, status}} end)
   end
 
   # outbox row id => %{oban_state => jobs} for its dispatch job.

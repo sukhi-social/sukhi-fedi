@@ -15,7 +15,8 @@ defmodule SukhiFedi.Integration.AccountMigrationTest do
   import Ecto.Query
 
   alias SukhiFedi.AP.Instructions.Migrations
-  alias SukhiFedi.Schema.{Account, Follow, OutboxEvent}
+  alias SukhiFedi.Schema.{Account, OutboxEvent}
+  alias SukhiFedi.Views.Follow
 
   @old_uri "https://old.example/users/mover"
   @new_uri "https://new.example/users/mover"
@@ -147,7 +148,7 @@ defmodule SukhiFedi.Integration.AccountMigrationTest do
 
   defp create_follow!(%Account{} = follower, followee_id, state) do
     %Follow{follower_uri: alice_uri(follower), followee_id: followee_id, state: state}
-    |> Repo.insert!()
+    |> insert_view!()
   end
 
   defp alice_uri(%Account{username: u}), do: "https://#{SukhiFedi.Config.domain!()}/users/#{u}"

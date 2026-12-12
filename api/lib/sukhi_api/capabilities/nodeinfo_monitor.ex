@@ -63,8 +63,7 @@ defmodule SukhiApi.Capabilities.NodeinfoMonitor do
 
   def show(req) do
     with %{"id" => id} <- req[:path_params] || %{},
-         {:ok, iid} <- parse_int(id),
-         {:ok, mi} when not is_nil(mi) <- GatewayRpc.run(@gateway_mod, :get, [iid]) do
+         {:ok, mi} when not is_nil(mi) <- GatewayRpc.run(@gateway_mod, :get, [id]) do
       ok(200, summarize(mi))
     else
       {:ok, nil} -> err(404, %{error: "not_found"})
@@ -75,11 +74,9 @@ defmodule SukhiApi.Capabilities.NodeinfoMonitor do
 
   def deactivate(req) do
     with %{"id" => id} <- req[:path_params] || %{},
-         {:ok, iid} <- parse_int(id),
-         {:ok, _} <- GatewayRpc.run(@gateway_mod, :deactivate, [iid]) do
+         {:ok, _} <- GatewayRpc.run(@gateway_mod, :deactivate, [id]) do
       ok(204, nil)
     else
-      {:error, :bad_int} -> err(400, %{error: "invalid_id"})
       {:error, :not_found} -> err(404, %{error: "not_found"})
       {:error, reason} -> err(422, %{error: inspect(reason)})
       {:unavailable, why} -> err(503, GatewayRpc.unavailable_body(why))
@@ -105,21 +102,12 @@ defmodule SukhiApi.Capabilities.NodeinfoMonitor do
     end
   end
 
-  defp parse_int(s) when is_binary(s) do
-    case Integer.parse(s) do
-      {i, ""} -> {:ok, i}
-      _ -> {:error, :bad_int}
-    end
-  end
-
-  defp parse_int(_), do: {:error, :bad_int}
-
   defp summarize(%{} = mi) do
     %{
       id: Map.get(mi, :id),
       domain: Map.get(mi, :domain),
       last_polled_at: Map.get(mi, :last_polled_at),
-      last_version: Map.get(mi, :last_version),
+      last_version: Map.get(mi, :version),
       software_name: Map.get(mi, :software_name),
       consecutive_failures: Map.get(mi, :consecutive_failures),
       inactive: Map.get(mi, :inactive)
