@@ -38,8 +38,7 @@ defmodule SukhiFedi.AP.Instructions.DMs do
         dm_parent_conversation(Extract.extract_uri(object["inReplyTo"])) ||
           object["context"] || object["conversation"] || object["id"]
 
-      domain = SukhiFedi.Config.domain!()
-      local_recipients = Enum.filter(to_list, &String.contains?(&1, domain))
+      local_recipients = Enum.filter(to_list, &Extract.own_host?/1)
 
       # The note belongs to the sender, not the recipient. Resolve (and,
       # on first contact, ingest) the sender's account once: it authors
@@ -71,11 +70,10 @@ defmodule SukhiFedi.AP.Instructions.DMs do
   defp dm_parent_conversation(_), do: nil
 
   defp record_participant(conversation_ap_id, actor_uri) when is_binary(conversation_ap_id) do
-    domain = SukhiFedi.Config.domain!()
     username = Extract.actor_username(actor_uri)
 
     account =
-      if String.contains?(actor_uri, domain),
+      if Extract.own_host?(actor_uri),
         do: SukhiFedi.Accounts.by_local_username(username),
         else: nil
 

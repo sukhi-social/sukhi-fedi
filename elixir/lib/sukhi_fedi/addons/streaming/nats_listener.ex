@@ -148,15 +148,12 @@ defmodule SukhiFedi.Addons.Streaming.NatsListener do
     :exit, _ -> :ok
   end
 
-  defp local_actor?(actor_id) do
-    domain = SukhiFedi.Config.domain!()
-    String.starts_with?(actor_id, "https://#{domain}")
-  end
+  defp local_actor?(actor_id), do: SukhiFedi.AP.Instructions.Extract.own_host?(actor_id)
 
   defp extract_account_id(actor_id) do
     domain = SukhiFedi.Config.domain!()
 
-    case Regex.run(~r|https://#{Regex.escape(domain)}/users/(.+)|, actor_id) do
+    case Regex.run(~r|\Ahttps://#{Regex.escape(domain)}/users/(.+)|, actor_id) do
       [_, username] ->
         # 同名のリモートアカウントが居るので、username だけで引くと複数行になる。
         case SukhiFedi.Accounts.by_local_username(username) do

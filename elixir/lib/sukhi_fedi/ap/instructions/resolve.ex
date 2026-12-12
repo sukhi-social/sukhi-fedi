@@ -17,10 +17,8 @@ defmodule SukhiFedi.AP.Instructions.Resolve do
   are matched by username.
   """
   def resolve_or_ingest_actor(actor_uri) do
-    domain = SukhiFedi.Config.domain!()
-
     cond do
-      String.contains?(actor_uri, domain) ->
+      Extract.own_host?(actor_uri) ->
         username =
           Extract.actor_username(actor_uri)
 
@@ -81,6 +79,6 @@ defmodule SukhiFedi.AP.Instructions.Resolve do
 
   # The name in a local actor URI, or `nil` when the URI is not one of ours.
   defp local_username(uri) do
-    if String.contains?(uri, SukhiFedi.Config.domain!()), do: Extract.actor_username(uri)
+    if Extract.own_host?(uri), do: Extract.actor_username(uri)
   end
 end

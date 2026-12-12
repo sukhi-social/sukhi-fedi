@@ -17,11 +17,10 @@ defmodule SukhiFedi.AP.Instructions.Pins do
         "target" => target_uri
       })
       when is_binary(actor_uri) and is_binary(note_uri) and is_binary(target_uri) do
-    domain = SukhiFedi.Config.domain!()
     username = Extract.actor_username(actor_uri)
 
     account =
-      if String.contains?(actor_uri, domain),
+      if Extract.own_host?(actor_uri),
         do: SukhiFedi.Accounts.by_local_username(username),
         else: nil
 
@@ -38,11 +37,10 @@ defmodule SukhiFedi.AP.Instructions.Pins do
         "target" => target_uri
       })
       when is_binary(actor_uri) and is_binary(note_uri) and is_binary(target_uri) do
-    domain = SukhiFedi.Config.domain!()
     username = Extract.actor_username(actor_uri)
 
     account =
-      if String.contains?(actor_uri, domain),
+      if Extract.own_host?(actor_uri),
         do: SukhiFedi.Accounts.by_local_username(username),
         else: nil
 
