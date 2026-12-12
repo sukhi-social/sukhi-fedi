@@ -20,7 +20,8 @@ defmodule SukhiDelivery.Outbox.Handlers.Notes do
       maybe_put_quote: 2,
       maybe_put_quote_authorization: 2,
       maybe_put_sensitive: 2,
-      maybe_put_titled: 2
+      maybe_put_titled: 2,
+      maybe_put_visibility: 2
     ]
 
   import SukhiDelivery.Outbox.Recipients,
@@ -70,7 +71,7 @@ defmodule SukhiDelivery.Outbox.Handlers.Notes do
             else: []
 
         recipients =
-          (follower_push ++ relay_inboxes() ++ reply_inbox ++ mention_inboxes ++ group_inbox)
+          (follower_push ++ relays_for(p) ++ reply_inbox ++ mention_inboxes ++ group_inbox)
           |> Enum.uniq()
 
         pull_hosts = pull_hosts -- Enum.map(recipients, &SukhiShared.PeerCapabilities.host_of/1)
@@ -88,6 +89,7 @@ defmodule SukhiDelivery.Outbox.Handlers.Notes do
             activityId: activity_id,
             inReplyToId: p["in_reply_to_ap_id"]
           }
+          |> maybe_put_visibility(p["visibility"])
           |> maybe_put_misskey_content(p["misskey_content"])
           |> maybe_put_quote(p["quote_of_ap_id"])
           |> maybe_put_attachments(p["media"])
@@ -123,7 +125,7 @@ defmodule SukhiDelivery.Outbox.Handlers.Notes do
       %{actor_uri: actor_uri} ->
         recipients =
           (followers_inboxes(actor_uri) ++
-             relay_inboxes() ++ group_update_inboxes(p["audience_cc"], p["audience"]))
+             relays_for(p) ++ group_update_inboxes(p["audience_cc"], p["audience"]))
           |> Enum.uniq()
 
         ap_id = p["ap_id"] || note_ap_id(actor_uri, p["note_id"])
@@ -139,6 +141,7 @@ defmodule SukhiDelivery.Outbox.Handlers.Notes do
             published: p["published"],
             inReplyToId: p["in_reply_to_ap_id"]
           }
+          |> maybe_put_visibility(p["visibility"])
           |> maybe_put_misskey_content(p["misskey_content"])
           |> maybe_put_quote(p["quote_of_ap_id"])
           |> maybe_put_quote_authorization(p["quote_authorization_ap_id"])
@@ -156,6 +159,15 @@ defmodule SukhiDelivery.Outbox.Handlers.Notes do
   end
 
   def updated(_), do: :missing_account
+
+  # Relays rebroadcast to everyone, so only a public note goes to them.
+  # Unlisted is kept off public timelines and followers-only is for
+  # followers, and a relay would undo both. A payload queued before
+  # `visibility` was carried has none; those notes were all sent as
+  # public, so they keep going to relays.
+  @doc false
+  def relays_for(%{"visibility" => v}) when v not in [nil, "public"], do: []
+  def relays_for(_), do: relay_inboxes()
 
   defp group_update_inboxes(true, audience), do: List.wrap(inbox_for_actor_uri(audience))
   defp group_update_inboxes(_, _), do: []

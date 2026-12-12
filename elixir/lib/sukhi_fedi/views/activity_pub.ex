@@ -29,6 +29,7 @@ defmodule SukhiFedi.Views.ActivityPub do
     "pin",
     "block",
     "mute",
+    "user-domain-block",
     "account-note",
     "list",
     "list-member",

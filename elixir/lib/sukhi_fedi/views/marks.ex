@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# What a person marks for themself: bookmarks, pins, blocks, mutes and private notes on others.
+# What a person marks for themself: bookmarks, pins, blocks, mutes, hidden hosts and private notes on others.
 # Each is the marker's (`hosi_owner`), so closing their account erases it. Each has attributes of
 # its own type: a rule belongs to the attribute, and "one per pair" must not reach other records.
 
@@ -118,6 +118,38 @@ defmodule SukhiFedi.Views.Mute do
     |> validate_required([:account_id, :target_id])
     |> SukhiFedi.Views.Ids.put_new_id(:registered_at)
     |> unique_constraint([:account_id, :target_id], name: "mutes_account_target_index")
+  end
+end
+
+defmodule SukhiFedi.Views.UserDomainBlock do
+  @moduledoc """
+  One actor hides a whole host from themself (Mastodon `/api/v1/domain_blocks`). It is theirs
+  only. The server-wide block is a `SukhiFedi.Views.Server`'s `block_severity`, which only an
+  admin sets, and the two never share a record.
+  """
+  use Ecto.Schema
+  use Ecto.Hosi.View
+  import Ecto.Changeset
+
+  hosi_where(type: "user-domain-block")
+  hosi_owner(:account_id)
+  hosi_ref(:account_id, on_delete: :keep)
+  hosi_final([:account_id, :domain])
+  hosi_unique([:account_id, :domain], name: "user_domain_blocks_account_domain_index")
+
+  @primary_key {:id, Ecto.Hosi.UUIDv7, read_after_writes: true}
+  schema "user_domain_blocks" do
+    hosi_attributes(SukhiFedi.Views.ActivityPub, type: :type, registered_at: :registered_at)
+    field :account_id, Ecto.Hosi.UUIDv7, source: :"user-domain-block/by"
+    field :domain, :string, source: :"user-domain-block/domain"
+  end
+
+  def changeset(block, attrs) do
+    block
+    |> cast(attrs, [:account_id, :domain])
+    |> validate_required([:account_id, :domain])
+    |> SukhiFedi.Views.Ids.put_new_id(:registered_at)
+    |> unique_constraint([:account_id, :domain], name: "user_domain_blocks_account_domain_index")
   end
 end
 

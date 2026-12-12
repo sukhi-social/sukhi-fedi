@@ -148,61 +148,65 @@ defmodule SukhiApi.Capabilities.MastodonModeration do
     end
   end
 
-  def list_domain_blocks(req) do
-    with_viewer(req, fn _v ->
-      case GatewayRpc.run(SukhiFedi.Addons.Moderation, :list_instance_blocks, [
-             %{offset: 0, limit: 200}
-           ]) do
-        {:ok, {rows, _total}} ->
-          ok(200, Enum.map(rows, fn r -> r.domain end))
+  # Mastodon's domain blocks are the viewer's own: they hide a host from
+  # this one account. They never reach the server-wide instance blocks,
+  # which only an admin sets (`SukhiApi.Capabilities.Admin`).
 
-        e ->
-          rpc_error(e)
+  def list_domain_blocks(req) do
+    with_viewer(req, fn v ->
+      case GatewayRpc.run(SukhiFedi.Addons.Moderation, :list_domain_blocks, [v.id]) do
+        {:ok, domains} when is_list(domains) -> ok(200, domains)
+        e -> rpc_error(e)
       end
     end)
   end
 
   def block_domain(req) do
     with_viewer(req, fn v ->
-      body = decode_body(req)
+      case domain_param(req) do
+        nil ->
+          ok(422, %{error: "missing_domain"})
 
-      case body["domain"] do
-        d when is_binary(d) and d != "" ->
-          case GatewayRpc.run(SukhiFedi.Addons.Moderation, :block_instance, [
-                 d,
-                 "silence",
-                 "",
-                 v.id
-               ]) do
-            {:ok, _block} -> ok(200, %{})
+        d ->
+          case GatewayRpc.run(SukhiFedi.Addons.Moderation, :block_domain, [v.id, d]) do
+            {:ok, _} -> ok(200, %{})
             {:error, _} -> ok(422, %{error: "block_failed"})
             e -> rpc_error(e)
           end
-
-        _ ->
-          ok(422, %{error: "missing_domain"})
       end
     end)
   end
 
   def unblock_domain(req) do
     with_viewer(req, fn v ->
-      body = decode_body(req)
+      case domain_param(req) do
+        nil ->
+          ok(422, %{error: "missing_domain"})
 
-      case body["domain"] do
-        d when is_binary(d) and d != "" ->
-          case GatewayRpc.run(SukhiFedi.Addons.Moderation, :unblock_instance, [d, v.id]) do
+        d ->
+          case GatewayRpc.run(SukhiFedi.Addons.Moderation, :unblock_domain, [v.id, d]) do
             {:ok, _} -> ok(200, %{})
-            # Deleting a block that isn't there is idempotent.
-            {:error, :not_found} -> ok(200, %{})
             {:error, _} -> ok(422, %{error: "unblock_failed"})
             e -> rpc_error(e)
           end
-
-        _ ->
-          ok(422, %{error: "missing_domain"})
       end
     end)
+  end
+
+  # Mastodon clients send `domain` in the body or, for DELETE, the query.
+  defp domain_param(req) do
+    from_body = decode_body(req)["domain"]
+
+    from_query =
+      case req[:query] do
+        q when is_binary(q) and q != "" -> URI.decode_query(q)["domain"]
+        _ -> nil
+      end
+
+    case from_body || from_query do
+      d when is_binary(d) and d != "" -> d
+      _ -> nil
+    end
   end
 
   # ── helpers ────────────────────────────────────────────────────────────

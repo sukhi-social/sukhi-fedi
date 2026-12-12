@@ -26,6 +26,14 @@ defmodule SukhiDelivery.Outbox.Payload do
 
   def maybe_put_audience(payload, _), do: payload
 
+  # The author's visibility, so the builder addresses the note to the
+  # audience they chose instead of always to Public.
+  @doc false
+  def maybe_put_visibility(payload, v) when v in ["public", "unlisted", "followers"],
+    do: Map.put(payload, :visibility, v)
+
+  def maybe_put_visibility(payload, _), do: payload
+
   @doc false
   def maybe_put_audience_cc(payload, true), do: Map.put(payload, :audienceCc, true)
   def maybe_put_audience_cc(payload, _), do: payload

@@ -230,6 +230,63 @@ defmodule SukhiFedi.Fedi.BuildersTest do
     end
   end
 
+  describe "公開範囲が連合の宛先になる" do
+    @followers FediGolden.actor() <> "/followers"
+
+    defp addressed!(type, visibility) do
+      payload =
+        %{
+          "actor" => FediGolden.actor(),
+          "content" => "<p>hi</p>",
+          "recipientInboxes" => ["https://remote.test/inbox"],
+          "noteId" => "https://sukhi.test/notes/3",
+          "activityId" => "https://sukhi.test/notes/3/activity"
+        }
+        |> then(fn p -> if visibility, do: Map.put(p, "visibility", visibility), else: p end)
+
+      result = build!(type, payload)
+      activity = result["note"] || result["update"]
+      {activity, activity["object"]}
+    end
+
+    for type <- ["note", "update"] do
+      test "#{type}: フォロワー限定は Public を入れない ── 外の鯖で誰にでも見えていた" do
+        {activity, object} = addressed!(unquote(type), "followers")
+
+        for a <- [activity, object] do
+          assert a["to"] == [@followers]
+          assert a["cc"] == []
+        end
+      end
+
+      test "#{type}: 未収載は Public を cc に置く ── 見せるが一覧には載せない" do
+        {activity, object} = addressed!(unquote(type), "unlisted")
+
+        for a <- [activity, object] do
+          assert a["to"] == [@followers]
+          assert a["cc"] == [@as_public]
+        end
+      end
+
+      test "#{type}: 公開は今までどおり" do
+        {activity, _} = addressed!(unquote(type), "public")
+        assert activity["to"] == [@as_public]
+        assert activity["cc"] == [@followers]
+      end
+
+      test "#{type}: visibility の無い古い行は、送ったときと同じ Public のまま" do
+        {activity, _} = addressed!(unquote(type), nil)
+        assert activity["to"] == [@as_public]
+      end
+    end
+
+    test "知らない値は、いちばん狭いフォロワー限定に倒す" do
+      {activity, _} = addressed!("note", "something-new")
+      assert activity["to"] == [@followers]
+      assert activity["cc"] == []
+    end
+  end
+
   test "note: audience, injections, signature, envelope" do
     result =
       build!("note", %{

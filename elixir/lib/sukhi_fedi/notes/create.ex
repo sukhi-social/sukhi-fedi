@@ -334,6 +334,9 @@ defmodule SukhiFedi.Notes.Create do
           # a note imported from before UUIDv7 keeps its old address
           ap_id: note.ap_id,
           account_id: note.account_id,
+          # Without this the Update went to relays and to Public even for a
+          # followers-only note (`Fedi.Builders`, `Handlers.Notes.relays_for/1`).
+          visibility: note.visibility,
           content: Note.html(note),
           misskey_content: SukhiFedi.HTML.unescape(note.content),
           cw: note.cw,
