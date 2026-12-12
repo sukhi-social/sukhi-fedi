@@ -42,6 +42,18 @@ defmodule SukhiFedi.Integration.LegacyNumbersTest do
     assert Ids.to_uuid("7", :account) == nil
   end
 
+  test "the same number of two kinds is read in one call, each as its own" do
+    poll = Ecto.UUID.generate(version: 7)
+    media = Ecto.UUID.generate(version: 7)
+    note = Ecto.UUID.generate(version: 7)
+    keep!("polls", 3, poll)
+    keep!("media", 3, media)
+    keep!("notes", 3, note)
+
+    assert Ids.to_uuids([{"3", :poll}, {"3", :media}, {"3", :status}, {"3", :account}]) ==
+             [poll, media, note, nil]
+  end
+
   test "a proxy address with an old number names the same record as the UUID does" do
     media = Ecto.UUID.generate(version: 7)
     account = Ecto.UUID.generate(version: 7)
@@ -104,6 +116,25 @@ defmodule SukhiFedi.Integration.LegacyNumbersTest do
     test "the followee's Accept settles it", %{group: group, follow: follow} do
       accept(group.actor_uri, "https://#{domain()}/follows/123")
       assert Repo.get!(Follow, follow.id).state == "accepted"
+    end
+
+    test "an Accept for a Follow that was undone and made again settles neither",
+         %{follow: follow, group: group} do
+      alice = Repo.get!(SukhiFedi.Views.Follow, follow.id)
+      {:ok, _} = Repo.delete(alice)
+
+      again =
+        insert_view!(%Follow{
+          follower_id: follow.follower_id,
+          follower_uri: follow.follower_uri,
+          followee_id: group.id,
+          state: "pending"
+        })
+
+      # the reply was checked against the first Follow; by the time it is written the pair is a new one
+      manual(fn -> Follows.accept_checked(follow.id, group.actor_uri) end)
+
+      assert Repo.get!(Follow, again.id).state == "pending"
     end
 
     test "an Accept from anyone else, or for another address, leaves it pending", %{

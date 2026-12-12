@@ -378,21 +378,31 @@ defmodule SukhiFedi.AP.Instructions.Follows do
     prefix = "https://#{SukhiFedi.Config.domain!()}/follows/"
 
     with true <- String.starts_with?(follow_id, prefix),
-         %Follow{follower_uri: follower_uri, followee_id: followee_id} <-
-           follow_named(follow_id, prefix),
+         %Follow{id: id, followee_id: followee_id} <- follow_named(follow_id, prefix),
          %Account{actor_uri: followee_uri} when is_binary(followee_uri) <-
            Accounts.get(followee_id),
          ^followee_uri <- Extract.extract_uri(actor) do
-      maybe_handle_follow_accept(%{
-        "type" => "Accept",
-        "object" => %{"type" => "Follow", "actor" => follower_uri, "object" => followee_uri}
-      })
+      accept_checked(id, followee_uri)
     else
       _ -> :ok
     end
   end
 
   def maybe_handle_follow_accept(_), do: :ok
+
+  @doc false
+  # The Follow whose followee answered, and only while it is pending: one that was undone and made
+  # again since is another Follow, which this answer is not for. The backfill is asked for only
+  # when this Follow was the one settled.
+  def accept_checked(id, followee_uri) do
+    case from(f in Follow, where: f.id == ^id and f.state == "pending")
+         |> Repo.update_all(set: [state: "accepted"]) do
+      {n, _} when n > 0 -> SukhiFedi.Federation.OutboxBackfill.enqueue(followee_uri)
+      _ -> :ok
+    end
+
+    :ok
+  end
 
   # `https://<us>/follows/<uuid>`, or the address of a follow imported from before UUIDv7
   # (`.../follows/123`), which the Follow keeps as its `ap_id`.
