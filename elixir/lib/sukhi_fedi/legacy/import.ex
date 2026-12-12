@@ -53,11 +53,25 @@ defmodule SukhiFedi.Legacy.Import do
   def left, do: @left
 
   @doc """
+  The tables that have rows in `rows_path` and are neither moved nor listed in `@left`, sorted.
+  A table the import has never heard of would be dropped without a word; `run/1` refuses to
+  start while there is one, so someone decides what becomes of it first.
+  """
+  @spec unknown_tables(Path.t()) :: [String.t()]
+  def unknown_tables(rows_path) do
+    known = MapSet.new(@moved ++ Map.keys(@left))
+
+    rows_path |> Rows.tables() |> MapSet.difference(known) |> Enum.sort()
+  end
+
+  @doc """
   Import `rows_path`. Returns a report: per old table, the rows read, written, and left out with
-  the reason. Raises before writing anything if the store or `accounts` is not empty.
+  the reason. Raises before writing anything if the file has rows in a table not listed here
+  (`unknown_tables/1`), or if the store or `accounts` is not empty.
   """
   @spec run(Path.t()) :: map()
   def run(rows_path) do
+    ensure_known!(rows_path)
     ensure_empty!()
 
     rows =
@@ -86,6 +100,18 @@ defmodule SukhiFedi.Legacy.Import do
     |> legacy_ids()
     |> close_accounts()
     |> Map.fetch!(:report)
+  end
+
+  defp ensure_known!(rows_path) do
+    case unknown_tables(rows_path) do
+      [] ->
+        :ok
+
+      tables ->
+        raise "rows.edn has rows in tables this import does not know: " <>
+                Enum.join(tables, ", ") <>
+                ". Move them, or list them in @left with a reason, before the import."
+    end
   end
 
   defp ensure_empty! do

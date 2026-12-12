@@ -31,6 +31,23 @@ defmodule SukhiFedi.Legacy.Rows do
     end)
   end
 
+  @doc """
+  The tables that have at least one row in `path`, read from each line's first key without
+  parsing the line. A line that is not a row is refused, as in `stream/2`.
+  """
+  @spec tables(Path.t()) :: MapSet.t(String.t())
+  def tables(path) do
+    path
+    |> File.stream!(:line)
+    |> Stream.with_index(1)
+    |> Enum.reduce(MapSet.new(), fn {line, n}, acc ->
+      case table_of(String.trim_trailing(line, "\n")) do
+        nil -> raise ArgumentError, "rows.edn line #{n} is not a row"
+        table -> MapSet.put(acc, table)
+      end
+    end)
+  end
+
   # The table, read from the first key without parsing the line: most of the file is tables
   # that are not moved.
   defp table_of("{:" <> rest) do

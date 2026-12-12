@@ -223,4 +223,20 @@ defmodule SukhiFedi.Integration.LegacyImportTest do
     # Only into an empty store.
     assert_raise RuntimeError, ~r/empty/, fn -> Legacy.Import.run(rows(dir)) end
   end
+
+  test "a table the import does not know stops it before anything is written", %{tmp_dir: dir} do
+    path = rows(dir)
+
+    File.write!(
+      path,
+      File.read!(path) <> line("scheduled_statuses", id: 42, params: "{}") <> "\n"
+    )
+
+    assert_raise RuntimeError, ~r/does not know: scheduled_statuses/, fn ->
+      Legacy.Import.run(path)
+    end
+
+    refute Repo.exists?(Views.Actor)
+    refute AccountRepo.exists?(Account)
+  end
 end

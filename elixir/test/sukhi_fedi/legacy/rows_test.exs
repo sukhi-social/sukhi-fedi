@@ -39,4 +39,20 @@ defmodule SukhiFedi.Legacy.RowsTest do
     File.write!(path, "not a row\n")
     assert_raise ArgumentError, fn -> path |> Rows.stream(~w(notes)) |> Enum.to_list() end
   end
+
+  @tag :tmp_dir
+  test "the tables that have a row are named, whether or not they are read", %{tmp_dir: dir} do
+    path = Path.join(dir, "rows.edn")
+
+    File.write!(path, """
+    {:accounts/id 1 :accounts/username "a"}
+    {:scheduled_statuses/id 9 :scheduled_statuses/params "{}"}
+    {:accounts/id 2 :accounts/username "b"}
+    """)
+
+    assert Rows.tables(path) == MapSet.new(~w(accounts scheduled_statuses))
+
+    File.write!(path, "not a row\n")
+    assert_raise ArgumentError, ~r/line 1/, fn -> Rows.tables(path) end
+  end
 end
