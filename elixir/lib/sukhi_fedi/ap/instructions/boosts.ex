@@ -128,7 +128,7 @@ defmodule SukhiFedi.AP.Instructions.Boosts do
         {:ok, n}
 
       nil ->
-        if String.contains?(uri, SukhiFedi.Config.domain!()),
+        if Extract.own_host?(uri),
           do: {:error, :local_note_gone},
           else: NoteFetcher.fetch_and_mirror(uri)
     end
