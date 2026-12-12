@@ -170,6 +170,23 @@ defmodule SukhiFedi.Views.TimelinesTest do
     assert found == boost.id
   end
 
+  test "public from known authors: their public notes, newest first, with gates and pages" do
+    a = note!(@me)
+    note!(@friend, visibility: "unlisted")
+    b = note!(@friend, sensitive: true)
+    note!(@other)
+    c = note!(@me)
+    authors = [@me, @friend]
+
+    assert ids(Timelines.public(authors: authors)) == [c.id, b.id, a.id]
+    assert ids(Timelines.public(authors: authors, hidden: [@friend])) == [c.id, a.id]
+    assert ids(Timelines.public(authors: authors, hide_sensitive: true)) == [c.id, a.id]
+    assert ids(Timelines.public(authors: authors, limit: 2)) == [c.id, b.id]
+    assert ids(Timelines.public(authors: authors, max_id: b.id)) == [a.id]
+    assert ids(Timelines.public(authors: authors, since_id: a.id)) == [c.id, b.id]
+    assert Timelines.public(authors: []) == []
+  end
+
   test "public and tag: local public notes only" do
     local = note!(@friend, content: "#xy")
     remote = note!(@other, content: "#xy", ap_id: "https://far.test/notes/9")

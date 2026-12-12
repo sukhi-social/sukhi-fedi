@@ -10,6 +10,8 @@ defmodule SukhiFedi.Views.Timelines do
     * `:gates` – `%{only_media:, hide_boosts:, hide_sensitive:, hide_replies:, replies_to_me:}`
     * `:keywords` – `[{member_ids, keyword}]`
     * `:reply_here` – the `like` pattern of a post on this server
+    * `:authors` – for `public/1`, the accounts to read from: the page is found through their
+      newest notes, not by filtering every note
     * `:max_id`, `:since_id`, `:min_id` – API IDs (a boost row's is the boost's own). A row's
       place is its id, a UUIDv7: when it was stored here, whatever its server says.
   """
@@ -107,6 +109,24 @@ defmodule SukhiFedi.Views.Timelines do
   end
 
   def public(opts \\ []), do: paged(opts, &public_page/1)
+
+  # A known set of authors (the local page): their newest notes, then the gates. Asking every
+  # note whether it has no domain reads them all.
+  defp public_page(%{authors: authors} = opts) do
+    limit = Map.get(opts, :limit, 20)
+
+    newest(Note, authors -- Map.get(opts, :hidden, []), limit, opts, fn ids ->
+      Note
+      |> where([n], n.id in ^ids)
+      |> where([n], n.visibility == "public")
+      |> only_media(opts[:only_media])
+      |> hide_sensitive(opts[:hide_sensitive])
+      |> page(opts)
+      |> Repo.all()
+    end)
+    |> Enum.sort_by(& &1.id, :desc)
+    |> Enum.take(limit)
+  end
 
   defp public_page(opts) do
     Note

@@ -74,7 +74,7 @@ defmodule SukhiFedi.Web.NodeinfoController do
           activeMonth: 0,
           activeHalfyear: 0
         },
-        localPosts: count_safe(Repo, from(n in Note, where: is_nil(n.domain)))
+        localPosts: count_safe(Repo, local_posts())
       },
       # 招待制サーバ。完全 open になる日が来たら
       # `SukhiFedi.Config` か runtime env でひっくり返せるようにする。
@@ -85,6 +85,12 @@ defmodule SukhiFedi.Web.NodeinfoController do
     conn
     |> put_resp_content_type("application/json")
     |> send_resp(200, JSON.encode!(body))
+  end
+
+  # by their authors: asking every note whether it has no domain reads them all
+  defp local_posts do
+    ids = SukhiFedi.Accounts.local_account_ids()
+    from(n in Note, where: n.account_id in ^ids)
   end
 
   defp count_safe(repo, queryable) do
