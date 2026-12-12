@@ -28,6 +28,10 @@ defmodule SukhiFedi.Accounts do
   @spec local_accounts(Ecto.Queryable.t()) :: Ecto.Query.t()
   def local_accounts(query \\ Account), do: from(a in query, where: is_nil(a.domain))
 
+  @doc "The ids of `local_accounts/1`: what the store's notes of this server are found by."
+  @spec local_account_ids() :: [String.t()]
+  def local_account_ids, do: AccountRepo.all(from(a in local_accounts(), select: a.id))
+
   @doc """
   The local accounts that are people: a board's Group actor (`{slug}-deco`) is a local row too,
   but it is not someone who signed up, so counts and the admin's list of users leave it out.

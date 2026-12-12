@@ -74,6 +74,10 @@ defmodule SukhiFedi.Application do
     opts = [strategy: :one_for_one, name: SukhiFedi.Supervisor]
     result = Supervisor.start_link(children, opts)
 
+    # Once the store is open, SIGTERM no longer reaches the VM (seen on hosigraph; what takes the
+    # handler over is not confirmed), and `podman stop` ends in SIGKILL. Put the VM's handler back.
+    :ok = :os.set_signal(:sigterm, :handle)
+
     # rustfs accessory might not be reachable yet on the very first boot,
     # so do this fire-and-forget. ensure_bucket/0 logs failures and is
     # idempotent.

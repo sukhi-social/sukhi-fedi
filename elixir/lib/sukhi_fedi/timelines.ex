@@ -116,6 +116,7 @@ defmodule SukhiFedi.Timelines do
       held(fn ->
         opts
         |> Map.merge(%{limit: clamp_limit(opts[:limit]), hidden: Moderation.silenced_author_ids()})
+        |> local_authors()
         |> Query.public()
         |> shown(nil)
       end)
@@ -239,6 +240,11 @@ defmodule SukhiFedi.Timelines do
   end
 
   # ── helpers ──────────────────────────────────────────────────────────────
+
+  defp local_authors(%{local: false} = opts), do: opts
+
+  defp local_authors(opts),
+    do: Map.put(opts, :authors, SukhiFedi.Accounts.local_account_ids())
 
   defp clamp_limit(n) when is_integer(n) and n > 0 and n <= @max_limit, do: n
   defp clamp_limit(_), do: @default_limit
