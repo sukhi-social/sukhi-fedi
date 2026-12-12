@@ -331,6 +331,8 @@ defmodule SukhiFedi.Notes.Create do
 
         Outbox.enqueue("sns.outbox.note.updated", "note", to_string(note.id), %{
           note_id: note.id,
+          # a note imported from before UUIDv7 keeps its old address
+          ap_id: note.ap_id,
           account_id: note.account_id,
           content: Note.html(note),
           misskey_content: SukhiFedi.HTML.unescape(note.content),
