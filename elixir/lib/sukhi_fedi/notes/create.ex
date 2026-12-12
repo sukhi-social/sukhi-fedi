@@ -907,8 +907,15 @@ defmodule SukhiFedi.Notes.Create do
 
     case Ids.new_local(account_id) do
       nil -> attrs
-      identity -> Map.merge(attrs, identity)
+      identity -> Map.merge(attrs, keyed_like(attrs, identity))
     end
+  end
+
+  # `attrs` of one kind of key only: a cast refuses a map with both.
+  defp keyed_like(attrs, identity) do
+    if is_map_key(attrs, "account_id"),
+      do: Map.new(identity, fn {key, value} -> {Atom.to_string(key), value} end),
+      else: identity
   end
 
   @doc """

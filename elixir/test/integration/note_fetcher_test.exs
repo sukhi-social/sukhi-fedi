@@ -42,6 +42,33 @@ defmodule SukhiFedi.Integration.NoteFetcherTest do
     assert {:error, :no_actor} = NoteFetcher.fetch_and_mirror(uri)
   end
 
+  test "a mirrored note comes back with the media it was given",
+       %{mock_remote: bypass, mock_remote_url: base} do
+    domain = URI.parse(base).host
+
+    bob =
+      insert_account!(%SukhiFedi.Schema.Account{
+        id: Ecto.UUID.generate(version: 7),
+        username: "bob",
+        domain: domain
+      })
+
+    uri = base <> "/notes/2"
+
+    serve(bypass, "/notes/2", %{
+      "id" => uri,
+      "type" => "Note",
+      "content" => "<p>look</p>",
+      "attributedTo" => bob.actor_uri,
+      "attachment" => [
+        %{"type" => "Document", "mediaType" => "image/png", "url" => base <> "/a.png"}
+      ]
+    })
+
+    assert {:ok, %Note{media_ids: [_]} = note} = NoteFetcher.fetch_and_mirror(uri)
+    assert Repo.get!(Note, note.id).media_ids == note.media_ids
+  end
+
   defp serve(bypass, path, document) do
     Bypass.stub(bypass, "GET", path, fn conn ->
       conn

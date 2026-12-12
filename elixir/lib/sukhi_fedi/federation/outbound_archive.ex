@@ -88,12 +88,12 @@ defmodule SukhiFedi.Federation.OutboundArchive do
     end
   end
 
-  # The index names the local actor that sent it. One delivery per (activity,
-  # inbox): a retry that is already indexed is the same thing.
+  # The index names the local actor that sent it (a closed account's last Deletes too). One
+  # delivery per (activity, inbox): a retry that is already indexed is the same thing.
   defp index(key, sha, delivered_at, args) do
     with actor_uri when is_binary(actor_uri) <- args["actor_uri"],
          actor_id when is_binary(actor_id) <-
-           SukhiFedi.AP.Instructions.Resolve.local_account_id_from_uri(actor_uri) do
+           SukhiFedi.AP.Instructions.Resolve.local_or_closed_account_id_from_uri(actor_uri) do
       %OutboundEvent{}
       |> OutboundEvent.changeset(%{
         actor_id: actor_id,

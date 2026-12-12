@@ -171,7 +171,8 @@ defmodule SukhiFedi.Federation.NoteFetcher do
       {:ok, %Note{} = n} ->
         MediaIngest.attach(n.id, account_id, note_json["attachment"])
         Polls.ingest_remote_poll(n.id, note_json)
-        {:ok, n}
+        # The note as it is now: attaching media wrote its `media_ids` after this struct was made.
+        {:ok, Repo.get(Note, n.id) || n}
 
       # Someone else mirrored it since we looked: the `ap_id` unique
       # constraint refused this one, so hand back the note we hold.

@@ -41,6 +41,23 @@ defmodule SukhiFedi.Views.MarksTest do
     assert cs.errors[:comment]
   end
 
+  test "a replacement that would not have been accepted replaces nothing" do
+    put = fn comment ->
+      %AccountNote{}
+      |> AccountNote.changeset(%{account_id: @alice, target_id: @bob, comment: comment})
+      |> SukhiFedi.Views.Upsert.put([:account_id, :target_id], {:replace, [:comment]})
+    end
+
+    assert {:ok, _} = put.("short")
+    assert {:error, cs} = put.(String.duplicate("a", 2_001))
+    assert cs.errors[:comment]
+    assert Repo.one!(AccountNote).comment == "short"
+
+    # clearing the note is still a replacement
+    assert {:ok, _} = put.("")
+    assert Repo.one!(AccountNote).comment == ""
+  end
+
   test "closing an account erases its marks; marks on it stay, on its tombstone" do
     note = note!(@bob)
     {:ok, _} = mark(Bookmark, %{account_id: @alice, note_id: note.id})

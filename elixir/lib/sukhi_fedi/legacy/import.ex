@@ -73,13 +73,15 @@ defmodule SukhiFedi.Legacy.Import do
   def run(rows_path) do
     ensure_known!(rows_path)
     ensure_empty!()
+    ensure_clean_pg!()
 
     rows =
       rows_path
       |> Rows.stream(@moved)
       |> Enum.group_by(fn {t, _} -> t end, fn {_, r} -> r end)
 
-    ctx = merge(%{rows: rows, same: %{}, replaced: %{}, report: %{}})
+    ctx =
+      merge(%{rows: rows, same: %{}, replaced: %{}, report: %{}, written: MapSet.new(), stored: MapSet.new()})
     ctx = Map.merge(ctx, %{ids: ids(ctx.rows), domain: SukhiFedi.Config.domain!()})
 
     ctx
@@ -269,7 +271,12 @@ defmodule SukhiFedi.Legacy.Import do
       end
     end)
 
-    count(ctx, table, :written, length(ok))
+    written = for {:ok, cs} <- ok, do: Ecto.Changeset.get_field(cs, :id)
+
+    ctx
+    |> Map.update!(:written, &MapSet.union(&1, MapSet.new(written)))
+    |> Map.update!(:stored, &MapSet.put(&1, table))
+    |> count(table, :written, length(ok))
   end
 
   # Of records with the same unique key, the oldest; the others are counted as merged, and their
@@ -396,10 +403,15 @@ defmodule SukhiFedi.Legacy.Import do
     media_of =
       (ctx.rows["note_media"] || [])
       |> Enum.sort_by(& &1["id"])
-      |> Enum.group_by(& &1["note_id"], &id(ctx, "media", &1["media_id"]))
+      |> Enum.group_by(&canon(ctx, "notes", &1["note_id"]), &id(ctx, "media", &1["media_id"]))
 
     tag_name = Map.new(ctx.rows["tags"] || [], &{&1["id"], &1["name"]})
-    tags_of = Enum.group_by(ctx.rows["note_tags"] || [], & &1["note_id"], &tag_name[&1["tag_id"]])
+    tags_of =
+      Enum.group_by(
+        ctx.rows["note_tags"] || [],
+        &canon(ctx, "notes", &1["note_id"]),
+        &tag_name[&1["tag_id"]]
+      )
 
     results =
       for n <- list do
@@ -415,8 +427,8 @@ defmodule SukhiFedi.Legacy.Import do
               ap_id: n["ap_id"] || note_uri(ctx, owner, n["id"]),
               published_at: at(n["created_at"]),
               sensitive: n["sensitive"] || false,
-              tags: Enum.reject(tags_of[n["id"]] || [], &is_nil/1),
-              media_ids: Enum.reject(media_of[n["id"]] || [], &is_nil/1)
+              tags: (tags_of[n["id"]] || []) |> Enum.reject(&is_nil/1) |> Enum.uniq(),
+              media_ids: (media_of[n["id"]] || []) |> Enum.reject(&is_nil/1) |> Enum.uniq()
             })
 
           {:ok, record(Views.Note, attrs)}
@@ -469,6 +481,10 @@ defmodule SukhiFedi.Legacy.Import do
 
       case {poll, owner_of[o["poll_id"]]} do
         {nil, _} ->
+          {:skip, :no_poll}
+
+        # its poll was left out: its note or its account is not in the export
+        {_, nil} ->
           {:skip, :no_poll}
 
         # its note was merged into one that has a poll already
@@ -605,7 +621,7 @@ defmodule SukhiFedi.Legacy.Import do
           |> Map.merge(%{
             id: id(ctx, "markers", m["id"]),
             account_id: owner,
-            last_read_id: status_id(ctx, m["last_read_id"])
+            last_read_id: marker_id(ctx, m["timeline"], m["last_read_id"])
           })
 
         {:ok, record(Views.Marker, attrs)}
@@ -613,11 +629,19 @@ defmodule SukhiFedi.Legacy.Import do
     end)
   end
 
-  # An old status id (a note or a boost) as the new one.
-  defp status_id(ctx, text) do
+  # Where a timeline was read up to, as the new id: a note or a boost for `home`, a notification for
+  # `notifications`. "0" is what the web client keeps for "nothing yet", and stays "0".
+  defp marker_id(_ctx, "notifications", "0"), do: "0"
+  defp marker_id(ctx, "notifications", text), do: surviving(ctx, text, ["notifications"])
+  defp marker_id(ctx, _home, text), do: surviving(ctx, text, ["notes", "boosts"])
+
+  # An old id as the id of the record that stands for it now (a merged record's id names the one
+  # it was merged into).
+  defp surviving(ctx, text, tables) do
     with true <- is_binary(text),
-         {n, ""} <- Integer.parse(text) do
-      id(ctx, "notes", n) || id(ctx, "boosts", n)
+         {n, ""} <- Integer.parse(text),
+         uuid when is_binary(uuid) <- Enum.find_value(tables, &id(ctx, &1, n)) do
+      Map.get(ctx.replaced, uuid, uuid)
     else
       _ -> nil
     end
@@ -669,6 +693,17 @@ defmodule SukhiFedi.Legacy.Import do
      %{invite_code_id: "invite_codes", account_id: "accounts"}}
   ]
 
+  # The PostgreSQL tables the import writes besides `accounts` (`@pg`, `legacy_ids`) must be empty
+  # too: an alias row from an earlier try would stop the import after it had written the rest.
+  defp ensure_clean_pg! do
+    case Enum.find(["legacy_ids" | Enum.map(@pg, &elem(&1, 0))], fn table ->
+           AccountRepo.exists?(from(r in table, select: 1))
+         end) do
+      nil -> :ok
+      table -> raise("PostgreSQL table #{table} already holds rows: the import only fills empty ones")
+    end
+  end
+
   defp pg_tables(ctx) do
     Enum.reduce(@pg, ctx, fn {table, schema, refs}, ctx ->
       {ctx, list} = read(ctx, table)
@@ -693,9 +728,17 @@ defmodule SukhiFedi.Legacy.Import do
     same = Map.new(ctx.same, fn {{kind, old}, to} -> {{kind, old}, ctx.ids[{kind, to}]} end)
     ids = Map.merge(ctx.ids, same)
 
+    # A table the store writes records for keeps an alias only for a record that was written; the
+    # PostgreSQL tables are written whole.
+    alive? = fn kind, id ->
+      kind not in ctx.stored or MapSet.member?(ctx.written, id)
+    end
+
     rows =
       for {{kind, old}, id} <- ids,
-          do: %{kind: kind, old_id: old, id: dump!(Map.get(ctx.replaced, id, id))}
+          id = Map.get(ctx.replaced, id, id),
+          alive?.(kind, id),
+          do: %{kind: kind, old_id: old, id: dump!(id)}
 
     rows
     |> Enum.chunk_every(@batch)

@@ -24,12 +24,27 @@ defmodule SukhiFedi.Integration.OutboundArchiveTest do
   alias SukhiFedi.Federation.OutboundArchive
   alias SukhiFedi.Views.OutboundEvent
 
+  # The index names the local account that sent it, so it is there first.
   setup do
     _ = SukhiFedi.Addons.Media.Bootstrap.ensure_bucket()
-    :ok
+    {:ok, potato: create_account!("potato")}
   end
 
   defp job(args), do: %Oban.Job{args: args}
+
+  defp create_account!(username) do
+    %SukhiFedi.Schema.Account{username: username, display_name: username, summary: ""}
+    |> insert_account!()
+  end
+
+  defp close!(account) do
+    now = DateTime.utc_now() |> DateTime.truncate(:second)
+
+    SukhiFedi.AccountRepo.update_all(
+      from(a in SukhiFedi.Schema.Account, where: a.id == ^account.id),
+      set: [deleted_at: now]
+    )
+  end
 
   defp args(overrides) do
     %{
@@ -45,7 +60,7 @@ defmodule SukhiFedi.Integration.OutboundArchiveTest do
   end
 
   describe "perform/1" do
-    test "archives the delivered body to S3 (zstd) and indexes it" do
+    test "archives the delivered body to S3 (zstd) and indexes it", %{potato: potato} do
       a = args(%{})
       body = a["body"]
 
@@ -56,7 +71,7 @@ defmodule SukhiFedi.Integration.OutboundArchiveTest do
 
       assert ev.activity_id == "https://localhost:4000/act/1"
       assert ev.inbox_url == "https://remote.example/users/bob/inbox"
-      assert ev.actor_uri == "https://localhost:4000/users/potato"
+      assert ev.actor_id == potato.id
       assert ev.status == "delivered"
       assert ev.response_status == 202
       assert ev.object_key =~ ~r"^outbound/\d{4}/\d{2}/\d{2}/#{sha}\.json\.zst$"
@@ -67,6 +82,16 @@ defmodule SukhiFedi.Integration.OutboundArchiveTest do
                ExAws.S3.get_object(bucket, ev.object_key) |> ExAws.request()
 
       assert compressed |> :zstd.decompress() |> IO.iodata_to_binary() == body
+    end
+
+    test "a closed account's last delivery is indexed too", %{potato: potato} do
+      close!(potato)
+      a = args(%{"activity_id" => "https://localhost:4000/act/3"})
+
+      assert :ok = OutboundArchive.perform(job(a))
+
+      ev = Repo.get_by!(OutboundEvent, activity_id: "https://localhost:4000/act/3")
+      assert ev.actor_id == potato.id
     end
 
     test "is idempotent on (activity_id, inbox_url)" do

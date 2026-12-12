@@ -55,4 +55,10 @@ defmodule SukhiFedi.Legacy.RowsTest do
     File.write!(path, "not a row\n")
     assert_raise ArgumentError, ~r/line 1/, fn -> Rows.tables(path) end
   end
+
+  test "a column of another table in a row is refused, with the line" do
+    assert_raise ArgumentError, ~r/line 3.*accounts.*notes/, fn ->
+      Rows.parse!(~S({:notes/id 10 :accounts/id 20}), 3)
+    end
+  end
 end

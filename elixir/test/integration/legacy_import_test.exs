@@ -239,4 +239,92 @@ defmodule SukhiFedi.Integration.LegacyImportTest do
     refute Repo.exists?(Views.Actor)
     refute AccountRepo.exists?(Account)
   end
+
+  # A small export for what merging and skipping leave behind.
+  defp merged_rows(dir) do
+    bob = "https://remote.example/users/bob"
+
+    lines = [
+      line("accounts", id: 1, username: "alice", created_at: @t0),
+      line("accounts", id: 2, username: "bob", domain: "remote.example", actor_uri: bob,
+        created_at: @t0),
+      line("media", id: 7, account_id: 1, url: "/m/7.png", type: "image", tags: "[]",
+        created_at: @t0),
+      line("tags", id: 9, name: "tag", created_at: @t0),
+      line("notes", id: 1000, account_id: 1, content: "mine", visibility: "public",
+        created_at: @t0),
+      line("notes", id: 1001, account_id: 2, content: "<p>hi</p>", visibility: "public",
+        ap_id: "https://remote.example/notes/1", created_at: @t0 + @s),
+      # fetched twice: 1006 is merged into 1001, and only 1006 has the parts
+      line("notes", id: 1006, account_id: 2, content: "<p>hi</p>", visibility: "public",
+        ap_id: "https://remote.example/notes/1", created_at: @t0 + 2 * @s),
+      line("note_media", id: 2, note_id: 1006, media_id: 7),
+      line("note_media", id: 3, note_id: 1006, media_id: 7),
+      line("note_tags", note_id: 1006, tag_id: 9),
+      # a poll whose note is not in the export
+      line("polls", id: 30, note_id: 9999, multiple: false, voters_count: 0, created_at: @t0),
+      line("poll_options", id: 31, poll_id: 30, title: "z", position: 0, votes_count: 0),
+      line("boosts", id: 11, account_id: 1, note_id: 1001, created_at: @t0 + 3 * @s),
+      line("boosts", id: 26, account_id: 1, note_id: 1006, created_at: @t0 + 4 * @s),
+      line("follows", id: 13, follower_uri: bob, followee_id: 1, state: "accepted",
+        created_at: @t0),
+      line("follows", id: 14, follower_uri: "https://gone.example/u", followee_id: 1,
+        state: "accepted", created_at: @t0),
+      line("notifications", id: 15, account_id: 1, from_account_id: 2, note_id: 1000,
+        type: "favourite", created_at: @t0),
+      line("markers", id: 16, account_id: 1, timeline: "home", last_read_id: "26", version: 1,
+        inserted_at: @t0, updated_at: @t0),
+      line("markers", id: 17, account_id: 1, timeline: "notifications", last_read_id: "15",
+        version: 1, inserted_at: @t0, updated_at: @t0),
+      line("markers", id: 18, account_id: 2, timeline: "notifications", last_read_id: "0",
+        version: 1, inserted_at: @t0, updated_at: @t0)
+    ]
+
+    path = Path.join(dir, "rows.edn")
+    File.write!(path, Enum.join(lines, "\n") <> "\n")
+    path
+  end
+
+  test "what merging and skipping leave behind is not carried over wrongly", %{tmp_dir: dir} do
+    report = Legacy.Import.run(merged_rows(dir))
+
+    # The merged note keeps the parts that only its twin had, once each.
+    note = Repo.get!(Views.Note, new_id(:note, 1001))
+    media = Repo.one!(Views.Media)
+    assert note.media_ids == [media.id]
+    assert note.tags == ["tag"]
+
+    # A poll without its note is left out, and its options with it.
+    assert Repo.all(Views.Poll) == []
+    assert Repo.all(Views.PollOption) == []
+    assert report["poll_options"] == %{{:left, :no_poll} => 1, read: 1, written: 0}
+
+    # Markers: a merged boost is its survivor, a notification marker is a notification, "0" stays.
+    boost = Repo.one!(Views.Boost)
+    notification = Repo.one!(Views.Notification)
+    alice = new_id(:account, 1)
+    bob = new_id(:account, 2)
+    markers = Map.new(Repo.all(Views.Marker), &{{&1.account_id, &1.timeline}, &1.last_read_id})
+    assert markers[{alice, "home"}] == boost.id
+    assert markers[{alice, "notifications"}] == notification.id
+    assert markers[{bob, "notifications"}] == "0"
+
+    # An alias for a follow that was never written is not kept; a merged note's old id is.
+    counts = Legacy.Import.legacy_counts()
+    assert counts["follows"] == 1
+    assert counts["notes"] == 3
+  end
+
+  test "a PostgreSQL table with rows from an earlier try stops the import", %{tmp_dir: dir} do
+    AccountRepo.insert_all("legacy_ids", [
+      %{kind: "notes", old_id: 1, id: Ecto.UUID.dump!(Ecto.UUID.generate())}
+    ])
+
+    assert_raise RuntimeError, ~r/legacy_ids already holds rows/, fn ->
+      Legacy.Import.run(merged_rows(dir))
+    end
+
+    refute Repo.exists?(Views.Actor)
+    refute AccountRepo.exists?(Account)
+  end
 end

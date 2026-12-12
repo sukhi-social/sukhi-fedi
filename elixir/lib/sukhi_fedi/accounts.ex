@@ -135,6 +135,23 @@ defmodule SukhiFedi.Accounts do
   def closed_local_username?(_), do: false
 
   @doc """
+  The id of the local account its owner closed under `username`, or `nil`. Its name stays taken,
+  so there is at most one.
+  """
+  @spec closed_local_id(String.t() | nil) :: Ecto.UUID.t() | nil
+  def closed_local_id(username) when is_binary(username) do
+    AccountRepo.one(
+      from(a in Account,
+        where: a.username == ^username and is_nil(a.domain) and not is_nil(a.deleted_at),
+        select: a.id,
+        limit: 1
+      )
+    )
+  end
+
+  def closed_local_id(_), do: nil
+
+  @doc """
   An HTTP-signature identity for signing outbound fetches against
   Mastodon Secure Mode / Misskey auth-fetch-required peers. Returns the
   oldest local account that holds a keypair, or `nil` when none do — in

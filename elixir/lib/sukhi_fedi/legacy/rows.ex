@@ -61,20 +61,25 @@ defmodule SukhiFedi.Legacy.Rows do
 
   @doc "One line's columns, as `%{column => value}`."
   @spec parse!(String.t(), pos_integer()) :: %{String.t() => term()}
-  def parse!("{" <> rest, n), do: pairs(rest, %{}, n)
+  def parse!("{" <> rest, n), do: pairs(rest, %{}, n, nil)
   def parse!(_, n), do: raise(ArgumentError, "rows.edn line #{n} is not a row")
 
-  defp pairs("}", acc, _n), do: acc
-  defp pairs(" " <> rest, acc, n), do: pairs(rest, acc, n)
+  # `table` is the first key's table; a later key of another table is not part of this row.
+  defp pairs("}", acc, _n, _table), do: acc
+  defp pairs(" " <> rest, acc, n, table), do: pairs(rest, acc, n, table)
 
-  defp pairs(":" <> rest, acc, n) do
+  defp pairs(":" <> rest, acc, n, table) do
     [key, rest] = :binary.split(rest, " ")
-    [_table, col] = :binary.split(key, "/")
+    [this, col] = :binary.split(key, "/")
+
+    if table not in [nil, this],
+      do: raise(ArgumentError, "rows.edn line #{n}: a column of #{this} in a row of #{table}")
+
     {value, rest} = value(rest, n)
-    pairs(rest, Map.put(acc, col, value), n)
+    pairs(rest, Map.put(acc, col, value), n, this)
   end
 
-  defp pairs(_, _acc, n), do: raise(ArgumentError, "rows.edn line #{n}: unexpected text")
+  defp pairs(_, _acc, n, _table), do: raise(ArgumentError, "rows.edn line #{n}: unexpected text")
 
   defp value("\"" <> rest, n), do: string(rest, [], n)
   defp value("true" <> rest, _n), do: {true, rest}

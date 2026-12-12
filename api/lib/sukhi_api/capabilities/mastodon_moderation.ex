@@ -22,7 +22,7 @@ defmodule SukhiApi.Capabilities.MastodonModeration do
   use SukhiApi.Capability, addon: :moderation
 
   alias SukhiApi.GatewayRpc
-  alias SukhiApi.Views.{Id, MastodonAccount, MastodonRelationship}
+  alias SukhiApi.Views.{Id, MastodonAccount, MastodonRelationship, Timestamp}
 
   @impl true
   def routes do
@@ -124,7 +124,7 @@ defmodule SukhiApi.Capabilities.MastodonModeration do
               id: Id.encode(report.id),
               action_taken: false,
               comment: report.comment || "",
-              created_at: format_dt(Map.get(report, :inserted_at))
+              created_at: Timestamp.iso8601(Map.get(report, :registered_at))
             })
 
           {:error, _} ->
@@ -226,10 +226,6 @@ defmodule SukhiApi.Capabilities.MastodonModeration do
     end
   end
 
-
-  defp format_dt(%DateTime{} = dt), do: DateTime.to_iso8601(dt)
-  defp format_dt(%NaiveDateTime{} = dt), do: NaiveDateTime.to_iso8601(dt)
-  defp format_dt(_), do: nil
 
   defp rpc_error({:unavailable, why}), do: ok(503, GatewayRpc.unavailable_body(why))
 

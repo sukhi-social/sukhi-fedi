@@ -23,7 +23,9 @@ defmodule SukhiDelivery.PullFederation.OriginTest do
 
   setup do
     for view <- @store_views, do: @store.delete_all(view)
-    for table <- ~w(pull_peers peer_capabilities accounts), do: QueueRepo.delete_all(table)
+    # TRUNCATE: a row of `accounts` cannot be deleted (its trigger refuses), and CASCADE reaches
+    # what points at it.
+    QueueRepo.query!("TRUNCATE pull_peers, peer_capabilities, accounts CASCADE")
 
     Application.put_env(:sukhi_delivery, :domain, "origin.example")
 
@@ -38,8 +40,17 @@ defmodule SukhiDelivery.PullFederation.OriginTest do
   defp account(name),
     do: QueueRepo.insert!(%Account{id: Ecto.UUID.generate(version: 7), username: name}).id
 
+  # A follow is owned by its follower, so the follower has an account of its own.
   defp follow(account_id, follower_uri) do
-    attrs = %{follower_uri: follower_uri, followee_id: account_id, state: "accepted"}
+    follower_id = account("follower#{System.unique_integer([:positive])}")
+
+    attrs = %{
+      follower_uri: follower_uri,
+      follower_id: follower_id,
+      followee_id: account_id,
+      state: "accepted"
+    }
+
     @follow |> struct() |> @follow.changeset(attrs) |> @store.insert!()
   end
 
@@ -93,7 +104,12 @@ defmodule SukhiDelivery.PullFederation.OriginTest do
       now = DateTime.utc_now()
 
       QueueRepo.insert_all("pull_peers", [
-        %{host: "flaky.example", failures: Route.trip(), notified_at: DateTime.to_naive(now)}
+        %{
+          id: Ecto.UUID.dump!(Ecto.UUID.generate(version: 7)),
+          host: "flaky.example",
+          failures: Route.trip(),
+          notified_at: DateTime.to_naive(now)
+        }
       ])
 
       assert {["https://flaky.example/inbox"], []} =

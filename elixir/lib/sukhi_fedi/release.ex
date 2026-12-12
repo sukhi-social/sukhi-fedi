@@ -267,6 +267,20 @@ defmodule SukhiFedi.Release do
   `SukhiFedi.AccountRepo.Migrate`). Prints and returns the report.
 
       bin/combined eval 'SukhiFedi.Release.import_legacy("/import/rows.edn")'
+
+  ## If it stops partway
+
+  Every batch is committed as it is written, so a stop leaves part of the rows in both places, and
+  a second run refuses (it only fills empty ones). The old store and the cold backup are never
+  written, so starting over loses nothing:
+
+    1. stop the gateway;
+    2. move `$DATALEVIN_DIR/ecto_hosi` away;
+    3. in PostgreSQL: `TRUNCATE accounts, legacy_ids CASCADE`;
+    4. run the import again. If it names a table that still holds rows, truncate that one too.
+
+  It has finished when it prints its report and exits 0; the report's `written` counts per table
+  are what to set beside the export's manifest.
   """
   def import_legacy(rows_path) when is_binary(rows_path) do
     load_app()

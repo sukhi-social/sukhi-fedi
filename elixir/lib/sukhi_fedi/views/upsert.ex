@@ -11,7 +11,9 @@ defmodule SukhiFedi.Views.Upsert do
 
   * `{:ok, record}` — written now, or `{:replace, fields}` copied those fields onto the one there
   * `{:exists, record}` — `:nothing`, and one was there (the caller says what that means)
-  * `{:error, changeset}`
+  * `{:error, changeset}` — the changeset was not valid (nothing is looked up or written: a
+    record already there is not replaced by input that would not have been accepted), or the
+    insert failed
 
   Two writers at once: the later insert fails its unique constraint, and the record the earlier
   one wrote is looked up and handled the same way.
@@ -24,6 +26,9 @@ defmodule SukhiFedi.Views.Upsert do
 
   @spec put(Changeset.t(), [atom()], :nothing | {:replace, [atom()]}) ::
           {:ok, struct()} | {:exists, struct()} | {:error, Changeset.t()}
+  def put(%Changeset{valid?: false} = changeset, by, _on_found) when is_list(by),
+    do: {:error, changeset}
+
   def put(%Changeset{} = changeset, by, on_found) when is_list(by) do
     case find(changeset, by) do
       nil ->
