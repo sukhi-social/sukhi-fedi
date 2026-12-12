@@ -60,6 +60,15 @@ defmodule SukhiFedi.Integration.ModerationTest do
       refute quiet.id in Moderation.hidden_author_ids(alice.id)
     end
 
+    test "a host stored with capitals is the same host" do
+      alice = create_account!("udb_alice_case")
+      noisy = create_remote_account!("noisy", "Loud.Example")
+
+      {:ok, _} = Moderation.block_domain(alice.id, "loud.example")
+
+      assert Moderation.hidden_author_ids(alice.id) == [noisy.id]
+    end
+
     test "it never reaches the server-wide block" do
       alice = create_account!("udb_alice2")
       create_remote_account!("noisy", "loud.example")
@@ -110,7 +119,7 @@ defmodule SukhiFedi.Integration.ModerationTest do
     test "a value that is not a bare host name is refused" do
       alice = create_account!("udb_alice6")
 
-      for bad <- ["", "  ", "https://x.example", "x.example/path", "me@x.example", "x.example:8443", "a b"] do
+      for bad <- ["", "  ", "https://x.example", "x.example/path", "me@x.example", "x.example:8443", "a b", "x.example#top", "x.example?page=1"] do
         assert {:error, :invalid_domain} = Moderation.block_domain(alice.id, bad)
         assert {:error, :invalid_domain} = Moderation.unblock_domain(alice.id, bad)
       end

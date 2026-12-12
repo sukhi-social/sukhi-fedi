@@ -314,17 +314,24 @@ defmodule SukhiFedi.Addons.Moderation do
     domains =
       Repo.all(from u in UserDomainBlock, where: u.account_id == ^account_id, select: u.domain)
 
+    # An account's `domain` is kept as its actor URI spells it, and the blocks are lower-cased.
     if domains == [],
       do: [],
-      else: AccountRepo.all(from a in Account, where: a.domain in ^domains, select: a.id)
+      else:
+        AccountRepo.all(
+          from a in Account, where: fragment("lower(?)", a.domain) in ^domains, select: a.id
+        )
   end
 
-  # A bare host name, lower-cased. Anything with a scheme, path, user part
-  # or space is refused rather than guessed at.
+  # A bare host name, lower-cased. Anything that is more than the host of a URI
+  # (a scheme, port, path, query, fragment, user part) or has a space is refused
+  # rather than guessed at.
   defp normalize_user_domain(domain) do
     d = domain |> String.trim() |> String.downcase()
 
-    if d == "" or String.contains?(d, ["/", "@", " ", ":"]), do: nil, else: d
+    if d != "" and URI.parse("https://" <> d).host == d and not String.contains?(d, " "),
+      do: d,
+      else: nil
   end
 
   # ── instance blocks ──────────────────────────────────────────────────────
