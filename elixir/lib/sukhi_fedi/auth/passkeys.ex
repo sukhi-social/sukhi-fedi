@@ -260,17 +260,20 @@ defmodule SukhiFedi.Auth.Passkeys do
   defp find_credential(_), do: {:error, :unknown_credential}
 
   # A discoverable credential reports the userHandle it was created
-  # with (our account id). When present it must point at the same
-  # account the credential row belongs to — a mismatch is someone
-  # splicing ceremonies together.
+  # with: our account id, or, for a passkey made before the ids were
+  # UUIDs, the account's old number (the authenticator keeps it). When
+  # present it must name the account the credential row belongs to — a
+  # mismatch is someone splicing ceremonies together.
   defp user_handle_ok(nil, _cred), do: :ok
   defp user_handle_ok("", _cred), do: :ok
 
   defp user_handle_ok(handle_b64, cred) do
     expected = cred.account_id
 
-    case Base.url_decode64(to_string(handle_b64), padding: false) do
-      {:ok, ^expected} -> :ok
+    with {:ok, handle} <- Base.url_decode64(to_string(handle_b64), padding: false),
+         ^expected <- SukhiFedi.Views.Ids.to_uuid(handle, :account) do
+      :ok
+    else
       _ -> {:error, :verification_failed}
     end
   end
