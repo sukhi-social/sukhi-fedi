@@ -175,6 +175,7 @@ defmodule SukhiFedi.AccountDeletion do
     SukhiFedi.Views.Bookmark,
     SukhiFedi.Views.Mute,
     SukhiFedi.Views.Block,
+    SukhiFedi.Views.UserDomainBlock,
     SukhiFedi.Views.Draft,
     SukhiFedi.Views.Scheduled,
     SukhiFedi.Views.Marker,

@@ -46,6 +46,88 @@ defmodule SukhiFedi.Integration.ModerationTest do
     end
   end
 
+  describe "domain blocks of one's own" do
+    test "a block hides that host's accounts from this viewer only" do
+      alice = create_account!("udb_alice")
+      carol = create_account!("udb_carol")
+      noisy = create_remote_account!("noisy", "loud.example")
+      quiet = create_remote_account!("quiet", "calm.example")
+
+      assert {:ok, _} = Moderation.block_domain(alice.id, "Loud.Example")
+
+      assert Moderation.hidden_author_ids(alice.id) == [noisy.id]
+      assert Moderation.hidden_author_ids(carol.id) == []
+      refute quiet.id in Moderation.hidden_author_ids(alice.id)
+    end
+
+    test "a host stored with capitals is the same host" do
+      alice = create_account!("udb_alice_case")
+      noisy = create_remote_account!("noisy", "Loud.Example")
+
+      {:ok, _} = Moderation.block_domain(alice.id, "loud.example")
+
+      assert Moderation.hidden_author_ids(alice.id) == [noisy.id]
+    end
+
+    test "it never reaches the server-wide block" do
+      alice = create_account!("udb_alice2")
+      create_remote_account!("noisy", "loud.example")
+
+      {:ok, _} = Moderation.block_domain(alice.id, "loud.example")
+
+      assert Moderation.instance_policy("loud.example") == :pass
+      assert Moderation.silenced_author_ids() == []
+      assert {:ok, {[], 0}} = Moderation.list_instance_blocks(%{offset: 0, limit: 10})
+    end
+
+    test "an admin's block stays when a user lifts the same host" do
+      admin = create_account!("udb_admin")
+      alice = create_account!("udb_alice3")
+
+      {:ok, _} = Moderation.block_instance("evil.example", "suspend", "abuse", admin.id)
+      {:ok, _} = Moderation.block_domain(alice.id, "evil.example")
+      assert {:ok, 1} = Moderation.unblock_domain(alice.id, "evil.example")
+
+      assert Moderation.instance_policy("evil.example") == :reject
+    end
+
+    test "blocking twice keeps one; the list is this viewer's, newest first" do
+      alice = create_account!("udb_alice4")
+      bob = create_account!("udb_bob4")
+
+      {:ok, _} = Moderation.block_domain(alice.id, "a.example")
+      {:ok, _} = Moderation.block_domain(alice.id, "a.example")
+      {:ok, _} = Moderation.block_domain(alice.id, "b.example")
+      {:ok, _} = Moderation.block_domain(bob.id, "other.example")
+
+      assert {:ok, ["b.example", "a.example"]} = Moderation.list_domain_blocks(alice.id)
+      assert {:ok, ["other.example"]} = Moderation.list_domain_blocks(bob.id)
+    end
+
+    test "unblocking is idempotent, and lifts it from the viewer's hidden set" do
+      alice = create_account!("udb_alice5")
+      noisy = create_remote_account!("noisy", "loud.example")
+
+      {:ok, _} = Moderation.block_domain(alice.id, "loud.example")
+      assert noisy.id in Moderation.hidden_author_ids(alice.id)
+
+      assert {:ok, 1} = Moderation.unblock_domain(alice.id, "loud.example")
+      assert {:ok, 0} = Moderation.unblock_domain(alice.id, "loud.example")
+      assert Moderation.hidden_author_ids(alice.id) == []
+    end
+
+    test "a value that is not a bare host name is refused" do
+      alice = create_account!("udb_alice6")
+
+      for bad <- ["", "  ", "https://x.example", "x.example/path", "me@x.example", "x.example:8443", "a b", "x.example#top", "x.example?page=1"] do
+        assert {:error, :invalid_domain} = Moderation.block_domain(alice.id, bad)
+        assert {:error, :invalid_domain} = Moderation.unblock_domain(alice.id, bad)
+      end
+
+      assert {:ok, []} = Moderation.list_domain_blocks(alice.id)
+    end
+  end
+
   describe "reports" do
     test "create_report defaults to open status" do
       alice = create_account!("alice_rep")

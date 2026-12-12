@@ -37,6 +37,7 @@ defmodule SukhiFedi.Store.Hosi do
       SukhiFedi.Views.Pin,
       SukhiFedi.Views.Block,
       SukhiFedi.Views.Mute,
+      SukhiFedi.Views.UserDomainBlock,
       SukhiFedi.Views.AccountNote,
       SukhiFedi.Views.List,
       SukhiFedi.Views.ListMember,

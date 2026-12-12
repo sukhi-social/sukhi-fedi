@@ -128,13 +128,24 @@ defmodule SukhiFedi.Fedi.Builders do
     finalize_note(activity, p, "update")
   end
 
-  # Public, plus the FEP-1b12 group in `cc` when the post is addressed to a
-  # remote one (`audienceCc`): in `cc`, never `to`, where Mastodon would read
-  # it as a mention. One place, so Create and Update address the same way.
+  # The author's visibility, plus the FEP-1b12 group in `cc` when the post
+  # is addressed to a remote one (`audienceCc`): in `cc`, never `to`, where
+  # Mastodon would read it as a mention. One place, so Create and Update
+  # address the same way.
   defp note_audience(p) do
     group = if p["audienceCc"] == true, do: p["audience"], else: nil
-    Audience.public(p["actor"]) |> Audience.with_group_cc(group)
+    visibility_audience(p["visibility"], p["actor"]) |> Audience.with_group_cc(group)
   end
+
+  # Every note used to go out as Public, so a followers-only post reached
+  # remote servers addressed to everyone. Rows queued before `visibility`
+  # was carried have none: those were all sent as Public, so they stay so.
+  # Anything else unknown takes the narrowest audience that still reaches
+  # followers — "direct" never comes here (it is `dm/1`).
+  defp visibility_audience(nil, actor), do: Audience.public(actor)
+  defp visibility_audience("public", actor), do: Audience.public(actor)
+  defp visibility_audience("unlisted", actor), do: Audience.unlisted(actor)
+  defp visibility_audience(_, actor), do: Audience.followers_only(actor)
 
   # The Note object shared by `note/1` (Create) and `update/1` (Update).
   defp note_object(p, audience) do

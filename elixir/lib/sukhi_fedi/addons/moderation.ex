@@ -21,7 +21,7 @@ defmodule SukhiFedi.Addons.Moderation do
   alias SukhiFedi.{Audit, Outbox, AccountRepo, Repo}
   alias SukhiFedi.Schema.{Account, AdminAudit}
   alias SukhiFedi.Servers
-  alias SukhiFedi.Views.{Block, Mute, Note, Report, Server}
+  alias SukhiFedi.Views.{Block, Mute, Note, Report, Server, UserDomainBlock}
 
   # ── user-level mutes / blocks (no admin outbox) ──────────────────────────
 
@@ -79,14 +79,16 @@ defmodule SukhiFedi.Addons.Moderation do
 
   @doc """
   Account ids whose content a viewer should never see — everyone they've
-  blocked or muted. This is the one place that says "hidden from a viewer";
+  blocked or muted, and every account on a host they've blocked for
+  themselves. This is the one place that says "hidden from a viewer";
   timelines hide both these authors' own notes and their notes surfaced by
   someone else's boost. `nil` (an anonymous viewer) hides no one.
   """
   def hidden_author_ids(nil), do: []
 
   def hidden_author_ids(account_id) when is_uuid(account_id) do
-    # Blocks and live mutes: two reads merged here. The store has no UNION.
+    # Blocks, live mutes and own domain blocks: reads merged here. The store
+    # has no UNION.
     now = DateTime.utc_now()
 
     blocks = Repo.all(from b in Block, where: b.account_id == ^account_id, select: b.target_id)
@@ -98,7 +100,7 @@ defmodule SukhiFedi.Addons.Moderation do
           select: m.target_id
       )
 
-    Enum.uniq(mutes ++ blocks)
+    Enum.uniq(mutes ++ blocks ++ domain_blocked_author_ids(account_id))
   end
 
   @doc "Subset of `target_ids` that have blocked `account_id` (reverse blocks)."
@@ -249,6 +251,87 @@ defmodule SukhiFedi.Addons.Moderation do
           {:error, _, reason, _} -> {:error, reason}
         end
     end
+  end
+
+  # ── user-level domain blocks (one viewer's own; no admin outbox) ───────
+
+  @doc """
+  Block `domain` for `account_id` only (Mastodon `POST /api/v1/domain_blocks`).
+
+  This never touches the server-wide block: that is an admin's, and only
+  `block_instance/4` writes it. Idempotent.
+  """
+  @spec block_domain(String.t(), String.t()) ::
+          {:ok, %UserDomainBlock{}} | {:error, :invalid_domain | term()}
+  def block_domain(account_id, domain) when is_uuid(account_id) and is_binary(domain) do
+    case normalize_user_domain(domain) do
+      nil ->
+        {:error, :invalid_domain}
+
+      d ->
+        %UserDomainBlock{}
+        |> UserDomainBlock.changeset(%{account_id: account_id, domain: d})
+        |> SukhiFedi.Views.Upsert.put([:account_id, :domain], :nothing)
+        |> SukhiFedi.Views.Upsert.ok()
+    end
+  end
+
+  @doc "Lift `account_id`'s own block of `domain`. Idempotent."
+  @spec unblock_domain(String.t(), String.t()) ::
+          {:ok, non_neg_integer()} | {:error, :invalid_domain}
+  def unblock_domain(account_id, domain) when is_uuid(account_id) and is_binary(domain) do
+    case normalize_user_domain(domain) do
+      nil ->
+        {:error, :invalid_domain}
+
+      d ->
+        {n, _} =
+          Repo.delete_all(
+            from u in UserDomainBlock, where: u.account_id == ^account_id and u.domain == ^d
+          )
+
+        {:ok, n}
+    end
+  end
+
+  @doc "The domains `account_id` has blocked for themselves, newest first."
+  @spec list_domain_blocks(String.t()) :: {:ok, [String.t()]}
+  def list_domain_blocks(account_id) when is_uuid(account_id) do
+    # The id is a UUIDv7, so it sorts by when the block was made.
+    {:ok,
+     Repo.all(
+       from u in UserDomainBlock,
+         where: u.account_id == ^account_id,
+         order_by: [desc: u.id],
+         select: u.domain
+     )}
+  end
+
+  # Remote account ids on the hosts `account_id` has blocked for themselves.
+  # Part of `hidden_author_ids/1`, so every surface that already drops a
+  # viewer's blocks and mutes drops these too.
+  defp domain_blocked_author_ids(account_id) do
+    domains =
+      Repo.all(from u in UserDomainBlock, where: u.account_id == ^account_id, select: u.domain)
+
+    # An account's `domain` is kept as its actor URI spells it, and the blocks are lower-cased.
+    if domains == [],
+      do: [],
+      else:
+        AccountRepo.all(
+          from a in Account, where: fragment("lower(?)", a.domain) in ^domains, select: a.id
+        )
+  end
+
+  # A bare host name, lower-cased. Anything that is more than the host of a URI
+  # (a scheme, port, path, query, fragment, user part) or has a space is refused
+  # rather than guessed at.
+  defp normalize_user_domain(domain) do
+    d = domain |> String.trim() |> String.downcase()
+
+    if d != "" and URI.parse("https://" <> d).host == d and not String.contains?(d, " "),
+      do: d,
+      else: nil
   end
 
   # ── instance blocks ──────────────────────────────────────────────────────

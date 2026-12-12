@@ -15,4 +15,18 @@ defmodule SukhiDelivery.Outbox.PayloadTest do
       end
     end
   end
+
+  describe "maybe_put_visibility/2 (the builder addresses by it)" do
+    test "the three that federate as a note are carried" do
+      for v <- ["public", "unlisted", "followers"] do
+        assert %{visibility: ^v} = Payload.maybe_put_visibility(%{}, v)
+      end
+    end
+
+    test "anything else is left off" do
+      for v <- [nil, "direct", "", 1] do
+        assert Payload.maybe_put_visibility(%{a: 1}, v) == %{a: 1}
+      end
+    end
+  end
 end

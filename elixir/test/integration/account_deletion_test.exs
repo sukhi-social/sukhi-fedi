@@ -127,10 +127,16 @@ defmodule SukhiFedi.Integration.AccountDeletionTest do
     {:ok, d} = AccountDeletion.request(a, ~U[2026-10-25 12:00:00Z])
     assert :more = AccountDeletion.finish_step(d)
     Repo.insert!(Mute.changeset(%Mute{}, %{account_id: a.id, target_id: a.id}))
+    {:ok, _} = SukhiFedi.Addons.Moderation.block_domain(a.id, "loud.example")
 
     assert :done = run_to_the_end(d)
 
     assert Repo.aggregate(from(m in Mute, where: m.account_id == ^a.id), :count) == 0
+
+    assert Repo.aggregate(
+             from(u in SukhiFedi.Views.UserDomainBlock, where: u.account_id == ^a.id),
+             :count
+           ) == 0
   end
 
   test "a closed account is gone from lookups, and cannot sign in", %{account: a} do
