@@ -136,10 +136,7 @@ defmodule SukhiFedi.AP.Instructions.Follows do
         followee_id: followee_id,
         state: "accepted"
       })
-      |> SukhiFedi.Views.Upsert.put(
-        [:follower_uri, :followee_id],
-        if(is_binary(follow_id), do: {:replace, [:ap_id]}, else: :nothing)
-      )
+      |> SukhiFedi.Views.Upsert.put([:follower_uri, :followee_id], {:renew, [:ap_id]})
 
       Notifications.create(%{
         account_id: followee_id,
