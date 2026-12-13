@@ -1,0 +1,37 @@
+(* 出力: main = (<> | <> | <("::/96" | "::1")> | Up V4 (1 | 1 | 1 | 1) | Up "127.0.0.0/8 ループバック" | Up V4 (192 | 0 | 64 | 1) | Up V4 (172 | 32 | 0 | 1) | Up "::/96 (:: と ::1 を含む)" | Up "::ffff:0:0/96 IPv4-mapped の中の 127.0.0.0/8 ループバック" | Up "外へ出てよい" | Up "64:ff9b::/96 NAT64 の中の 127.0.0.0/8 ループバック" | Up "2002::/16 6to4 の中の 10.0.0.0/8 私用" | Up "ff00::/8 マルチキャスト" | Up "外へ出てよい" | Down "混ざる") *)
+use fedi.ipguard;
+
+(* 2 つの行の範囲の列が重なるか: 短いほうの長さまで、全部の位置で範囲が交われば重なる *)
+meet? : ((Int | Int) | (Int | Int)) => u'() +| d'();
+meet? := _ -> (r | s) |-> r -> (a | b) |-> s -> (c | d) |-> { (b < c)? -> () -> inD ; (d < a)? -> () -> inD ; else -> () -> inU };
+
+overlap? : (Int | Int)* => (Int | Int)* => u'() +| d'();
+overlap? rs := _ -> ss |-> ss -> zip rs -> throughAll (meet?)? -> answerWith ();
+
+clash? : Str => (Int | Int)* => (Str | (Int | Int)*) => u'(Str | Str) +| d'();
+clash? n rs := _ -> (m | ss) |-> ss -> overlap rs? -> answerWith (n | m) -> { Up(p) |-> p -> inU ; Down |-> () -> inD };
+
+(* 表の中の、重なる組の名前。空なら表は重ならない *)
+pairsIn : (Str | (Int | Int)*)* => (Str | Str)*;
+rec pairsIn := _ -> (:)? -> {
+  Up(h | t) |-> h -> (n | rs) |-> (t -> keep (clash n rs?) | t -> pairsIn) -> (① ++ ②) ;
+  Down |-> <>
+};
+
+drop6 : (Str | 行き先 | (Int | Int)*) => (Str | (Int | Int)*);
+drop6 := _ -> (n | d | rs) |-> (n | rs);
+
+main := ( blocked4 -> pairsIn | rows6 -> map drop6 -> pairsIn
+        | <("::/96" | <(0 | 0), (0 | 0)>), ("::1" | <(0 | 0), (0 | 0), (0 | 0)>), ("2002::/16" | <(0x2002 | 0x2002)>)> -> pairsIn
+        | (1 | 1 | 1 | 1) -> Ip.V4 -> publicIp?
+        | (127 | 0 | 0 | 1) -> Ip.V4 -> blockedBy?
+        | (192 | 0 | 64 | 1) -> Ip.V4 -> publicIp?
+        | (172 | 32 | 0 | 1) -> Ip.V4 -> publicIp?
+        | (0 | 0 | 0 | 0 | 0 | 0 | 0 | 1) -> Ip.V6 -> blockedBy?
+        | (0 | 0 | 0 | 0 | 0 | 0xFFFF | 0x7F00 | 1) -> Ip.V6 -> blockedBy?
+        | (0 | 0 | 0 | 0 | 0 | 0xFFFF | 0x5DB8 | 0xD822) -> Ip.V6 -> publicIp? -> answerWith "外へ出てよい"
+        | (0x64 | 0xFF9B | 0 | 0 | 0 | 0 | 0x7F00 | 1) -> Ip.V6 -> blockedBy?
+        | (0x2002 | 0x0A00 | 0x0001 | 0 | 0 | 0 | 0 | 1) -> Ip.V6 -> blockedBy?
+        | (0xFF02 | 0 | 0 | 0 | 0 | 0 | 0 | 1) -> Ip.V6 -> blockedBy?
+        | (0x2606 | 0x4700 | 0 | 0 | 0 | 0 | 0 | 0x1111) -> Ip.V6 -> publicIp? -> answerWith "外へ出てよい"
+        | <(93 | 184 | 216 | 34) -> Ip.V4, (0xFF02 | 0 | 0 | 0 | 0 | 0 | 0 | 1) -> Ip.V6> -> allPublic? -> answerWith "混ざる" );

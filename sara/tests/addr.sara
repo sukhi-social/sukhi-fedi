@@ -1,0 +1,9 @@
+(* 出力: main = (Up Url ("https" | "a.example" | "8443" | "/users/u") | Up "a.example" | Down () | Down () | Up "https://a.example/x" | Down "https://a.example/x" | Up "https://sukhi.social:443/users/u" | Down "https://sukhi.social.evil/users/u" | Up "http://localhost:4000/users/u" | "u" | "/users/u/featured") *)
+use fedi.addr;
+
+main := ( "HTTPS://Evil@A.Example:8443/users/u?x=1" -> url?
+        | "https://a.example/users/u" -> hostOf? | "mailto:x" -> hostOf? | "https:///nohost" -> hostOf?
+        | "https://a.example/x" -> sameHost "https://A.EXAMPLE/y"? | "https://a.example/x" -> sameHost "https://b.example/y"?
+        | "https://sukhi.social:443/users/u" -> ownHost "sukhi.social"? | "https://sukhi.social.evil/users/u" -> ownHost "sukhi.social"?
+        | "http://localhost:4000/users/u" -> ownHost "localhost:4000"?
+        | "https://a.example/users/u" -> lastSegment | "https://a.example/users/u/featured" -> pathOf );

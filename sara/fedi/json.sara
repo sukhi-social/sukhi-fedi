@@ -1,0 +1,60 @@
+(* SPDX-License-Identifier: AGPL-3.0-or-later *)
+(* fedi.json: 届いた JSON の、sara の側の形。use fedi.json; で読む。
+
+   - バイト列から J にするのは、外側(Elixir の Jason)の仕事。sara は、もう木になった J だけを見る。
+   - 真偽の型を持たないのは sara の芯と同じ。JSON の true / false は、ただの 2 つの札 JYes / JNo。
+   - 数は Int だけ(ActivityPub の判断に小数は出てこない。来たら外側で JNull にする)。
+   - Elixir の Extract.extract_uri(文字列か、id / @id を持つ埋め込み)は、ここの ref? 1 つにまとめた。 *)
+
+type J := JStr Str +| JNum Int +| JList J* +| JObj (Str | J)* +| JYes +| JNo +| JNull;
+
+(* 欄 k の値。欄がなければ下に () *)
+field? : Str => J => u'J +| d'();
+field? k := _ -> { JObj(kvs) |-> kvs -> lookup k? ; else |-> () -> inD };
+
+(* 空でない文字列なら、その中身 *)
+text? : J => u'Str +| d'();
+text? := _ -> { JStr(s) |-> { (s = "")? -> () -> inD ; else -> s -> inU } ; else |-> () -> inD };
+
+(* 欄 k が空でない文字列なら、その中身 *)
+textAt? : Str => J => u'Str +| d'();
+textAt? k := _ -> field k? ->? text?;
+
+(* 欄 k が、名前 name の文字列か(ActivityPub の "type" を見るとき) *)
+kindIs? : Str => J => u'J +| d'J;
+kindIs? name := _ -> j |-> j -> textAt "type"? -> { Up(t) |-> { (t = name)? -> j -> inU ; else -> j -> inD } ; Down |-> j -> inD };
+
+(* 関数の列を順にかけて、最初に上に出たもの *)
+firstOf? : (A => u'B +| d'C)* => A => u'B +| d'();
+rec firstOf? fs := _ -> x |-> fs -> (:)? -> {
+  Up(f | rest) |-> x -> f -> { Up(b) |-> b -> inU ; Down |-> x -> firstOf rest? } ;
+  Down |-> () -> inD
+};
+
+(* ActivityPub の参照: 文字列の IRI か、id(または @id)を持つ埋め込み。
+   fedify は actor に Person を丸ごと入れてくるので、どちらも受ける *)
+ref? : J => u'Str +| d'();
+ref? := _ -> firstOf <text?, textAt "id"?, textAt "@id"?>?;
+
+(* 欄 k の参照 *)
+refAt? : Str => J => u'Str +| d'();
+refAt? k := _ -> field k? ->? ref?;
+
+(* 宛先の集まり(to、cc): 1 つの参照でも、参照の列でもよい。参照でないものは落とす。
+   Elixir の normalize_collection は列の中身を確かめず、埋め込みが混ざると後の String.ends_with? で落ちていた *)
+refs : J => Str*;
+refs := _ -> j |-> j -> {
+  JList(xs) |-> xs -> keep ref? ;
+  else |-> j -> ref? -> { Up(r) |-> <r> ; Down |-> <> }
+};
+
+(* 欄 k の、宛先の集まり。欄がなければ空 *)
+refsAt : Str => J => Str*;
+refsAt k := _ -> field k? -> { Up(v) |-> v -> refs ; Down |-> <> };
+
+textPair : (Str | Str) => (Str | J);
+textPair := _ -> (k | v) |-> (k | v -> J.JStr);
+
+(* 組み立て: (欄の名前 | 文字列) の列から JObj *)
+objOfTexts : (Str | Str)* => J;
+objOfTexts := _ -> map textPair -> J.JObj;

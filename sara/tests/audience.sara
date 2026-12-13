@@ -1,0 +1,19 @@
+(* 出力: main = (<"public", "unlisted", "followers", "direct", "direct", "public"> | Up Followers () | Down Followers () | Up Direct () | Up Unlisted () | <"public", "unlisted"> | <"public", "unlisted", "followers">) *)
+use fedi.audience;
+
+addressed : Str* => Str* => J;
+addressed to cc := <("to" | to -> map (fn [ s |-> s -> J.JStr ]) -> J.JList), ("cc" | cc -> map (fn [ s |-> s -> J.JStr ]) -> J.JList)> -> J.JObj;
+
+pub := "https://www.w3.org/ns/activitystreams#Public";
+
+main := ( <addressed <pub> <"https://a.example/users/u/followers">,
+           addressed <"https://a.example/users/u/followers"> <"as:Public">,
+           addressed <"https://a.example/users/u/followers"> <>,
+           addressed <"https://b.example/users/v"> <>,
+           addressed <> <>,
+           <("to" | pub -> J.JStr)> -> J.JObj> -> map visibilityFrom -> map rangeName
+        | () -> 公開範囲.Followers -> visibleTo (() -> 間柄.フォロワー)?
+        | () -> 公開範囲.Followers -> visibleTo (() -> 間柄.宛先の人)?
+        | () -> 公開範囲.Direct -> visibleTo (() -> 間柄.宛先の人)?
+        | () -> 公開範囲.Unlisted -> visibleTo (() -> 間柄.未ログイン)?
+        | publicOnly | notDirect );

@@ -1,0 +1,321 @@
+(* SPDX-License-Identifier: AGPL-3.0-or-later *)
+(* fedi.inbox: 受信箱の芯。届いた活動を「何をするか」の列にする。use fedi.inbox; で読む。
+
+   Elixir の形(Fedi.Inbox.handle と AP.Instructions.execute):
+     1. 分類は type の文字列を見るだけで、Follow と QuoteRequest 以外は生の JSON のまま "save" に入れる。
+     2. 実行は、信じてよいかを 1 回見たあと、maybe_handle_* を 16 個、毎回全部呼ぶ。
+        どれが動くかは、各ハンドラーが自分の頭のパターンで決める(合わなければ :ok で素通り)。
+
+   ここでの形:
+     1. classify が 1 回だけ生の J を読み、閉じた和の「活動」にする。以後、生の JSON を掘りに戻らない(CODE_STYLE §2)。
+     2. originOf が、中身を信じてよいか(出どころ)を 1 回だけ決める。
+     3. route が、(出どころ | 活動)から「手続き」の列を返す。{ } の腕は重ならず、全部の場合を挙げないと通らない。
+        1 つの活動で 2 つ以上のことをするとき(Announce は知らせると写す)は、その腕の列に並べて書く。
+        Elixir で「Accept が来ると 4 つのハンドラーが見に行き、たいていは 3 つが素通り」だったところが、
+        ここでは 1 本の腕と、その腕に書いた列になる。
+     4. 手続きを実際に行う(DB に書く、相手の受信箱を引く、配る)のは外側。sara は何も書かず、決めるだけ。
+
+   ここは何も読み書きしない。DB と通信が要る判断(相手の行があるか、リレーを購読しているか)は、
+   手続きの中身として外側に渡す。 *)
+
+use fedi.json;
+use fedi.addr;
+use fedi.audience;
+
+(* ---- 型 ---- *)
+
+type 答え := 受ける +| 断る;
+type 向き := 留める +| 外す;
+
+(* Accept / Reject が、何への答えか。id だけで答えてくるサーバーには、こちらの付けた id の形で見分ける *)
+type 何への := ToFollow J +| ToQuote J +| ToJoin J +| OurFollowId Str +| OurJoinId Str +| ToOther;
+
+(* Undo が、何を取り消すか *)
+type 取り消し := OfFollow J +| OfReaction J +| OfBoost J +| OfOther;
+
+(* 届いた活動。誰が(actor)は、読めたものだけがここまで来る *)
+type 活動 :=
+     Follow (Str | Str | Str)             (* 誰が | 誰を | その Follow の id *)
+  +| QuoteRequest (Str | J)               (* 誰が | 生 *)
+  +| Create (Str | J)                     (* 誰が | 中身(object) *)
+  +| Announce (Str | J)                   (* 誰が | 生 *)
+  +| React (Str | J)                      (* Like と EmojiReact。誰が | 生 *)
+  +| Answer (答え | Str | 何への | J)      (* Accept と Reject。答え | 誰が | 何への | 生 *)
+  +| Update (Str | J)                     (* 誰が | 中身 *)
+  +| Delete (Str | Str)                   (* 誰が | 消すものの id *)
+  +| Pin (向き | Str | Str | Str)          (* Add と Remove。向き | 誰が | 投稿 | どの集まりへ *)
+  +| Move (Str | Str)                     (* 誰が | 引っ越し先 *)
+  +| Undo (Str | 取り消し)
+  +| Unhandled Str                        (* 型は分かるが、することがない(Block、Flag) *)
+  +| Unknown;
+
+(* HTTP 署名の、鍵の持ち主のホスト。内部は、受信箱を通らない再生とテスト *)
+type 署名 := 内部 +| 鍵の主 Str +| 署名なし;
+
+(* FEP-8b32 の証明: 活動の actor が、中身に自分で署名していたか *)
+type 証明 := 著者の証明あり +| 著者の証明なし;
+
+(* 中身をそのまま信じてよいか。運ばれた写し(リレーの転送など)は、運び手のホストと証明を持つ *)
+type 出どころ := 本人 +| 運ばれた (Str | 証明);
+
+(* 外側にしてもらうこと。名前は Elixir のハンドラーにそろえた *)
+type 手続き :=
+     AcceptFollow (Str | Str | Str)       (* Follows.handle_accepted_follow: 誰が | 誰を | Follow の id *)
+  +| AnswerQuoteRequest J                 (* Quotes.handle_quote_request *)
+  +| StoreDm (Str | J)                    (* DMs: 誰から | 中身 *)
+  +| MirrorNote (Str | J)                 (* Mirror.maybe_mirror_create_note *)
+  +| NotifyBoost (Str | J)                (* Boosts.maybe_notify_announce *)
+  +| MaterializeBoost J                   (* Boosts.materialize_boost。自分で引き直すので、運ばれた写しにも使える *)
+  +| StoreReaction (Str | J)
+  +| SettleRelay (答え | Str)             (* Relays.accept / reject。リレーでない相手なら、外側で何も変わらない *)
+  +| SettleFollow J                       (* 埋め込みの Follow が受けられた *)
+  +| SettleFollowById (Str | Str)         (* Follow の id | 答えた人 *)
+  +| SettleJoin (答え | Str | J)          (* 答え | グループ | Join か、その id *)
+  +| SettleQuote (答え | J)
+  +| RefreshPoll (Str | J)
+  +| EditNote (Str | J)
+  +| RefreshActor Str
+  +| DeleteNote (Str | Str)               (* 誰が | id *)
+  +| SetPin (向き | Str | Str)             (* 向き | こちらの利用者名 | 投稿 *)
+  +| MoveAccount (Str | Str)              (* 前の actor | 新しい actor *)
+  +| UndoFollow (Str | J)
+  +| UndoReaction (Str | J)
+  +| UndoBoost (Str | J)
+  +| IngestRelayed (Str | 証明 | J);      (* Relayed.maybe_ingest: 運び手 | 証明 | 生 *)
+
+(* ---- 小さい部品 ---- *)
+
+(* 答えの列が全部上なら上(チェックリスト) *)
+allYes? : (u'() +| d'())* => u'() +| d'();
+rec allYes? := _ -> (:)? -> { Up(h | t) |-> h -> { Up |-> t -> allYes? ; Down |-> () -> inD } ; Down |-> () -> inU };
+
+(* 上なら列をそのまま、下なら空 *)
+onlyIf : (u'() +| d'()) => A* => A*;
+onlyIf c := _ -> xs |-> c -> { Up |-> xs ; Down |-> <> };
+
+orEmpty : (u'Str +| d'()) => Str;
+orEmpty := _ -> { Up(s) |-> s ; Down |-> "" };
+
+objectOf : J => J;
+objectOf := _ -> field "object"? -> { Up(o) |-> o ; Down |-> () -> J.JNull };
+
+(* J が埋め込みの物(JObj)か *)
+isObj? : J => u'J +| d'J;
+isObj? := _ -> j |-> j -> { JObj |-> j -> inU ; else |-> j -> inD };
+
+(* 中身の type が names のどれか *)
+kindIn? : Str* => J => u'J +| d'J;
+kindIn? names := _ -> j |-> j -> textAt "type"? -> { Up(t) |-> t -> in names? -> answerWith j ; Down |-> j -> inD };
+
+postKinds : Str*;
+postKinds := <"Note", "Article", "Question">;
+
+actorKinds : Str*;
+actorKinds := <"Person", "Service", "Application", "Group", "Organization">;
+
+ourPrefix : Str => Str => Str;
+ourPrefix dom := _ -> path |-> <"https://", dom, path> -> concat;
+
+(* ---- 分類(Fedi.Inbox.handle) ---- *)
+
+(* Accept / Reject の object から、何への答えか *)
+replyTarget : Str => J => 何への;
+replyTarget dom := _ -> obj |-> obj -> {
+  JStr(id) |-> id -> dropPrefix ("/follows/" -> ourPrefix dom)? -> {
+    Up |-> id -> 何への.OurFollowId ;
+    Down |-> id -> dropPrefix ("/joins/" -> ourPrefix dom)? -> { Up |-> id -> 何への.OurJoinId ; Down |-> () -> 何への.ToOther }
+  } ;
+  else |-> obj -> textAt "type"? -> {
+    Up(k) |-> {
+      (k = "Follow")? -> obj -> 何への.ToFollow ;
+      (k = "QuoteRequest")? -> obj -> 何への.ToQuote ;
+      (k = "Join")? -> obj -> 何への.ToJoin ;
+      else -> () -> 何への.ToOther
+    } ;
+    Down |-> () -> 何への.ToOther
+  }
+};
+
+undoTarget : J => 取り消し;
+undoTarget := _ -> inner |-> inner -> textAt "type"? -> {
+  Up(k) |-> {
+    (k = "Follow")? -> inner -> 取り消し.OfFollow ;
+    (k = "Like")? -> inner -> 取り消し.OfReaction ;
+    (k = "EmojiReact")? -> inner -> 取り消し.OfReaction ;
+    (k = "Announce")? -> inner -> 取り消し.OfBoost ;
+    else -> () -> 取り消し.OfOther
+  } ;
+  Down |-> () -> 取り消し.OfOther
+};
+
+followOf : Str => J => 活動;
+followOf a := _ -> raw |-> raw -> refAt "object"? -> {
+  Up(who) |-> (a | who | raw -> textAt "id"? -> orEmpty) -> 活動.Follow ;
+  Down |-> () -> 活動.Unknown
+};
+
+createOf : Str => J => 活動;
+createOf a := _ -> raw |-> raw -> objectOf -> isObj? -> { Up(o) |-> (a | o) -> 活動.Create ; Down |-> () -> 活動.Unknown };
+
+deleteOf : Str => J => 活動;
+deleteOf a := _ -> raw |-> raw -> refAt "object"? -> { Up(id) |-> (a | id) -> 活動.Delete ; Down |-> () -> 活動.Unknown };
+
+pinOf : 向き => Str => J => 活動;
+pinOf dir a := _ -> raw |-> raw -> textAt "object"? -> {
+  Up(note) |-> raw -> textAt "target"? -> { Up(t) |-> (dir | a | note | t) -> 活動.Pin ; Down |-> () -> 活動.Unknown } ;
+  Down |-> () -> 活動.Unknown
+};
+
+moveOf : Str => J => 活動;
+moveOf a := _ -> raw |-> raw -> refAt "target"? -> { Up(t) |-> (a | t) -> 活動.Move ; Down |-> () -> 活動.Unknown };
+
+undoOf : Str => J => 活動;
+undoOf a := _ -> raw |-> raw -> objectOf -> isObj? -> { Up(i) |-> (a | i -> undoTarget) -> 活動.Undo ; Down |-> () -> 活動.Unknown };
+
+answerOf : 答え => Str => Str => J => 活動;
+answerOf ans dom a := _ -> raw |-> (ans | a | raw -> objectOf -> replyTarget dom | raw) -> 活動.Answer;
+
+(* type が t、actor が a の活動を分ける *)
+byKind : Str => (Str | Str | J) => 活動;
+byKind dom := _ -> (t | a | raw) |-> {
+  (t = "Follow")? -> raw -> followOf a ;
+  (t = "QuoteRequest")? -> (a | raw) -> 活動.QuoteRequest ;
+  (t = "Create")? -> raw -> createOf a ;
+  (t = "Announce")? -> (a | raw) -> 活動.Announce ;
+  (t = "Like")? -> (a | raw) -> 活動.React ;
+  (t = "EmojiReact")? -> (a | raw) -> 活動.React ;
+  (t = "Accept")? -> raw -> answerOf (() -> 答え.受ける) dom a ;
+  (t = "Reject")? -> raw -> answerOf (() -> 答え.断る) dom a ;
+  (t = "Update")? -> raw -> objectOf -> isObj? -> { Up(o) |-> (a | o) -> 活動.Update ; Down |-> () -> 活動.Unknown } ;
+  (t = "Delete")? -> raw -> deleteOf a ;
+  (t = "Add")? -> raw -> pinOf (() -> 向き.留める) a ;
+  (t = "Remove")? -> raw -> pinOf (() -> 向き.外す) a ;
+  (t = "Move")? -> raw -> moveOf a ;
+  (t = "Undo")? -> raw -> undoOf a ;
+  (t = "Block")? -> t -> 活動.Unhandled ;
+  (t = "Flag")? -> t -> 活動.Unhandled ;
+  else -> () -> 活動.Unknown
+};
+
+(* 生の活動を、1 回だけ読んで分ける。dom はこのサーバーのドメイン *)
+classify : Str => J => 活動;
+classify dom := _ -> raw |-> raw -> textAt "type"? -> {
+  Up(t) |-> raw -> refAt "actor"? -> { Up(a) |-> (t | a | raw) -> byKind dom ; Down |-> () -> 活動.Unknown } ;
+  Down |-> () -> 活動.Unknown
+};
+
+(* ---- 信じてよいか(Instructions.trusted_inline_origin?) ---- *)
+
+(* actor のホストが、鍵の持ち主のホストと同じときだけ本人 *)
+originOf : 署名 => 証明 => Str => 出どころ;
+originOf sig proof := _ -> actor |-> sig -> {
+  内部 |-> () -> 出どころ.本人 ;
+  鍵の主(h) |-> actor -> hostOf? -> {
+    Up(ah) |-> { (ah = h)? -> () -> 出どころ.本人 ; else -> (h | proof) -> 出どころ.運ばれた } ;
+    Down |-> (h | proof) -> 出どころ.運ばれた
+  } ;
+  署名なし |-> ("" | proof) -> 出どころ.運ばれた
+};
+
+(* ---- 振り分け(Instructions.execute) ---- *)
+
+(* 写してよい投稿か: 種類が投稿で、id がこちらのホストでなく、id と書いた人と運んだ人のホストがそろう *)
+mirrorable? : Str => Str => J => u'() +| d'();
+mirrorable? dom a := _ -> obj |-> obj -> textAt "id"? -> {
+  Up(id) |-> (obj -> refAt "attributedTo"? -> { Up(w) |-> w ; Down |-> a }) -> by |->
+    < obj -> kindIn postKinds? -> answerWith (),
+      id -> ownHost dom? -> answerWith () -> flip,
+      id -> sameHost by? -> answerWith (),
+      by -> sameHost a? -> answerWith () > -> allYes? ;
+  Down |-> () -> inD
+};
+
+(* 中身の id が、運んだ人と同じホストか(Update と Delete は、その物の出どころだけが触れる) *)
+ownedBy? : Str => J => u'() +| d'();
+ownedBy? a := _ -> obj |-> obj -> ref? -> { Up(id) |-> id -> sameHost a? -> answerWith () ; Down |-> () -> inD };
+
+createSteps : Str => (Str | J) => 手続き*;
+createSteps dom := _ -> (a | obj) |-> obj -> visibilityFrom -> {
+  Direct |-> <(a | obj) -> 手続き.StoreDm> ;
+  else |-> <(a | obj) -> 手続き.MirrorNote> -> onlyIf (obj -> mirrorable dom a?)
+};
+
+answerSteps : (答え | Str | 何への | J) => 手続き*;
+answerSteps := _ -> (ans | a | target | raw) |-> (<(ans | a) -> 手続き.SettleRelay> | target -> {
+  ToFollow(f) |-> ans -> { 受ける |-> <f -> 手続き.SettleFollow> ; 断る |-> <> } ;
+  ToQuote |-> <(ans | raw) -> 手続き.SettleQuote> ;
+  ToJoin(j) |-> <(ans | a | j) -> 手続き.SettleJoin> ;
+  OurFollowId(id) |-> ans -> { 受ける |-> <(id | a) -> 手続き.SettleFollowById> ; 断る |-> <> } ;
+  OurJoinId(id) |-> <(ans | a | id -> J.JStr) -> 手続き.SettleJoin> ;
+  ToOther |-> <>
+}) -> (① ++ ②);
+
+updateSteps : Str => (Str | J) => 手続き*;
+updateSteps dom := _ -> (a | obj) |-> obj -> textAt "type"? -> orEmpty -> k |-> {
+  (k = "Question")? -> <(a | obj) -> 手続き.RefreshPoll> -> onlyIf (obj -> ownedBy a?) ;
+  else -> obj -> kindIn <"Note", "Article">? -> {
+    Up |-> <(a | obj) -> 手続き.EditNote> -> onlyIf (obj -> ownedBy a?) ;
+    Down |-> <a -> 手続き.RefreshActor> -> onlyIf (< obj -> kindIn actorKinds? -> answerWith (),
+                                                    obj -> textAt "id"? -> orEmpty -> same a? -> answerWith (),
+                                                    a -> ownHost dom? -> answerWith () -> flip > -> allYes?)
+  }
+};
+
+pinSteps : Str => (向き | Str | Str | Str) => 手続き*;
+pinSteps dom := _ -> (dir | a | note | target) |-> <(dir | a -> lastSegment | note) -> 手続き.SetPin>
+  -> onlyIf (< a -> ownHost dom? -> answerWith (), target -> dropSuffix "/featured"? -> answerWith () > -> allYes?);
+
+undoSteps : (Str | 取り消し) => 手続き*;
+undoSteps := _ -> (a | what) |-> what -> {
+  OfFollow(i) |-> <(a | i) -> 手続き.UndoFollow> ;
+  OfReaction(i) |-> <(a | i) -> 手続き.UndoReaction> ;
+  OfBoost(i) |-> <(a | i) -> 手続き.UndoBoost> ;
+  OfOther |-> <>
+};
+
+(* 本人が送ってきたもの: 中身をそのまま信じてよい *)
+trustedSteps : Str => 活動 => 手続き*;
+trustedSteps dom := _ -> {
+  Follow(a | who | id) |-> <(a | who | id) -> 手続き.AcceptFollow> ;
+  QuoteRequest(a | raw) |-> <raw -> 手続き.AnswerQuoteRequest> ;
+  Create(a | obj) |-> (a | obj) -> createSteps dom ;
+  Announce(a | raw) |-> <(a | raw) -> 手続き.NotifyBoost, raw -> 手続き.MaterializeBoost> ;
+  React(a | raw) |-> <(a | raw) -> 手続き.StoreReaction> ;
+  Answer(ans | a | target | raw) |-> (ans | a | target | raw) -> answerSteps ;
+  Update(a | obj) |-> (a | obj) -> updateSteps dom ;
+  Delete(a | id) |-> <(a | id) -> 手続き.DeleteNote> -> onlyIf (id -> sameHost a? -> answerWith ()) ;
+  Pin(dir | a | note | target) |-> (dir | a | note | target) -> pinSteps dom ;
+  Move(a | target) |-> <(a | target) -> 手続き.MoveAccount> ;
+  Undo(a | what) |-> (a | what) -> undoSteps ;
+  Unhandled |-> <> ;
+  Unknown |-> <>
+};
+
+(* 運ばれた写し: 中身は信じない。引き直す手続きだけを出す *)
+forwardedSteps : (Str | 証明) => 活動 => 手続き*;
+forwardedSteps carrier := _ -> act |-> carrier -> (h | proof) |-> act -> {
+  Announce(a | raw) |-> <raw -> 手続き.MaterializeBoost, (h | proof | raw) -> 手続き.IngestRelayed> ;
+  Create(a | obj) |-> <(h | proof | obj) -> 手続き.IngestRelayed> ;
+  else |-> <>
+};
+
+route : Str => (出どころ | 活動) => 手続き*;
+route dom := _ -> (o | act) |-> o -> {
+  本人 |-> act -> trustedSteps dom ;
+  運ばれた(c) |-> act -> forwardedSteps c
+};
+
+(* 受信箱の全部: 分けて、出どころを決めて、振り分ける *)
+inbox : Str => 署名 => 証明 => J => 手続き*;
+inbox dom sig proof := _ -> raw |-> (raw -> refAt "actor"? -> orEmpty -> originOf sig proof | raw -> classify dom) -> route dom;
+
+(* ---- 返事を組む(Fedi.Inbox の Accept(Follow)) ----
+   id(UUID)を作るのは外側。sara は、もらった id で形を組むだけ *)
+acceptFollowBody : (Str | Str | Str | Str) => J;
+acceptFollowBody := _ -> (acceptId | follower | followee | followId) |-> <
+  ("@context" | "https://www.w3.org/ns/activitystreams" -> J.JStr),
+  ("id" | acceptId -> J.JStr),
+  ("type" | "Accept" -> J.JStr),
+  ("actor" | followee -> J.JStr),
+  ("object" | <("id" | followId), ("type" | "Follow"), ("actor" | follower), ("object" | followee)> -> objOfTexts)
+> -> J.JObj;

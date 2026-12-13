@@ -1,0 +1,10 @@
+(* 出力: main = (Up "https://a.example/users/u" | Up "https://b.example/users/v" | Down () | Up "Follow" | Up () | <"https://b.example/users/v"> | <> | JObj <("a" | JStr "b")>) *)
+use fedi.json;
+
+actor := <("id" | "https://a.example/users/u" -> J.JStr), ("type" | "Person" -> J.JStr)> -> J.JObj;
+act := <("type" | "Follow" -> J.JStr), ("actor" | actor), ("object" | "https://b.example/users/v" -> J.JStr),
+        ("to" | <"https://b.example/users/v" -> J.JStr, 3 -> J.JNum> -> J.JList)> -> J.JObj;
+
+main := ( act -> refAt "actor"? | act -> refAt "object"? | act -> refAt "cc"? | act -> textAt "type"?
+        | act -> kindIs "Follow"? -> answerWith () | act -> refsAt "to" | act -> refsAt "cc"
+        | <("a" | "b")> -> objOfTexts );

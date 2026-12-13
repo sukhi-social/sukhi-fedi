@@ -1,0 +1,93 @@
+(* 出力: main = (<<"AcceptFollow">, <>, <"MirrorNote">, <>, <>, <"StoreDm">, <"NotifyBoost", "MaterializeBoost">, <"MaterializeBoost", "IngestRelayed">, <"SettleRelay", "SettleFollowById">, <"SettleRelay">, <"SettleRelay", "SettleJoin">, <>, <"DeleteNote">, <>, <"RefreshActor">, <>, <"UndoReaction">, <>, <"SettleRelay", "SettleFollow">, <"SetPin">, <>, <>> | <SetPin (留める () | "alice" | "https://us.example/n/5")> | Up "Accept" | Up "https://b.example/users/bob") *)
+use fedi.inbox;
+
+(* 手続きの名前だけを見る(中身は別のテストで) *)
+stepName : 手続き => Str;
+stepName := _ -> {
+  AcceptFollow |-> "AcceptFollow" ; AnswerQuoteRequest |-> "AnswerQuoteRequest" ; StoreDm |-> "StoreDm" ;
+  MirrorNote |-> "MirrorNote" ; NotifyBoost |-> "NotifyBoost" ; MaterializeBoost |-> "MaterializeBoost" ;
+  StoreReaction |-> "StoreReaction" ; SettleRelay |-> "SettleRelay" ; SettleFollow |-> "SettleFollow" ;
+  SettleFollowById |-> "SettleFollowById" ; SettleJoin |-> "SettleJoin" ; SettleQuote |-> "SettleQuote" ;
+  RefreshPoll |-> "RefreshPoll" ; EditNote |-> "EditNote" ; RefreshActor |-> "RefreshActor" ;
+  DeleteNote |-> "DeleteNote" ; SetPin |-> "SetPin" ; MoveAccount |-> "MoveAccount" ;
+  UndoFollow |-> "UndoFollow" ; UndoReaction |-> "UndoReaction" ; UndoBoost |-> "UndoBoost" ;
+  IngestRelayed |-> "IngestRelayed"
+};
+
+dom := "us.example";
+bob := "https://b.example/users/bob";
+alice := "https://us.example/users/alice";
+pub := "https://www.w3.org/ns/activitystreams#Public";
+
+s : Str => J;
+s := _ -> J.JStr;
+
+strs : Str* => J;
+strs := _ -> map s -> J.JList;
+
+act : Str => Str => J => J;
+act t who := _ -> o |-> <("type" | t -> s), ("actor" | who -> s), ("id" | "https://b.example/a/1" -> s), ("object" | o)> -> J.JObj;
+
+note : Str => Str => Str* => J;
+note id by := _ -> to |-> <("type" | "Note" -> s), ("id" | id -> s), ("attributedTo" | by -> s), ("to" | to -> strs)> -> J.JObj;
+
+signedBy : Str => 署名;
+signedBy := _ -> 署名.鍵の主;
+
+(* 鍵の主のホストと、活動を受けて、手続きの名前を並べる *)
+run : 署名 => J => Str*;
+run sig := _ -> inbox dom sig (() -> 証明.著者の証明なし) -> map stepName;
+
+steps := <
+  (* 本人の Follow → 受ける *)
+  "https://us.example/users/alice" -> s -> act "Follow" bob -> run ("b.example" -> signedBy),
+  (* 同じ Follow をリレーが運んだ → 何もしない(中身を信じない) *)
+  "https://us.example/users/alice" -> s -> act "Follow" bob -> run ("relay.example" -> signedBy),
+  (* 公開の Note → 写す *)
+  <pub> -> note "https://b.example/n/1" bob -> act "Create" bob -> run ("b.example" -> signedBy),
+  (* id がこちらのホストを名乗る → 写さない *)
+  <pub> -> note "https://us.example/n/1" bob -> act "Create" bob -> run ("b.example" -> signedBy),
+  (* 書いた人と運んだ人のホストが違う → 写さない *)
+  <pub> -> note "https://b.example/n/1" "https://c.example/users/eve" -> act "Create" bob -> run ("b.example" -> signedBy),
+  (* 宛先だけの Note → DM として保存 *)
+  <alice> -> note "https://b.example/n/2" bob -> act "Create" bob -> run ("b.example" -> signedBy),
+  (* 本人の Announce → 知らせる + 写す *)
+  "https://c.example/n/9" -> s -> act "Announce" bob -> run ("b.example" -> signedBy),
+  (* リレーが運んだ Announce → 引き直す + リレー取り込み *)
+  "https://c.example/n/9" -> s -> act "Announce" bob -> run ("relay.example" -> signedBy),
+  (* id だけの Accept(こちらの /follows/) → リレー表 + フォロー成立 *)
+  "https://us.example/follows/42" -> s -> act "Accept" bob -> run ("b.example" -> signedBy),
+  (* id だけの Reject(/follows/) → リレー表だけ *)
+  "https://us.example/follows/42" -> s -> act "Reject" bob -> run ("b.example" -> signedBy),
+  (* 埋め込みの Join への Reject → リレー表 + 参加 *)
+  <("type" | "Join" -> s), ("id" | "https://us.example/joins/7" -> s)> -> J.JObj -> act "Reject" bob -> run ("b.example" -> signedBy),
+  (* よそのホストの物の Delete → 消さない *)
+  "https://c.example/n/9" -> s -> act "Delete" bob -> run ("b.example" -> signedBy),
+  (* 自分の物の Delete → 消す *)
+  "https://b.example/n/1" -> s -> act "Delete" bob -> run ("b.example" -> signedBy),
+  (* Block → 受け取るだけ *)
+  "https://b.example/users/bob" -> s -> act "Block" bob -> run ("b.example" -> signedBy),
+  (* 自分の Person の Update → 取り直す *)
+  <("type" | "Person" -> s), ("id" | bob -> s)> -> J.JObj -> act "Update" bob -> run ("b.example" -> signedBy),
+  (* 他人の Person の Update → 何もしない *)
+  <("type" | "Person" -> s), ("id" | alice -> s)> -> J.JObj -> act "Update" bob -> run ("b.example" -> signedBy),
+  (* Like の Undo → 反応を消す *)
+  <("type" | "Like" -> s), ("object" | "https://us.example/n/3" -> s)> -> J.JObj -> act "Undo" bob -> run ("b.example" -> signedBy),
+  (* object が文字列の Undo → 何もしない *)
+  "https://b.example/n/1" -> s -> act "Undo" bob -> run ("b.example" -> signedBy),
+  (* 埋め込みの Follow への Accept → リレー表 + フォロー成立 *)
+  <("type" | "Follow" -> s), ("actor" | alice -> s), ("object" | bob -> s)> -> J.JObj -> act "Accept" bob -> run ("b.example" -> signedBy),
+  (* こちらの利用者の featured への Add(内部) → 留める *)
+  <("type" | "Add" -> s), ("actor" | alice -> s), ("object" | "https://us.example/n/5" -> s), ("target" | "https://us.example/users/alice/featured" -> s)> -> J.JObj -> run (() -> 署名.内部),
+  (* よそのホストの featured への Add → 何もしない *)
+  <("type" | "Add" -> s), ("actor" | bob -> s), ("object" | "https://us.example/n/5" -> s), ("target" | "https://b.example/users/bob/featured" -> s)> -> J.JObj -> run ("b.example" -> signedBy),
+  (* 知らない型 → 何もしない *)
+  "x" -> s -> act "Dance" bob -> run (() -> 署名.内部)
+>;
+
+pinned := <("type" | "Add" -> s), ("actor" | alice -> s), ("object" | "https://us.example/n/5" -> s), ("target" | "https://us.example/users/alice/featured" -> s)> -> J.JObj
+  -> inbox dom (() -> 署名.内部) (() -> 証明.著者の証明なし);
+
+body := ("https://us.example/accepts/1" | bob | alice | "https://b.example/f/1") -> acceptFollowBody;
+
+main := ( steps | pinned | body -> textAt "type"? | body -> field "object"? ->? textAt "actor"? );

@@ -1,0 +1,76 @@
+(* SPDX-License-Identifier: AGPL-3.0-or-later *)
+(* fedi.audience: 投稿を、どこまで見せるか。use fedi.audience; で読む。
+
+   Elixir では公開範囲を文字列で持ち、"public" などの一覧を SukhiFedi.Visibility の関数で名前にしていた
+   (一覧を手で書いた 8 か所のうち 1 か所が漏れ、プロフィールの投稿数に DM が入っていた)。
+   ここでは公開範囲を閉じた和にする。和の 4 つの場合を全部挙げない { } はコンパイラが止めるので、
+   「書き忘れると何も起きない」は「書き忘れると通らない」になる。 *)
+
+use fedi.json;
+
+type 公開範囲 := Public +| Unlisted +| Followers +| Direct;
+
+(* 見る人と、その投稿との間柄。DB に聞いて決めるのは外側(一番強いものを 1 つ選んで渡す) *)
+type 間柄 := 未ログイン +| 書いた人 +| フォロワー +| 宛先の人 +| ほかの人;
+
+(* ---- 宛先から公開範囲を決める(Extract.visibility_from) ---- *)
+
+publicAliases : Str*;
+publicAliases := <"https://www.w3.org/ns/activitystreams#Public", "as:Public", "Public">;
+
+public? : Str => u'Str +| d'Str;
+public? := _ -> in publicAliases?;
+
+followersAddr? : Str => u'Str +| d'Str;
+followersAddr? := _ -> s |-> s -> dropSuffix "/followers"? -> answerWith s;
+
+(* 列の中に、センサー p が上に出るものがあるか。列を運ぶ *)
+someOf? : (A => u'B +| d'C) => A* => u'A* +| d'A*;
+someOf? p := _ -> xs |-> xs -> keep p -> (:)? -> answerWith xs;
+
+(* Elixir の cond は上から順に聞くので、to にも cc にも Public があれば public。
+   sara のガードは並列で、2 つ成り立てば止まる。順に意味があるところは、入れ子で書く *)
+visibilityFrom : J => 公開範囲;
+visibilityFrom := _ -> note |-> (note -> refsAt "to" | note -> refsAt "cc") -> (to | cc) |->
+  to -> someOf (public?)? -> {
+    Up |-> () -> 公開範囲.Public ;
+    Down |-> cc -> someOf (public?)? -> {
+      Up |-> () -> 公開範囲.Unlisted ;
+      Down |-> (to | cc) -> (① ++ ②) -> someOf (followersAddr?)? -> { Up |-> () -> 公開範囲.Followers ; Down |-> () -> 公開範囲.Direct }
+    }
+  };
+
+(* ---- 見せてよいか(Notes.Read.visible_to?) ---- *)
+
+(* 間柄 rel の人に、公開範囲 v の投稿を見せてよいか。v を運ぶ *)
+visibleTo? : 間柄 => 公開範囲 => u'公開範囲 +| d'公開範囲;
+visibleTo? rel := _ -> v |-> v -> {
+  Public    |-> v -> inU ;
+  Unlisted  |-> v -> inU ;
+  Followers |-> rel -> { 書いた人 |-> v -> inU ; フォロワー |-> v -> inU ; else |-> v -> inD } ;
+  Direct    |-> rel -> { 書いた人 |-> v -> inU ; 宛先の人 |-> v -> inU ; else |-> v -> inD }
+};
+
+(* ---- 一覧(Visibility.public_only / not_direct) ----
+   SQL の WHERE に渡す一覧は、全部の範囲をセンサーで絞って作る。一覧を手で書く場所はここの every だけ *)
+
+every : 公開範囲*;
+every := <() -> 公開範囲.Public, () -> 公開範囲.Unlisted, () -> 公開範囲.Followers, () -> 公開範囲.Direct>;
+
+(* ログインしていない人に出してよい範囲 *)
+forAnyone? : 公開範囲 => u'公開範囲 +| d'公開範囲;
+forAnyone? := _ -> visibleTo (() -> 間柄.未ログイン)?;
+
+(* 「その人の投稿」と言える範囲(DM は手紙なので外す) *)
+notLetter? : 公開範囲 => u'公開範囲 +| d'公開範囲;
+notLetter? := _ -> v |-> v -> { Direct |-> v -> inD ; else |-> v -> inU };
+
+(* DB の列に入っている名前 *)
+rangeName : 公開範囲 => Str;
+rangeName := _ -> { Public |-> "public" ; Unlisted |-> "unlisted" ; Followers |-> "followers" ; Direct |-> "direct" };
+
+publicOnly : Str*;
+publicOnly := every -> keep forAnyone? -> map rangeName;
+
+notDirect : Str*;
+notDirect := every -> keep notLetter? -> map rangeName;

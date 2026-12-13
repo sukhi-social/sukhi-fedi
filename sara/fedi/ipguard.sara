@@ -1,0 +1,108 @@
+(* SPDX-License-Identifier: AGPL-3.0-or-later *)
+(* fedi.ipguard: 外へ出る通信の、行き先のアドレスを見る関所(SukhiShared.UrlGuard の public_ip? の芯)。
+   use fedi.ipguard; で読む。
+
+   Elixir では、上から順に試す cond と関数の頭の並びで書いていた。順に意味があるので、
+   「::1 と :: と ::/96」のように、前の行が後ろの行に含まれる書き方もできた。
+
+   sara の { } は腕が重なってはいけない(重なれば止まる)ので、ここでは規則を「表」にした。
+   - 1 行が 1 つの閉じた区画: (名前 | 行き先 | 先頭からの各語の範囲)。
+   - 行どうしは重ならない。だから、どの行から見ても答えは同じで、並びは人が読む順。
+     重ならないことは、テスト(tests/ipguard.sara)で全部の行の組について確かめる。
+   - ビットのマスク(fc00::/7 など)は、語の範囲 [0xFC00, 0xFDFF] に開いた。sara にビット演算はなく、範囲のほうが読める。
+   - 中に IPv4 を包んだ区画(IPv4-mapped、NAT64、6to4)は、行き先が Inner。包まれた IPv4 を、同じ表でもう一度見る。
+
+   答えは「どの行に当たったか」の名前なので、落とした理由をそのままログに書ける。 *)
+
+type Ip := V4 (Int | Int | Int | Int) +| V6 (Int | Int | Int | Int | Int | Int | Int | Int);
+
+(* 当たった区画をどうするか。Inner k は「k 番目と k+1 番目の語に IPv4 が入っている」 *)
+type 行き先 := Closed +| Inner Int;
+
+(* ---- 表 ---- *)
+
+(* IPv4 の閉じた区画。範囲は先頭のオクテットから *)
+blocked4 : (Str | (Int | Int)*)*;
+blocked4 := <
+  ("0.0.0.0/8 この網"               | <(0 | 0)>),
+  ("10.0.0.0/8 私用"                | <(10 | 10)>),
+  ("100.64.0.0/10 CGN"              | <(100 | 100), (64 | 127)>),
+  ("127.0.0.0/8 ループバック"        | <(127 | 127)>),
+  ("169.254.0.0/16 リンクローカル"   | <(169 | 169), (254 | 254)>),
+  ("172.16.0.0/12 私用"             | <(172 | 172), (16 | 31)>),
+  ("192.0.0.0/24 IETF"              | <(192 | 192), (0 | 0), (0 | 0)>),
+  ("192.0.2.0/24 TEST-NET-1"        | <(192 | 192), (0 | 0), (2 | 2)>),
+  ("192.168.0.0/16 私用"            | <(192 | 192), (168 | 168)>),
+  ("224.0.0.0/3 マルチキャストと予約" | <(224 | 255)>)
+>;
+
+(* IPv6 の区画。範囲は先頭の 16 ビットの語から *)
+rows6 : (Str | 行き先 | (Int | Int)*)*;
+rows6 := <
+  ("::/96 (:: と ::1 を含む)"  | () -> 行き先.Closed  | <(0 | 0), (0 | 0), (0 | 0), (0 | 0), (0 | 0), (0 | 0)>),
+  ("::ffff:0:0/96 IPv4-mapped" | 7 -> 行き先.Inner    | <(0 | 0), (0 | 0), (0 | 0), (0 | 0), (0 | 0), (0xFFFF | 0xFFFF)>),
+  ("64:ff9b::/96 NAT64"        | 7 -> 行き先.Inner    | <(0x64 | 0x64), (0xFF9B | 0xFF9B), (0 | 0), (0 | 0), (0 | 0), (0 | 0)>),
+  ("64:ff9b:1::/48 NAT64 私用"  | () -> 行き先.Closed  | <(0x64 | 0x64), (0xFF9B | 0xFF9B), (1 | 1)>),
+  ("100::/64 捨てる専用"        | () -> 行き先.Closed  | <(0x100 | 0x100), (0 | 0), (0 | 0), (0 | 0)>),
+  ("2001::/32 Teredo"          | () -> 行き先.Closed  | <(0x2001 | 0x2001), (0 | 0)>),
+  ("2001:db8::/32 文書用"       | () -> 行き先.Closed  | <(0x2001 | 0x2001), (0xDB8 | 0xDB8)>),
+  ("2002::/16 6to4"            | 2 -> 行き先.Inner    | <(0x2002 | 0x2002)>),
+  ("fc00::/7 ユニークローカル"   | () -> 行き先.Closed  | <(0xFC00 | 0xFDFF)>),
+  ("fe80::/10 リンクローカル"    | () -> 行き先.Closed  | <(0xFE80 | 0xFEBF)>),
+  ("ff00::/8 マルチキャスト"     | () -> 行き先.Closed  | <(0xFF00 | 0xFFFF)>)
+>;
+
+(* ---- 当てる ---- *)
+
+within? : Int => Int => Int => u'Int +| d'Int;
+within? lo hi := _ -> n |-> { (n < lo)? -> n -> inD ; (n > hi)? -> n -> inD ; else -> n -> inU };
+
+(* 範囲の列 rs が、数の列 ns の頭を全部覆うか。ns を運ぶ *)
+coveredBy? : (Int | Int)* => Int* => u'Int* +| d'Int*;
+rec coveredBy? rs := _ -> ns |-> rs -> (:)? -> {
+  Up(r | rt) |-> ns -> (:)? -> {
+    Up(n | nt) |-> r -> (lo | hi) |-> n -> within lo hi? -> { Up |-> nt -> coveredBy rt? -> answerWith ns ; Down |-> ns -> inD } ;
+    Down |-> ns -> inD
+  } ;
+  Down |-> ns -> inU
+};
+
+(* IPv4 の表の 1 行が、ns に当たるか。当たれば行の名前 *)
+row4? : Int* => (Str | (Int | Int)*) => u'Str +| d'();
+row4? ns := _ -> (name | rs) |-> ns -> coveredBy rs? -> { Up |-> name -> inU ; Down |-> () -> inD };
+
+(* IPv6 の表の 1 行が、ws に当たるか。当たれば (名前 | 行き先) *)
+row6? : Int* => (Str | 行き先 | (Int | Int)*) => u'(Str | 行き先) +| d'();
+row6? ws := _ -> (name | dest | rs) |-> ws -> coveredBy rs? -> { Up |-> (name | dest) -> inU ; Down |-> () -> inD };
+
+(* 語の列の、k 番目と k+1 番目(1 始まり)に入った IPv4 *)
+embedded : Int => Int* => Ip;
+embedded k := _ -> ws |-> (ws -> at (k -> indexOf)? | ws -> at (k + 1 -> indexOf)?) -> (x | y) |-> x -> {
+  Up(hi) |-> y -> { Up(lo) |-> (hi / 256 | hi mod 256 | lo / 256 | lo mod 256) -> Ip.V4 ; Down |-> (0 | 0 | 0 | 0) -> Ip.V4 } ;
+  Down |-> (0 | 0 | 0 | 0) -> Ip.V4
+};
+
+(* どの閉じた区画に当たるか。当たれば上に区画の名前、当たらなければ(外へ出てよい)下に ip *)
+blockedBy? : Ip => u'Str +| d'Ip;
+rec blockedBy? := _ -> ip |-> ip -> {
+  V4(a | b | c | d) |-> blocked4 -> find (row4 <a, b, c, d>?)? -> { Up(name) |-> name -> inU ; Down |-> ip -> inD } ;
+  V6(w1 | w2 | w3 | w4 | w5 | w6 | w7 | w8) |-> <w1, w2, w3, w4, w5, w6, w7, w8> -> ws |->
+    rows6 -> find (row6 ws?)? -> {
+      Up(name | dest) |-> dest -> {
+        Closed |-> name -> inU ;
+        Inner(k) |-> ws -> embedded k -> blockedBy? -> { Up(n4) |-> <name, " の中の ", n4> -> concat -> inU ; Down |-> ip -> inD }
+      } ;
+      Down |-> ip -> inD
+    }
+};
+
+(* 外へ出てよいアドレスか。どちらも ip を運ぶ *)
+publicIp? : Ip => u'Ip +| d'Ip;
+publicIp? := _ -> ip |-> ip -> blockedBy? -> answerWith ip -> flip;
+
+(* 名前の解決で返ったアドレスが、全部外へ出てよいときだけ上(1 つでも内側なら、その名前は使わない) *)
+allPublic? : Ip* => u'Ip* +| d'Ip*;
+allPublic? := _ -> ips |-> ips -> (:)? -> {
+  Up |-> ips -> throughAll (publicIp?)? -> answerWith ips ;
+  Down |-> ips -> inD
+};

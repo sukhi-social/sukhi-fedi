@@ -1,0 +1,100 @@
+(* SPDX-License-Identifier: AGPL-3.0-or-later *)
+(* fedi.addr: URL の、判断に要るところだけ。use fedi.addr; で読む。
+
+   Elixir では URI.parse を各所で呼び、host が nil か空かを毎回 when で見ていた。
+   ここでは url? が 1 回だけ読み、読めたものは Url の形で運ぶ。読めないものは下に落ちて、それ以上どこにも流れない。
+
+   読むもの: スキーム、ホスト(ASCII の小文字にそろえる)、ポート、パス。
+   読まないもの: [ ] で囲んだ IPv6 のホスト、パーセントの符号。読めなければ下(閉じる側)に倒れる。 *)
+
+use fedi.json;
+
+(* (スキーム | ホスト | ポート | パス)。ポートは書かれていなければ "" *)
+type Url := Url (Str | Str | Str | Str);
+
+(* ---- 字 ---- *)
+
+(* A から Z を a から z に。ほかの字はそのまま *)
+lowerChar : Char => Char;
+lowerChar := _ -> c |-> c -> charIn 'A' 'Z'? -> {
+  Up |-> (c -> codePoint) + 32 -> fromCodePoint? -> { Up(l) |-> l ; Down |-> c } ;
+  Down |-> c
+};
+
+lowerAscii : Str => Str;
+lowerAscii := _ -> scalars -> map lowerChar -> map toStr -> concat;
+
+(* s を、p が上に出る最初の字の手前と、その字から後ろに分ける。出なければ (s | "") *)
+cutAt : (Char => u'A +| d'B) => Str => (Str | Str);
+rec cutAt p := _ -> s |-> s -> unconsScalar? -> {
+  Up(c | rest) |-> c -> p -> {
+    Up |-> ("" | s) ;
+    Down |-> rest -> cutAt p -> (h | t) |-> (<c -> toStr, h> -> concat | t)
+  } ;
+  Down |-> ("" | "")
+};
+
+(* 先頭の 1 字(区切りの字)を落とす。空ならそのまま *)
+dropHead : Str => Str;
+dropHead := _ -> s |-> s -> unconsScalar? -> { Up(c | rest) |-> rest ; Down |-> s };
+
+(* ---- 読む ---- *)
+
+(* user@host の user@ を落とす。@ がなければそのまま *)
+afterUserinfo : Str => Str;
+afterUserinfo := _ -> cutAt (same '@'?) -> (u | rest) |-> rest -> dropPrefix "@"? -> { Up(h) |-> h ; Down |-> u };
+
+(* スキームの後ろ(:// から先)を、ホスト・ポート・パスに *)
+splitAuthority : Str => (Str | Str | Str);
+splitAuthority := _ -> cutAt (in <'/', '?', '#'>?) -> (auth | path) |-> auth -> afterUserinfo -> cutAt (same ':'?)
+  -> (host | port) |-> (host -> lowerAscii | port -> dropHead | path -> cutAt (in <'?', '#'>?) -> (p | q) |-> p);
+
+url? : Str => u'Url +| d'();
+url? := _ -> cutAt (same ':'?) -> (scheme | rest) |-> rest -> dropPrefix "://"? -> {
+  Up(r) |-> r -> splitAuthority -> (host | port | path) |-> {
+    (host = "")? -> () -> inD ;
+    else -> (scheme -> lowerAscii | host | port | path) -> Url.Url -> inU
+  } ;
+  Down |-> () -> inD
+};
+
+hostPart : Url => Str;
+hostPart := _ -> { Url(s | h | p | path) |-> h };
+
+hostOf? : Str => u'Str +| d'();
+hostOf? := _ -> url? ->? hostPart;
+
+(* ポートが書かれていないか、スキームの既定のポートか *)
+defaultPort? : (Str | Str) => u'(Str | Str) +| d'(Str | Str);
+defaultPort? := _ -> sp |-> sp -> (s | p) |-> {
+  (p = "")? -> sp -> inU ;
+  else -> sp -> in <("https" | "443"), ("http" | "80")>?
+};
+
+(* 既定のポートは書かない形にそろえた、ホスト[:ポート] *)
+authority : Url => Str;
+authority := _ -> { Url(s | h | p | path) |-> (s | p) -> defaultPort? -> { Up |-> h ; Down |-> <h, ":", p> -> concat } };
+
+(* ---- 問い ---- *)
+
+(* a と b のホストが同じか(大文字と小文字は区別しない)。どちらかのホストが読めなければ下。a を運ぶ *)
+sameHost? : Str => Str => u'Str +| d'Str;
+sameHost? b := _ -> a |-> a -> hostOf? -> {
+  Up(ha) |-> b -> hostOf? -> { Up(hb) |-> { (ha = hb)? -> a -> inU ; else -> a -> inD } ; Down |-> a -> inD } ;
+  Down |-> a -> inD
+};
+
+(* uri が、このサーバー(domain。ポートを含むことがある)のものか。uri を運ぶ。
+   部分一致(String.contains?)ではなく、authority の完全な一致 *)
+ownHost? : Str => Str => u'Str +| d'Str;
+ownHost? domain := _ -> uri |-> uri -> url? -> {
+  Up(u) |-> { ((u -> authority) = (domain -> lowerAscii))? -> uri -> inU ; else -> uri -> inD } ;
+  Down |-> uri -> inD
+};
+
+(* パスの最後の区切りの後ろ(https://host/users/name の name) *)
+lastSegment : Str => Str;
+rec lastSegment := _ -> s |-> s -> cutAt (same '/'?) -> (h | t) |-> { (t = "")? -> h ; else -> t -> dropHead -> lastSegment };
+
+pathOf : Str => Str;
+pathOf := _ -> url? -> { Up(u) |-> u -> { Url(s | h | p | path) |-> path } ; Down |-> "" };
