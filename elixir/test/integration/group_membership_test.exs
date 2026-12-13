@@ -196,23 +196,29 @@ defmodule SukhiFedi.Integration.GroupMembershipTest do
       assert boosts_of(note) == []
     end
 
-    test "an Announce published before the boost there leaves it" do
+    test "a newer Announce takes over a replayed one, whatever times they state" do
       {alice, group, _m} = joined!("alice_un4", "libs_un4")
       accept_follow!(alice, group)
       note = remote_note!(group, "https://elsewhere.test/notes/un4")
 
-      dated = fn id, published ->
-        announce = %{"type" => "Announce", "id" => id, "actor" => group.actor_uri}
+      archived = %{
+        "type" => "Announce",
+        "id" => "#{group.actor_uri}/announces/7",
+        "actor" => group.actor_uri,
+        "object" => note.ap_id
+      }
 
-        announce
-        |> Map.merge(%{"object" => note.ap_id, "published" => published})
-        |> Boosts.materialize_boost(:proven)
-      end
+      assert :created = Boosts.materialize_boost(archived, :proven, keep_existing: true)
 
       newer = "#{group.actor_uri}/announces/8"
-      assert :created = dated.(newer, "2026-12-02T00:00:00Z")
-      assert :exists = dated.("#{group.actor_uri}/announces/7", "2026-12-01T00:00:00Z")
+
+      live = Map.merge(archived, %{"id" => newer, "published" => "2026-12-01T00:00:00Z"})
+
+      assert :created = Boosts.materialize_boost(live, :proven)
       assert [%Boost{ap_id: ^newer}] = boosts_of(note)
+
+      :ok = Boosts.undo_announce(group.actor_uri, undone(newer, note))
+      assert boosts_of(note) == []
     end
 
     test "the archive's replay leaves a boost already there" do
