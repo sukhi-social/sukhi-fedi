@@ -58,4 +58,32 @@ defmodule SukhiFedi.AP.ExtractVisibilityTest do
       assert Extract.dm_addressing?(%{"to" => ["https://buttersc.one/users/afffx907uj"]})
     end
   end
+
+  describe "embedded objects in to/cc" do
+    # Some servers write an audience entry as an object (`{"id": …}`)
+    # instead of a bare id. The followers check used to call
+    # `String.ends_with?` on the map and raise.
+    test "an embedded followers collection ⇒ followers" do
+      note = %{
+        "to" => [%{"id" => "https://remote.test/users/bob/followers", "type" => "Collection"}]
+      }
+
+      assert Extract.visibility_from(note) == "followers"
+    end
+
+    test "an embedded person in cc, Public in to ⇒ public" do
+      note = %{"to" => [@public_url], "cc" => [%{"id" => "https://remote.test/users/bob"}]}
+      assert Extract.visibility_from(note) == "public"
+    end
+
+    test "a single embedded object (not a list) is read as one entry" do
+      assert Extract.normalize_collection(%{"id" => "https://remote.test/users/bob"}) ==
+               ["https://remote.test/users/bob"]
+    end
+
+    test "entries with no id are dropped" do
+      assert Extract.normalize_collection([nil, %{"type" => "Person"}, "https://remote.test/u"]) ==
+               ["https://remote.test/u"]
+    end
+  end
 end
