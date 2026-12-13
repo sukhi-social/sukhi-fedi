@@ -353,13 +353,14 @@ defmodule SukhiFedi.Maintenance.RebuildFromArchive do
     end
   end
 
-  # The newest receipt its booster's server still serves; an unconfirmed
-  # one gives way to the next older.
+  # The newest receipt its booster's server still serves. Only a receipt
+  # that settles the boost (written, already there, or a booster nobody
+  # here follows) ends the group; any other gives way to the next older.
   defp replay_group(receipts) do
-    Enum.reduce_while(receipts, :unproven, fn announce, _ ->
+    Enum.reduce_while(receipts, :skip, fn announce, _ ->
       case Instructions.materialize_boost(announce, :unproven, keep_existing: true) do
-        :unproven -> {:cont, :unproven}
-        result -> {:halt, result}
+        settled when settled in [:created, :exists, :not_followed] -> {:halt, settled}
+        other -> {:cont, other}
       end
     end)
   end
@@ -402,7 +403,9 @@ defmodule SukhiFedi.Maintenance.RebuildFromArchive do
   end
 
   defp boost_actor(announce), do: Extract.extract_uri(announce["actor"])
-  defp boost_object(announce), do: Extract.extract_uri(announce["object"])
+  # Read as `materialize_boost/3` reads it, so a receipt it would skip is
+  # not in a group at all.
+  defp boost_object(announce), do: Extract.extract_object_id(announce["object"])
 
   # Whole activity (not the inner object) — `materialize_boost/3` reads the
   # Announce's `actor` and `object`. The archive keeps the bytes as they
