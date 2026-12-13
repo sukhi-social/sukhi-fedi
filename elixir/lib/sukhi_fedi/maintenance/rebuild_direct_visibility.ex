@@ -78,14 +78,33 @@ defmodule SukhiFedi.Maintenance.RebuildDirectVisibility do
   defp classify(%Note{} = n) do
     case fetch(n.ap_id) do
       {:ok, json} ->
-        case Extract.visibility_from(json) do
-          "direct" -> :keep
-          v -> {:rewrite, v}
+        verdict = verdict(n.ap_id, json)
+
+        if verdict == :keep and Extract.extract_uri(json) != n.ap_id do
+          Logger.warning("  skip ##{n.id} (#{n.ap_id}): fetched a different document")
         end
+
+        verdict
 
       {:error, reason} ->
         Logger.warning("  skip ##{n.id} (#{n.ap_id}): fetch failed #{inspect(reason)}")
         :keep
+    end
+  end
+
+  @doc """
+  What the fetched `json` says about the stored note `ap_id`. The proof
+  only counts for the row it names: a fetch can follow a redirect to
+  another document, and that document's audience says nothing about this
+  note, so anything whose `id` is not `ap_id` keeps the row `direct`.
+  """
+  @spec verdict(String.t(), map()) :: :keep | {:rewrite, String.t()}
+  def verdict(ap_id, json) when is_binary(ap_id) and is_map(json) do
+    with ^ap_id <- Extract.extract_uri(json),
+         v when v != "direct" <- Extract.visibility_from(json) do
+      {:rewrite, v}
+    else
+      _ -> :keep
     end
   end
 
