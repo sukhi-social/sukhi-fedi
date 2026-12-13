@@ -62,8 +62,8 @@ defmodule SukhiFedi.AP.Instructions.Boosts do
 
   With `keep_existing: true` (the archive's replay) a boost row already
   there is left as it is (`:exists`): the live inbox wrote it and knows
-  better. Otherwise a newer Announce takes it over, and an older one (sent
-  again, or published earlier) leaves it (`:exists`).
+  better. Otherwise a newer Announce takes it over, and an older one sent
+  again leaves it (`:exists`).
 
   Returns a status atom so the archive backfill can replay Announces.
   Idempotent (the boost row is unique per booster+note).
@@ -86,8 +86,8 @@ defmodule SukhiFedi.AP.Instructions.Boosts do
       # The home feed places a boost by its id (when it was stored here);
       # `published_at` keeps the Announce's own time, for showing it.
       # `:renew` lets a newer Announce take the row over with its id, for
-      # `UndoMatch`; an older one (sent again, or published earlier) leaves
-      # it. `keep_existing: true` (the archive) never replaces a row there.
+      # `UndoMatch`; an older one sent again leaves it. `keep_existing: true`
+      # (the archive) never replaces a row there.
       %Boost{}
       |> Boost.changeset(%{account_id: booster_id, note_id: note_id, ap_id: activity_id(activity)})
       |> Published.stamp(activity)
@@ -117,7 +117,7 @@ defmodule SukhiFedi.AP.Instructions.Boosts do
   defp on_found(opts) do
     if opts[:keep_existing],
       do: :nothing,
-      else: {:renew, [:published_at, :ap_id], newer_by: :published_at}
+      else: {:renew, [:published_at, :ap_id]}
   end
 
   defp activity_id(%{"id" => id}) when is_binary(id) and id != "", do: id

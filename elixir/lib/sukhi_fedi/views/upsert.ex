@@ -13,8 +13,8 @@ defmodule SukhiFedi.Views.Upsert do
     or `{:renew, fields}` did the same — unless the record there carries another AP id, when it
     is removed and this one written in its place, in one atomic write
 
-  * `{:exists, record}` — `:nothing`, and one was there; or `:renew`, and this one is older than
-    the one there (the caller says what that means)
+  * `{:exists, record}` — `:nothing`, and one was there; or `:renew`, and this one's id is one
+    the record there replaced (the caller says what that means)
   * `{:error, changeset}` — the changeset was not valid (nothing is looked up or written: a
     record already there is not replaced by input that would not have been accepted), or the
     insert failed
@@ -33,21 +33,18 @@ defmodule SukhiFedi.Views.Upsert do
   Write `changeset` unless a record with the same `by` fields is there; `on_found` says what to
   do with that one.
 
-  `{:renew, fields}` (or `{:renew, fields, newer_by: field}`) is for a record that keeps the id
-  of the activity that stated it (a Follow, an Announce), so an `Undo` names the one it takes
+  `{:renew, fields}` is for a record that keeps the id of the activity that stated it (a Follow, an Announce), so an `Undo` names the one it takes
   back. Its view has `superseded_ap_ids`. A newer activity stating the same fact takes the record
   over, id and all. An AP id is final on its record (ecto_hosi's limit), so a different one
   cannot be copied over: the record is removed and written anew in one atomic write, and a
   failed write leaves the old one standing. The new record lists the ids it replaced, so one of
-  them delivered again (a server's retry) is older, not newer, and changes nothing; so is one
-  whose `newer_by` time is earlier than the record's. A changeset with no id copies the other
-  fields and leaves the id there as it is.
+  them delivered again (a server's retry) is older, not newer, and changes nothing. A changeset
+  with no id copies the other fields and leaves the id there as it is.
+
+  An activity's own time is not used to order them: one that states none is given the time it
+  came in, which would rank it above a newer one that states its time.
   """
-  @spec put(
-          Changeset.t(),
-          [atom()],
-          :nothing | {:replace | :renew, [atom()]} | {:renew, [atom()], keyword()}
-        ) ::
+  @spec put(Changeset.t(), [atom()], :nothing | {:replace | :renew, [atom()]}) ::
           {:ok, struct()} | {:exists, struct()} | {:error, Changeset.t()}
   def put(changeset, by, on_found)
 
@@ -86,10 +83,7 @@ defmodule SukhiFedi.Views.Upsert do
     found |> Changeset.change(changes) |> Repo.update()
   end
 
-  defp on_found(found, changeset, {:renew, fields}),
-    do: on_found(found, changeset, {:renew, fields, []})
-
-  defp on_found(found, changeset, {:renew, fields, opts}) do
+  defp on_found(found, changeset, {:renew, fields}) do
     id = Changeset.get_field(changeset, :ap_id)
     replaced = found.superseded_ap_ids || []
 
@@ -97,7 +91,7 @@ defmodule SukhiFedi.Views.Upsert do
       is_nil(id) or id == found.ap_id ->
         on_found(found, changeset, {:replace, List.delete(fields, :ap_id)})
 
-      id in replaced or earlier?(changeset, found, opts[:newer_by]) ->
+      id in replaced ->
         {:exists, found}
 
       true ->
@@ -127,14 +121,6 @@ defmodule SukhiFedi.Views.Upsert do
     end
   end
 
-  defp earlier?(_changeset, _found, nil), do: false
-
-  defp earlier?(changeset, found, field) do
-    case {Changeset.get_field(changeset, field), Map.get(found, field)} do
-      {%DateTime{} = new, %DateTime{} = old} -> DateTime.compare(new, old) == :lt
-      _ -> false
-    end
-  end
 
   defp find(%Changeset{data: %schema{}} = changeset, by) do
     by
