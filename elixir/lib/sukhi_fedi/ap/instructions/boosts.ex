@@ -77,14 +77,14 @@ defmodule SukhiFedi.AP.Instructions.Boosts do
          {:ok, %Note{id: note_id} = note} <- resolve_or_fetch_note(uri) do
       # The home feed places a boost by its id (when it was stored here);
       # `published_at` keeps the Announce's own time, for showing it.
-      # `:replace` lets a re-run of the backfill correct an earlier row, and
-      # keeps the id of the newest Announce for `UndoMatch`.
+      # `:renew` lets a re-run of the backfill correct an earlier row, and
+      # a newer Announce take the row over with its id, for `UndoMatch`.
       %Boost{}
       |> Boost.changeset(%{account_id: booster_id, note_id: note_id, ap_id: activity_id(activity)})
       |> Published.stamp(activity)
-      |> SukhiFedi.Views.Upsert.put([:account_id, :note_id], {:replace, replaced(activity)})
+      |> SukhiFedi.Views.Upsert.put([:account_id, :note_id], {:renew, [:published_at, :ap_id]})
       |> case do
-        # `:replace` gives the row whether inserted or refreshed, so we
+        # `:renew` gives the row whether inserted or refreshed, so we
         # can't tell new from updated here — both count as materialised.
         {:ok, %Boost{}} ->
           stamp_group_audience(note, booster)
@@ -105,14 +105,6 @@ defmodule SukhiFedi.AP.Instructions.Boosts do
 
   defp activity_id(%{"id" => id}) when is_binary(id) and id != "", do: id
   defp activity_id(_activity), do: nil
-
-  # An Announce with no id leaves the id already on the row alone.
-  defp replaced(activity) do
-    case activity_id(activity) do
-      nil -> [:published_at]
-      _id -> [:published_at, :ap_id]
-    end
-  end
 
   defp confirm(_activity, :proven), do: :ok
 

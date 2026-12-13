@@ -9,7 +9,10 @@ defmodule SukhiFedi.Views.Upsert do
   record raises. Here the record is looked up first, by `by` (a unique key of its view; a nil
   value matches an absent fact), and then written or left.
 
-  * `{:ok, record}` — written now, or `{:replace, fields}` copied those fields onto the one there
+  * `{:ok, record}` — written now, or `{:replace, fields}` copied those fields onto the one there,
+    or `{:renew, fields}` did the same — unless the record there carries another AP id, when it
+    is removed and this one written in its place
+
   * `{:exists, record}` — `:nothing`, and one was there (the caller says what that means)
   * `{:error, changeset}` — the changeset was not valid (nothing is looked up or written: a
     record already there is not replaced by input that would not have been accepted), or the
@@ -24,8 +27,20 @@ defmodule SukhiFedi.Views.Upsert do
   alias Ecto.Changeset
   alias SukhiFedi.Repo
 
-  @spec put(Changeset.t(), [atom()], :nothing | {:replace, [atom()]}) ::
+  @doc """
+  Write `changeset` unless a record with the same `by` fields is there; `on_found` says what to
+  do with that one.
+
+  `{:renew, fields}` is for a record that keeps the id of the activity that stated it (a Follow,
+  an Announce), so an `Undo` names the one it takes back. A newer activity stating the same fact
+  takes the record over, id and all. An AP id is final on its record (ecto_hosi's limit), so a
+  different one cannot be copied over: the record is removed and written anew. A changeset with
+  no id copies the other fields and leaves the id there as it is.
+  """
+  @spec put(Changeset.t(), [atom()], :nothing | {:replace | :renew, [atom()]}) ::
           {:ok, struct()} | {:exists, struct()} | {:error, Changeset.t()}
+  def put(changeset, by, on_found)
+
   def put(%Changeset{valid?: false} = changeset, by, _on_found) when is_list(by),
     do: {:error, changeset}
 
@@ -59,6 +74,19 @@ defmodule SukhiFedi.Views.Upsert do
   defp on_found(found, changeset, {:replace, fields}) do
     changes = Map.new(fields, &{&1, Changeset.get_field(changeset, &1)})
     found |> Changeset.change(changes) |> Repo.update()
+  end
+
+  defp on_found(found, changeset, {:renew, fields}) do
+    case Changeset.get_field(changeset, :ap_id) do
+      nil ->
+        on_found(found, changeset, {:replace, List.delete(fields, :ap_id)})
+
+      id when id == found.ap_id ->
+        on_found(found, changeset, {:replace, List.delete(fields, :ap_id)})
+
+      _another ->
+        with {:ok, _} <- Repo.delete(found), do: Repo.insert(changeset)
+    end
   end
 
   defp find(%Changeset{data: %schema{}} = changeset, by) do
