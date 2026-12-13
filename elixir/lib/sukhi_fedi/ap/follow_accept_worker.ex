@@ -28,15 +28,7 @@ defmodule SukhiFedi.AP.FollowAcceptWorker do
   or of one that carried no id, is dropped: a newer Follow's stays.
   """
   def cancel(follower_uri, followee_id, follow_id \\ nil) do
-    worker = inspect(__MODULE__)
-
-    query =
-      from(j in Oban.Job,
-        where:
-          j.worker == ^worker and
-            fragment("?->>'follower_uri' = ?", j.args, ^follower_uri) and
-            fragment("?->>'followee_id' = ?", j.args, ^followee_id)
-      )
+    query = pair_jobs(follower_uri, followee_id)
 
     query =
       if is_binary(follow_id),
@@ -53,5 +45,34 @@ defmodule SukhiFedi.AP.FollowAcceptWorker do
         else: query
 
     Oban.cancel_all_jobs(SukhiFedi.Oban, query)
+  end
+
+  @doc """
+  Drop the waiting retry of this pair: a Follow from it was just accepted.
+
+  The pair has at most one waiting retry (the job is unique per pair), and it
+  was queued before the Follow just accepted came in, so it is of an older
+  Follow (or the same one sent again). Left waiting, it would accept that
+  Follow afterwards, and bring the follow back after an `Undo` of the newer
+  one. A retry that is running now (the one accepting) is not touched.
+  """
+  def retire_waiting(follower_uri, followee_id) do
+    query =
+      from(j in pair_jobs(follower_uri, followee_id),
+        where: j.state in ["available", "scheduled", "retryable"]
+      )
+
+    Oban.cancel_all_jobs(SukhiFedi.Oban, query)
+  end
+
+  defp pair_jobs(follower_uri, followee_id) do
+    worker = inspect(__MODULE__)
+
+    from(j in Oban.Job,
+      where:
+        j.worker == ^worker and
+          fragment("?->>'follower_uri' = ?", j.args, ^follower_uri) and
+          fragment("?->>'followee_id' = ?", j.args, ^followee_id)
+    )
   end
 end

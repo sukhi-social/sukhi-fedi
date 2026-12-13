@@ -31,7 +31,7 @@ defmodule SukhiFedi.Maintenance.RebuildFromArchive do
   require Logger
 
   alias SukhiFedi.AP.{Emojis, Instructions, MediaIngest, Published}
-  alias SukhiFedi.AP.Instructions.{Extract, UndoMatch}
+  alias SukhiFedi.AP.Instructions.Extract
   alias SukhiFedi.Maintenance.Progress
   alias SukhiFedi.{Polls, Repo}
   alias SukhiFedi.Views.InboundEvent
@@ -321,45 +321,51 @@ defmodule SukhiFedi.Maintenance.RebuildFromArchive do
   defp object_ap_id(_), do: nil
 
   # Replay archived `Announce` activities through the live boost handler so
-  # past remote boosts surface as reblogs. Only the boosts still standing
-  # are replayed (`standing_announces/2`): an Announce its booster later
-  # undid stays undone, and of several Announces of one note only the
-  # newest counts, so a re-run after an interruption cannot bring back a
-  # removed boost or turn a newer one back to an older receipt.
+  # past remote boosts surface as reblogs.
   #
-  # The archive keeps the bytes but not who delivered them, so a replayed
-  # Announce is `:unproven`: `materialize_boost/2` checks it against the
-  # booster's server before writing, the same as a forwarded copy. One
-  # whose origin no longer serves it is skipped. Both modes download and
-  # pick; only :execute writes.
+  # The archive keeps the bytes but not who delivered them: an archived
+  # Announce or Undo may be anyone's word about the booster. So no archived
+  # entry decides anything by itself. The booster's server does: each
+  # Announce is `:unproven`, and `materialize_boost/3` writes it only once
+  # that server serves it under its own id (`Boosts.confirmed_by?/2`). An
+  # Announce its booster undid is no longer served, so archived Undos are
+  # not read at all. Of one booster's Announces of one note, the newest the
+  # server still serves is written (`announce_groups/1`, newest first, the
+  # first confirmed wins), so a forged newer receipt cannot hide a genuine
+  # older one.
+  #
+  # A boost row already there was written by the live inbox, which knows
+  # more than the archive (a newer Announce whose archive job is still
+  # pending), so replay never replaces one (`keep_existing: true`). Both
+  # modes download and group; only :execute fetches from origins and writes.
   defp backfill_boosts(mode) do
     announces = announce_events_query() |> Repo.all()
-    standing = standing_announces(read_events(announces), read_events(undo_events(announces)))
+    groups = announces |> read_events() |> announce_groups()
 
     case mode do
       :dry_run ->
-        %{archived: length(announces), standing: length(standing)}
+        %{archived: length(announces), boosts: length(groups)}
 
       :execute ->
-        standing
-        |> Enum.map(&Instructions.materialize_boost(&1, :unproven))
+        groups
+        |> Enum.map(&replay_group/1)
         |> tally()
     end
   end
 
-  defp announce_events_query do
-    from(e in InboundEvent, where: e.activity_type == "Announce", order_by: e.received_at)
+  # The newest receipt its booster's server still serves; an unconfirmed
+  # one gives way to the next older.
+  defp replay_group(receipts) do
+    Enum.reduce_while(receipts, :unproven, fn announce, _ ->
+      case Instructions.materialize_boost(announce, :unproven, keep_existing: true) do
+        :unproven -> {:cont, :unproven}
+        result -> {:halt, result}
+      end
+    end)
   end
 
-  # Undos from the same actors as the Announces — the only ones that can
-  # undo one. The index does not say what an Undo reverses, so each is
-  # read; an Undo of a Like or a Follow is dropped by `standing_announces/2`.
-  defp undo_events(announces) do
-    actors = MapSet.new(announces, & &1.actor_id)
-
-    from(e in InboundEvent, where: e.activity_type == "Undo", order_by: e.received_at)
-    |> Repo.all()
-    |> Enum.filter(&MapSet.member?(actors, &1.actor_id))
+  defp announce_events_query do
+    from(e in InboundEvent, where: e.activity_type == "Announce", order_by: e.received_at)
   end
 
   defp read_events(events) do
@@ -376,60 +382,29 @@ defmodule SukhiFedi.Maintenance.RebuildFromArchive do
   end
 
   @doc """
-  Of the archived `announces` (`{received_at, activity}`), the ones still
-  standing once the archived `undos` are applied, oldest first:
-
-    * an Announce is undone by a later `Undo` from the same actor whose
-      object is that Announce — named by id, or, when the Undo's object
-      carries no id, by the same boosted note (what the live `Undo`
-      handler matches, `AP.Instructions.UndoMatch`);
-    * of several Announces of one note by one actor, only the newest
-      stands.
+  The archived `announces` (`{received_at, activity}`) grouped by booster
+  and boosted note: one list per boost, its receipts newest first, the
+  groups in the order of their newest receipt (oldest first). A receipt
+  with no actor or no note is dropped. Which receipt of a group stands is
+  the booster's server's to say, not the archive's (`backfill_boosts/1`).
 
   Pure, for testing.
   """
-  @spec standing_announces([{DateTime.t(), map()}], [{DateTime.t(), map()}]) :: [map()]
-  def standing_announces(announces, undos) do
-    undone =
-      Enum.flat_map(undos, fn {at, undo} ->
-        case undo_mark(undo) do
-          nil -> []
-          mark -> [{at, mark}]
-        end
-      end)
-
+  @spec announce_groups([{DateTime.t(), map()}]) :: [[map()]]
+  def announce_groups(announces) do
     announces
     |> Enum.filter(fn {_at, a} -> is_binary(boost_actor(a)) and is_binary(boost_object(a)) end)
     |> Enum.group_by(fn {_at, a} -> {boost_actor(a), boost_object(a)} end)
-    |> Enum.map(fn {_key, receipts} -> Enum.max_by(receipts, &elem(&1, 0), DateTime) end)
-    |> Enum.reject(fn {at, a} -> Enum.any?(undone, &undoes?(&1, at, a)) end)
-    |> Enum.sort_by(&elem(&1, 0), DateTime)
-    |> Enum.map(&elem(&1, 1))
-  end
-
-  # What an Undo of an Announce reverses: {actor, announce id or nil, note}.
-  # An Undo whose object is a bare id may be of anything; it can only match
-  # an Announce by that id.
-  defp undo_mark(%{"type" => "Undo", "object" => %{"type" => "Announce"} = inner} = undo) do
-    {Extract.extract_uri(undo["actor"]), UndoMatch.activity_id(inner),
-     Extract.extract_uri(inner["object"])}
-  end
-
-  defp undo_mark(%{"type" => "Undo", "object" => id} = undo) when is_binary(id) do
-    {Extract.extract_uri(undo["actor"]), id, nil}
-  end
-
-  defp undo_mark(_undo), do: nil
-
-  defp undoes?({undo_at, {actor, id, note}}, at, announce) do
-    DateTime.compare(undo_at, at) != :lt and actor == boost_actor(announce) and
-      if(is_binary(id), do: id == announce["id"], else: note == boost_object(announce))
+    |> Map.values()
+    |> Enum.map(&Enum.sort_by(&1, fn {at, _} -> at end, {:desc, DateTime}))
+    |> Enum.sort_by(fn [{newest, _} | _] -> newest end, DateTime)
+    |> Enum.map(fn receipts -> Enum.map(receipts, &elem(&1, 1)) end)
   end
 
   defp boost_actor(announce), do: Extract.extract_uri(announce["actor"])
   defp boost_object(announce), do: Extract.extract_uri(announce["object"])
 
-  # Whole activity (not the inner object) — `materialize_boost/2` reads the
+  # Whole activity (not the inner object) — `materialize_boost/3` reads the
   # Announce's `actor` and `object`. The archive keeps the bytes as they
   # came, so an embedded actor is read here the way the live executor reads
   # it (`Extract.with_actor_id/1`) before the boost lookup sees it.

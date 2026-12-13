@@ -124,7 +124,8 @@ defmodule SukhiFedi.AP.Instructions.Follows do
   # The follower first, then the row and the followee's notification. With no
   # local followee or no follower there is nothing to record. The row keeps
   # the Follow's own id, so an `Undo` of an older Follow cannot remove it
-  # (`UndoMatch`); a Follow sent again moves the row to its newer id.
+  # (`UndoMatch`); a newer Follow moves the row to its id, and an older one
+  # sent again leaves it (`Views.Upsert`'s `:renew`).
   defp record_follow(%Account{id: followee_id}, follower_uri, follow_id)
        when is_binary(follower_uri) do
     with {:ok, %Account{id: follower_id}} <- Resolve.resolve_or_ingest_actor(follower_uri) do
@@ -137,6 +138,8 @@ defmodule SukhiFedi.AP.Instructions.Follows do
         state: "accepted"
       })
       |> SukhiFedi.Views.Upsert.put([:follower_uri, :followee_id], {:renew, [:ap_id]})
+
+      FollowAcceptWorker.retire_waiting(follower_uri, followee_id)
 
       Notifications.create(%{
         account_id: followee_id,

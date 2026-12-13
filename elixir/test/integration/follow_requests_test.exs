@@ -194,6 +194,42 @@ defmodule SukhiFedi.Integration.FollowRequestsTest do
       assert follows(carol.id) == []
     end
 
+    test "an older Follow sent again leaves the newer one, so its Undo still removes the follow" do
+      carol = unlocked_account!("carol_resent")
+      bob = remote_follower!("bob_resent", "https://remote.test/users/bob_resent")
+      older = "#{bob.actor_uri}/follows/1"
+      newer = "#{bob.actor_uri}/follows/2"
+
+      handle_follow(carol, bob.actor_uri, nil, older)
+      handle_follow(carol, bob.actor_uri, nil, newer)
+      handle_follow(carol, bob.actor_uri, nil, older)
+      assert [%Follow{ap_id: ^newer}] = follows(carol.id)
+
+      followee = ActorJson.actor_uri(carol.username)
+      inner = %{"type" => "Follow", "id" => newer, "actor" => bob.actor_uri, "object" => followee}
+      assert :ok = manual(fn -> Follows.undo_follow(bob.actor_uri, inner) end)
+      assert follows(carol.id) == []
+    end
+
+    test "a Follow accepted directly retires an older Follow's waiting retry" do
+      carol = unlocked_account!("carol_retire")
+      uri = "https://unreachable.invalid/users/pia"
+      handle_follow(carol, uri, nil, "#{uri}/follows/1")
+      assert [_] = retries()
+
+      remote_follower!("pia", uri)
+      newer = "#{uri}/follows/2"
+      handle_follow(carol, uri, nil, newer)
+      assert [%Follow{ap_id: ^newer}] = follows(carol.id)
+      assert retries() == []
+
+      followee = ActorJson.actor_uri(carol.username)
+      inner = %{"type" => "Follow", "id" => newer, "actor" => uri, "object" => followee}
+      assert :ok = manual(fn -> Follows.undo_follow(uri, inner) end)
+      assert follows(carol.id) == []
+      assert retries() == []
+    end
+
     test "an Undo of an older Follow keeps the newer Follow's waiting accept" do
       carol = unlocked_account!("carol_undo_old")
       uri = "https://unreachable.invalid/users/olga"

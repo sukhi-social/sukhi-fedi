@@ -33,6 +33,10 @@ defmodule SukhiFedi.Views.Boost do
 
     # came in by backfill: fetched from the booster's past, not delivered as it happened
     field :backfilled, :boolean, default: false, source: :"sukhi/backfilled"
+
+    # Ids of the earlier Announces this record replaced (`Views.Upsert`'s `:renew`): one of them
+    # delivered again is not a newer boost.
+    field :superseded_ap_ids, {:array, :string}, default: [], source: :"announce/superseded"
   end
 
   def changeset(boost, attrs) do
