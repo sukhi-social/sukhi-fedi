@@ -50,8 +50,9 @@ defmodule SukhiFedi.AP.Instructions do
   inbox controller). The inline body of an activity is only trusted when
   the signer is the same host as the activity's `actor` — otherwise we are
   looking at a forwarded/relayed copy whose authority we can't verify, and
-  only the handlers that re-resolve the actor and re-fetch the object
-  independently (relayed `Announce` → boost materialisation, and
+  only the handlers that check with the origin independently (relayed
+  `Announce` → boost materialisation once the booster's server serves the
+  same Announce, and
   `Instructions.Relayed` for a subscribed relay's forward) run. The
   arity-1 form (`:internal`) is the trusted entry used by archive replay
   and tests, which never flow through the inbox.
@@ -121,7 +122,7 @@ defmodule SukhiFedi.AP.Instructions do
   end
 
   defdelegate reingest_for_rebuild(activity), to: Mirror
-  defdelegate materialize_boost(activity), to: Boosts
+  defdelegate materialize_boost(activity, authority), to: Boosts
 
   # ── Private helpers ──────────────────────────────────────────────────────
 
@@ -152,8 +153,17 @@ defmodule SukhiFedi.AP.Instructions do
   defp run(:notify_boost, activity, _signer_host, _author_signed?),
     do: Boosts.maybe_notify_announce(activity)
 
-  defp run(:materialize_boost, activity, _signer_host, _author_signed?),
-    do: Boosts.materialize_boost(activity)
+  # A boost runs on both rows: from the booster's own server (or under its
+  # own proof) the Announce is the booster's word; a forwarded copy is
+  # checked against the origin before anything is written.
+  defp run(:materialize_boost, activity, signer_host, author_signed?) do
+    authority =
+      if author_signed? or trusted_inline_origin?(activity, signer_host),
+        do: :proven,
+        else: :unproven
+
+    Boosts.materialize_boost(activity, authority)
+  end
 
   defp run(:pin, activity, _signer_host, _author_signed?),
     do: Pins.maybe_handle_pin_unpin(activity)

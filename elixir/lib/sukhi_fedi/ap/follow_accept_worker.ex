@@ -22,8 +22,12 @@ defmodule SukhiFedi.AP.FollowAcceptWorker do
     Follows.retry_accepted_follow(args["save_data"], args["reply"], args["inbox_url"])
   end
 
-  @doc "Drop the waiting retry of this follow, if there is one (an `Undo` came)."
-  def cancel(follower_uri, followee_id) do
+  @doc """
+  Drop the waiting retry of this follow, if there is one (an `Undo` came).
+  With `follow_id` (the id the `Undo` names), only a retry of that Follow,
+  or of one that carried no id, is dropped: a newer Follow's stays.
+  """
+  def cancel(follower_uri, followee_id, follow_id \\ nil) do
     worker = inspect(__MODULE__)
 
     query =
@@ -33,6 +37,20 @@ defmodule SukhiFedi.AP.FollowAcceptWorker do
             fragment("?->>'follower_uri' = ?", j.args, ^follower_uri) and
             fragment("?->>'followee_id' = ?", j.args, ^followee_id)
       )
+
+    query =
+      if is_binary(follow_id),
+        do:
+          from(j in query,
+            where:
+              fragment(
+                "coalesce(?->'save_data'->'follow'->>'id', ?) = ?",
+                j.args,
+                ^follow_id,
+                ^follow_id
+              )
+          ),
+        else: query
 
     Oban.cancel_all_jobs(SukhiFedi.Oban, query)
   end
