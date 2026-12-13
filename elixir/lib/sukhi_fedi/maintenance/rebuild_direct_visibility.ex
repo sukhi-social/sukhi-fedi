@@ -97,11 +97,15 @@ defmodule SukhiFedi.Maintenance.RebuildDirectVisibility do
   only counts for the row it names: a fetch can follow a redirect to
   another document, and that document's audience says nothing about this
   note, so anything whose `id` is not `ap_id` keeps the row `direct`.
+
+  And only a Public address is proof: this repair exists for public posts
+  misread as `direct`, so `public` (Public in `to`) and `unlisted` (Public
+  in `cc`) widen the row, and a followers-only audience leaves it as it is.
   """
   @spec verdict(String.t(), map()) :: :keep | {:rewrite, String.t()}
   def verdict(ap_id, json) when is_binary(ap_id) and is_map(json) do
     with ^ap_id <- Extract.extract_uri(json),
-         v when v != "direct" <- Extract.visibility_from(json) do
+         v when v in ["public", "unlisted"] <- Extract.visibility_from(json) do
       {:rewrite, v}
     else
       _ -> :keep
