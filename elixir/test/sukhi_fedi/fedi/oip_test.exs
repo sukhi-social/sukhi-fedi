@@ -84,6 +84,45 @@ defmodule SukhiFedi.Fedi.OipTest do
       assert {:error, :bad_proof} = Oip.verify_inbound(document, &fetch_golden_actor/2)
     end
 
+    test "an embedded actor is bound by its @id, not skipped" do
+      # The executor reads `{"@id": …}` as the actor, so a valid proof by
+      # someone else's key must not pass as that actor's proof.
+      {public_key, private_key} = :crypto.generate_key(:eddsa, :ed25519)
+      key_id = "https://evil.example/users/mallory#ed25519-key"
+
+      multikey = %{
+        "id" => key_id,
+        "type" => "Multikey",
+        "controller" => "https://evil.example/users/mallory",
+        "publicKeyMultibase" => JWK.ed25519_multibase(public_key)
+      }
+
+      fetch = fn _key_id, _opts -> {:ok, multikey} end
+
+      sign_as = fn actor ->
+        {:ok, signed} =
+          Oip.sign(
+            %{
+              "@context" => ["https://www.w3.org/ns/activitystreams"],
+              "id" => "https://evil.example/likes/1",
+              "type" => "Like",
+              "actor" => actor,
+              "object" => "https://sukhi.test/notes/1"
+            },
+            private_key,
+            key_id
+          )
+
+        signed
+      end
+
+      own = sign_as.(%{"@id" => "https://evil.example/users/mallory"})
+      assert :ok = Oip.verify_inbound(own, fetch)
+
+      assert {:error, :bad_proof} =
+               Oip.verify_inbound(sign_as.(%{"@id" => "https://victim.example/users/v"}), fetch)
+    end
+
     test "a tampered document is rejected, not passed through" do
       document =
         FediGolden.oip()["announce_with_proof"]

@@ -23,6 +23,7 @@ defmodule SukhiFedi.AP.Ingest do
   require Logger
 
   alias SukhiFedi.AP.Instructions
+  alias SukhiFedi.AP.Instructions.Extract
   alias SukhiFedi.Federation.FedifyClient
 
   @type result :: :accepted | :suppressed | {:error, :proof_failed} | {:error, {:parse, term()}}
@@ -144,18 +145,17 @@ defmodule SukhiFedi.AP.Ingest do
 
   # The instance policy for the activity's actor host (the one place that
   # decision lives is `Moderation.instance_policy/1`). `:reject` is the only
-  # value acted on here; `:silence`/`:pass` materialize.
+  # value acted on here; `:silence`/`:pass` materialize. The actor is read
+  # by `Extract.extract_uri/1`, the same reader the executor uses
+  # (`Extract.with_actor_id/1`), so the host judged here is the actor the
+  # handlers act for, whether it came bare, as `id`, or as `@id`.
   @spec policy(map()) :: :reject | :silence | :pass
   def policy(raw_json) when is_map(raw_json) do
-    case raw_json |> Map.get("actor") |> actor_uri() |> uri_host() do
+    case raw_json |> Map.get("actor") |> Extract.extract_uri() |> uri_host() do
       host when is_binary(host) -> SukhiFedi.Addons.Moderation.instance_policy(host)
       _ -> :pass
     end
   end
-
-  defp actor_uri(uri) when is_binary(uri), do: uri
-  defp actor_uri(%{"id" => id}) when is_binary(id), do: id
-  defp actor_uri(_), do: nil
 
   defp uri_host(uri) when is_binary(uri) do
     case URI.parse(uri) do
