@@ -25,6 +25,17 @@ defmodule SukhiFedi.Maintenance.RebuildDirectVisibilityTest do
       assert :keep = RebuildDirectVisibility.verdict(@ap_id, Map.delete(other, "id"))
     end
 
+    test "only a Public address widens: followers-only keeps the row direct" do
+      assert {:rewrite, "unlisted"} =
+               RebuildDirectVisibility.verdict(@ap_id, %{"id" => @ap_id, "cc" => [@public]})
+
+      assert :keep =
+               RebuildDirectVisibility.verdict(@ap_id, %{
+                 "id" => @ap_id,
+                 "to" => [%{"id" => "https://remote.example/users/a/followers"}]
+               })
+    end
+
     test "a document that is still direct keeps the row" do
       assert :keep =
                RebuildDirectVisibility.verdict(@ap_id, %{
