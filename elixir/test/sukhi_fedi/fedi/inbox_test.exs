@@ -106,4 +106,13 @@ defmodule SukhiFedi.Fedi.InboxTest do
     assert {:ok, %{"action" => "ignore"}} = Inbox.handle(%{"raw" => %{}}, fetch)
     assert {:ok, %{"action" => "ignore"}} = Inbox.handle(%{"raw" => %{"type" => ["Create"]}}, fetch)
   end
+
+  test "Block and Flag pass through as save, like every kind the executor has a row for" do
+    fetch = fn _, _ -> flunk("must not fetch") end
+
+    for kind <- ~w(Block Flag) do
+      raw = %{"type" => kind, "actor" => "https://remote.test/users/x"}
+      assert {:ok, %{"action" => "save", "object" => ^raw}} = Inbox.handle(%{"raw" => raw}, fetch)
+    end
+  end
 end

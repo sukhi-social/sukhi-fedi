@@ -48,7 +48,7 @@ The inbox is the model for any untrusted entry point
    the payload (`inbox_controller.ex`, the `raw_body` assign). No parse before proof.
 2. **Bind identity to content** — the signer's host travels with the
    activity, and `Instructions.trusted_inline_origin?/2`
-   (`ap/instructions.ex:96`) refuses inline data whose claimed actor
+   (`ap/instructions.ex:180`) refuses inline data whose claimed actor
    lives elsewhere. Forwarded activities get the narrow path only
    (independent re-fetch), never the trusting one.
 3. **Classify at the edge, once** — `SukhiFedi.Fedi.Inbox` turns raw
@@ -75,7 +75,8 @@ definition. The current set:
 | Which hosts we may fetch/POST | `SukhiShared.UrlGuard.safe?/1` (`shared/lib/sukhi_shared/url_guard.ex`; checked at `delivery/worker.ex:51`) — one copy, a path dependency of the gateway and delivery | every outbound HTTP |
 | How a request is signed and a signature checked | `SukhiShared.HttpSignature` + `SukhiShared.JWK` (`shared/lib/sukhi_shared/`) — pure `:crypto`, no DB, no network; the delivery worker signs with it in process, so the private key stays on the node | outbound delivery, authorized fetch, inbox verification |
 | Which HTML may be stored | `HTML.sanitize/1` + `HTML.Scrubber` (`html.ex:20`) | every content/bio changeset |
-| Which inline AP data is trustworthy | `trusted_inline_origin?/2` (`ap/instructions.ex:96`) | every inbox instruction |
+| Which inline AP data is trustworthy | `trusted_inline_origin?/2` (`ap/instructions.ex:180`) | every inbox instruction |
+| Which handlers an inbound activity reaches | `Instructions.Route` (`ap/instructions/route.ex`) — also the list of kinds `Fedi.Inbox` accepts as `save` | the inbox classifier and executor |
 
 Rules for the set:
 

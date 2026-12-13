@@ -22,6 +22,7 @@ defmodule SukhiFedi.AP.Instructions do
     * `Instructions.Migrations`— Move (account migration: re-point follows)
     * `Instructions.Relayed`   — activity forwarded by a subscribed relay
       (re-fetched from its origin, never trusted inline)
+    * `Instructions.Route`     — which of the above a `save` activity reaches
     * `Instructions.Extract`   — pure AP JSON extractors
     * `Instructions.Resolve`   — actor/note resolution (shadow ingest)
   """
@@ -38,7 +39,8 @@ defmodule SukhiFedi.AP.Instructions do
     Pins,
     Quotes,
     Reactions,
-    Relayed
+    Relayed,
+    Route
   }
 
   @doc """
@@ -65,41 +67,18 @@ defmodule SukhiFedi.AP.Instructions do
   def execute(instruction, signer_host \\ :internal, author_signed? \\ false)
 
   def execute(%{"action" => "save", "object" => object_data}, signer_host, author_signed?) do
-    if trusted_inline_origin?(object_data, signer_host) do
-      DMs.maybe_handle_dm(object_data)
-      Follows.maybe_handle_relay_reply(object_data)
-      Follows.maybe_handle_follow_accept(object_data)
-      Memberships.maybe_handle_join_reply(object_data)
-      Mirror.maybe_mirror_create_note(object_data)
-      # FEP-044f: the quoted author accepted (or rejected) our outbound
-      # QuoteRequest. Accept carries the stamp we echo on the note; Reject
-      # means we must drop the quote.
-      Quotes.maybe_handle_quote_accept(object_data)
-      Quotes.maybe_handle_quote_reject(object_data)
-      Reactions.maybe_handle_reaction(object_data)
-      # A reblog notification should come from the booster's own server
-      # (it delivers the Announce directly: signer == booster). We do not
-      # fire it for a relay-forwarded copy.
-      Boosts.maybe_notify_announce(object_data)
-      Boosts.materialize_boost(object_data)
-      Pins.maybe_handle_pin_unpin(object_data)
-      Mirror.maybe_handle_delete(object_data)
-      Mirror.maybe_handle_update(object_data)
-      ActorUpdate.maybe_handle(object_data)
-      Migrations.maybe_handle_move(object_data)
-      maybe_handle_undo(object_data)
-    else
-      # Forwarded/relayed: the signer is not the activity's actor. Only
-      # materialise a relayed boost — `materialize_boost` re-resolves the
-      # booster and re-fetches the note, and only acts when a local user
-      # already follows the booster, so it can't be used to inject
-      # arbitrary content or notifications.
-      Boosts.materialize_boost(object_data)
-      # And, when the signer is a relay we subscribe to, mirror the public
-      # post it forwarded — again by re-fetching it from its own origin,
-      # so the relay carries the notice and never the authority.
-      Relayed.maybe_ingest(object_data, signer_host, author_signed?)
-    end
+    kind = if is_map(object_data), do: object_data["type"]
+
+    # Which handlers look at which type is one table (`Route`); this only
+    # picks the row. Forwarded/relayed copies get the narrow row: handlers
+    # that re-resolve the actor and re-fetch the object, so a relay carries
+    # the notice and never the authority.
+    steps =
+      if trusted_inline_origin?(object_data, signer_host),
+        do: Route.trusted(kind),
+        else: Route.forwarded(kind)
+
+    Enum.each(steps, &run(&1, object_data, signer_host, author_signed?))
 
     :ok
   end
@@ -144,6 +123,56 @@ defmodule SukhiFedi.AP.Instructions do
   defdelegate materialize_boost(activity), to: Boosts
 
   # ── Private helpers ──────────────────────────────────────────────────────
+
+  # One step of a `Route` row → the handler that owns it.
+  defp run(:dm, activity, _signer_host, _author_signed?), do: DMs.maybe_handle_dm(activity)
+
+  defp run(:relay_reply, activity, _signer_host, _author_signed?),
+    do: Follows.maybe_handle_relay_reply(activity)
+
+  defp run(:follow_accept, activity, _signer_host, _author_signed?),
+    do: Follows.maybe_handle_follow_accept(activity)
+
+  defp run(:join_reply, activity, _signer_host, _author_signed?),
+    do: Memberships.maybe_handle_join_reply(activity)
+
+  defp run(:mirror_create, activity, _signer_host, _author_signed?),
+    do: Mirror.maybe_mirror_create_note(activity)
+
+  defp run(:quote_accept, activity, _signer_host, _author_signed?),
+    do: Quotes.maybe_handle_quote_accept(activity)
+
+  defp run(:quote_reject, activity, _signer_host, _author_signed?),
+    do: Quotes.maybe_handle_quote_reject(activity)
+
+  defp run(:reaction, activity, _signer_host, _author_signed?),
+    do: Reactions.maybe_handle_reaction(activity)
+
+  defp run(:notify_boost, activity, _signer_host, _author_signed?),
+    do: Boosts.maybe_notify_announce(activity)
+
+  defp run(:materialize_boost, activity, _signer_host, _author_signed?),
+    do: Boosts.materialize_boost(activity)
+
+  defp run(:pin, activity, _signer_host, _author_signed?),
+    do: Pins.maybe_handle_pin_unpin(activity)
+
+  defp run(:delete, activity, _signer_host, _author_signed?),
+    do: Mirror.maybe_handle_delete(activity)
+
+  defp run(:mirror_update, activity, _signer_host, _author_signed?),
+    do: Mirror.maybe_handle_update(activity)
+
+  defp run(:actor_update, activity, _signer_host, _author_signed?),
+    do: ActorUpdate.maybe_handle(activity)
+
+  defp run(:move, activity, _signer_host, _author_signed?),
+    do: Migrations.maybe_handle_move(activity)
+
+  defp run(:undo, activity, _signer_host, _author_signed?), do: maybe_handle_undo(activity)
+
+  defp run(:relayed, activity, signer_host, author_signed?),
+    do: Relayed.maybe_ingest(activity, signer_host, author_signed?)
 
   # The HTTP-signature owner must share the activity actor's host before we
   # trust the inline body. `:internal` (the arity-1 default) is the trusted
