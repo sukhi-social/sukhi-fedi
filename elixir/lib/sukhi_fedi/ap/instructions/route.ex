@@ -47,7 +47,7 @@ defmodule SukhiFedi.AP.Instructions.Route do
     "Create" => [:dm, :mirror_create],
     # A reblog notification comes from the booster's own server only; the
     # boost row rides both paths, a forwarded copy confirmed with the
-    # booster's server first (`Boosts.materialize_boost/2`).
+    # booster's server first (`Boosts.materialize_boost/3`).
     "Announce" => [:notify_boost, :materialize_boost],
     "Like" => [:reaction],
     "EmojiReact" => [:reaction],

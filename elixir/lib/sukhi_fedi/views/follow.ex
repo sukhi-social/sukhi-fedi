@@ -31,6 +31,10 @@ defmodule SukhiFedi.Views.Follow do
 
     field :follower_uri, :string, source: :"follow/actor-uri"
     field :state, :string, default: "pending", source: :"follow/state"
+
+    # Ids of the earlier Follows this record replaced (`Views.Upsert`'s `:renew`): one of them
+    # delivered again is not a newer follow.
+    field :superseded_ap_ids, {:array, :string}, default: [], source: :"follow/superseded"
   end
 
   def changeset(follow, attrs) do

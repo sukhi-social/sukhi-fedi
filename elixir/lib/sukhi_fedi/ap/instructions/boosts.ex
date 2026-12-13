@@ -60,14 +60,22 @@ defmodule SukhiFedi.AP.Instructions.Boosts do
       after the cheap gates, so it costs one GET per boost someone here
       would see.
 
+  With `keep_existing: true` (the archive's replay) a boost row already
+  there is left as it is (`:exists`): the live inbox wrote it and knows
+  better. Otherwise a newer Announce takes it over, and an older one (sent
+  again, or published earlier) leaves it (`:exists`).
+
   Returns a status atom so the archive backfill can replay Announces.
   Idempotent (the boost row is unique per booster+note).
   """
-  @spec materialize_boost(map(), :proven | :unproven) ::
-          :created | :not_followed | :unproven | :unresolved | :skip
+  @spec materialize_boost(map(), :proven | :unproven, keyword()) ::
+          :created | :exists | :not_followed | :unproven | :unresolved | :skip
+  def materialize_boost(activity, authority, opts \\ [])
+
   def materialize_boost(
         %{"type" => "Announce", "actor" => actor_uri, "object" => object} = activity,
-        authority
+        authority,
+        opts
       )
       when authority in [:proven, :unproven] do
     with uri when is_binary(uri) <- Extract.extract_object_id(object),
@@ -77,18 +85,21 @@ defmodule SukhiFedi.AP.Instructions.Boosts do
          {:ok, %Note{id: note_id} = note} <- resolve_or_fetch_note(uri) do
       # The home feed places a boost by its id (when it was stored here);
       # `published_at` keeps the Announce's own time, for showing it.
-      # `:renew` lets a re-run of the backfill correct an earlier row, and
-      # a newer Announce take the row over with its id, for `UndoMatch`.
+      # `:renew` lets a newer Announce take the row over with its id, for
+      # `UndoMatch`; an older one (sent again, or published earlier) leaves
+      # it. `keep_existing: true` (the archive) never replaces a row there.
       %Boost{}
       |> Boost.changeset(%{account_id: booster_id, note_id: note_id, ap_id: activity_id(activity)})
       |> Published.stamp(activity)
-      |> SukhiFedi.Views.Upsert.put([:account_id, :note_id], {:renew, [:published_at, :ap_id]})
+      |> SukhiFedi.Views.Upsert.put([:account_id, :note_id], on_found(opts))
       |> case do
-        # `:renew` gives the row whether inserted or refreshed, so we
-        # can't tell new from updated here — both count as materialised.
+        # A new row and a renewed one both count as materialised.
         {:ok, %Boost{}} ->
           stamp_group_audience(note, booster)
           :created
+
+        {:exists, %Boost{}} ->
+          :exists
 
         {:error, _} ->
           :unresolved
@@ -101,7 +112,13 @@ defmodule SukhiFedi.AP.Instructions.Boosts do
     end
   end
 
-  def materialize_boost(_activity, _authority), do: :skip
+  def materialize_boost(_activity, _authority, _opts), do: :skip
+
+  defp on_found(opts) do
+    if opts[:keep_existing],
+      do: :nothing,
+      else: {:renew, [:published_at, :ap_id], newer_by: :published_at}
+  end
 
   defp activity_id(%{"id" => id}) when is_binary(id) and id != "", do: id
   defp activity_id(_activity), do: nil
@@ -124,7 +141,7 @@ defmodule SukhiFedi.AP.Instructions.Boosts do
   @doc """
   True when `served` — the document the booster's server returns for the
   `claimed` Announce's id — is that same Announce: same id, same actor,
-  same object. Pure; `materialize_boost/2` fetches, this decides.
+  same object. Pure; `materialize_boost/3` fetches, this decides.
   """
   @spec confirmed_by?(map(), map()) :: boolean()
   def confirmed_by?(%{"id" => id, "actor" => actor, "object" => object}, %{"type" => "Announce"} = served)
@@ -143,7 +160,7 @@ defmodule SukhiFedi.AP.Instructions.Boosts do
   # FEP-1b12: a note's `audience` (the group it belongs to) is only believed
   # from the group itself. A note's own `audience` claim is never trusted — any
   # server could name any group — so it is not stored on ingest. The group's
-  # Announce is the proof: `materialize_boost/2` only gets here once it knows
+  # Announce is the proof: `materialize_boost/3` only gets here once it knows
   # the group sent it (its own server, its own proof, or the copy its server
   # serves). The first one stamps the note. A note we already stamped (our own
   # post, a deco board) keeps its audience.

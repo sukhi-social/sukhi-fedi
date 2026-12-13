@@ -180,6 +180,60 @@ defmodule SukhiFedi.Integration.GroupMembershipTest do
       assert boosts_of(note) == []
     end
 
+    test "an older Announce sent again leaves the newer one, so its Undo still removes the boost" do
+      {alice, group, _m} = joined!("alice_un3", "libs_un3")
+      accept_follow!(alice, group)
+      note = remote_note!(group, "https://elsewhere.test/notes/un3")
+
+      older = "#{group.actor_uri}/announces/5"
+      newer = "#{group.actor_uri}/announces/6"
+      assert :created = announce(group, note, older)
+      assert :created = announce(group, note, newer)
+      assert :exists = announce(group, note, older)
+      assert [%Boost{ap_id: ^newer}] = boosts_of(note)
+
+      :ok = Boosts.undo_announce(group.actor_uri, undone(newer, note))
+      assert boosts_of(note) == []
+    end
+
+    test "an Announce published before the boost there leaves it" do
+      {alice, group, _m} = joined!("alice_un4", "libs_un4")
+      accept_follow!(alice, group)
+      note = remote_note!(group, "https://elsewhere.test/notes/un4")
+
+      dated = fn id, published ->
+        announce = %{"type" => "Announce", "id" => id, "actor" => group.actor_uri}
+
+        announce
+        |> Map.merge(%{"object" => note.ap_id, "published" => published})
+        |> Boosts.materialize_boost(:proven)
+      end
+
+      newer = "#{group.actor_uri}/announces/8"
+      assert :created = dated.(newer, "2026-12-02T00:00:00Z")
+      assert :exists = dated.("#{group.actor_uri}/announces/7", "2026-12-01T00:00:00Z")
+      assert [%Boost{ap_id: ^newer}] = boosts_of(note)
+    end
+
+    test "the archive's replay leaves a boost already there" do
+      {alice, group, _m} = joined!("alice_un5", "libs_un5")
+      accept_follow!(alice, group)
+      note = remote_note!(group, "https://elsewhere.test/notes/un5")
+
+      live = "#{group.actor_uri}/announces/10"
+      assert :created = announce(group, note, live)
+
+      archived = %{
+        "type" => "Announce",
+        "id" => "#{group.actor_uri}/announces/9",
+        "actor" => group.actor_uri,
+        "object" => note.ap_id
+      }
+
+      assert :exists = Boosts.materialize_boost(archived, :proven, keep_existing: true)
+      assert [%Boost{ap_id: ^live}] = boosts_of(note)
+    end
+
     test "that names no Announce removes the boost, as before" do
       {alice, group, _m} = joined!("alice_un2", "libs_un2")
       accept_follow!(alice, group)
