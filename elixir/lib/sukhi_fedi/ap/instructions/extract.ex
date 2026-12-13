@@ -141,9 +141,21 @@ defmodule SukhiFedi.AP.Instructions.Extract do
 
   def article_title(_), do: nil
 
-  def normalize_collection(list) when is_list(list), do: list
-  def normalize_collection(str) when is_binary(str), do: [str]
-  def normalize_collection(_), do: []
+  @doc """
+  An audience field (`to`, `cc`) as a list of ids. One id, a list of ids
+  and embedded objects (`%{"id" => …}`) all read the same; an entry with
+  no id is dropped. Every audience check reads through this, so none of
+  them has to handle the embedded shape on its own.
+  """
+  def normalize_collection(list) when is_list(list), do: Enum.flat_map(list, &ids_of/1)
+  def normalize_collection(one), do: ids_of(one)
+
+  defp ids_of(item) do
+    case extract_uri(item) do
+      uri when is_binary(uri) -> [uri]
+      _ -> []
+    end
+  end
 
   def public?(uri) when is_binary(uri), do: uri in @public_aliases
   def public?(_), do: false
@@ -167,7 +179,7 @@ defmodule SukhiFedi.AP.Instructions.Extract do
 
     public_in_to = Enum.any?(to, &public?/1)
     public_in_cc = Enum.any?(cc, &public?/1)
-    has_followers_addr = Enum.any?(to ++ cc, &String.ends_with?(&1 || "", "/followers"))
+    has_followers_addr = Enum.any?(to ++ cc, &String.ends_with?(&1, "/followers"))
 
     cond do
       public_in_to -> "public"

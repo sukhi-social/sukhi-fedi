@@ -23,8 +23,6 @@ defmodule SukhiFedi.Federation.NoteFetcher do
   alias SukhiFedi.Views.Note
   alias SukhiFedi.Federation.{ActorFetcher, FedifyClient, RemoteAccounts}
 
-  @public_ns "https://www.w3.org/ns/activitystreams#Public"
-
   @spec fetch_and_mirror(String.t()) :: {:ok, Note.t()} | {:error, term()}
   def fetch_and_mirror(uri) when is_binary(uri) do
     case Repo.get_by(Note, ap_id: uri) do
@@ -155,7 +153,7 @@ defmodule SukhiFedi.Federation.NoteFetcher do
       "content" => Extract.content_with_title(note_json),
       "title" => Extract.article_title(note_json),
       "ap_id" => uri,
-      "visibility" => visibility_from(note_json),
+      "visibility" => Extract.visibility_from(note_json),
       "cw" => content_warning(note_json),
       "sensitive" => note_json["sensitive"] == true,
       "emojis" => Emojis.from_tag(note_json["tag"]),
@@ -184,25 +182,6 @@ defmodule SukhiFedi.Federation.NoteFetcher do
         end
     end
   end
-
-  defp visibility_from(note) do
-    to = list(note["to"])
-    cc = list(note["cc"])
-
-    cond do
-      Enum.any?(to, &public?/1) -> "public"
-      Enum.any?(cc, &public?/1) -> "unlisted"
-      Enum.any?(to ++ cc, &String.ends_with?(&1 || "", "/followers")) -> "followers"
-      true -> "direct"
-    end
-  end
-
-  defp list(v) when is_list(v), do: v
-  defp list(v) when is_binary(v), do: [v]
-  defp list(_), do: []
-
-  defp public?(v) when is_binary(v), do: v == @public_ns or v == "Public"
-  defp public?(_), do: false
 
   # True when two AP id/uri values (string or inlined `%{"id" => …}`) share
   # the same host. Case-insensitive; false if either host is missing.
