@@ -46,7 +46,8 @@ defmodule SukhiFedi.AP.Instructions.Route do
     # mirrored. Each handler checks the audience; only one of them acts.
     "Create" => [:dm, :mirror_create],
     # A reblog notification comes from the booster's own server only; the
-    # boost row is materialised by re-fetching, so it rides both paths.
+    # boost row rides both paths, a forwarded copy confirmed with the
+    # booster's server first (`Boosts.materialize_boost/2`).
     "Announce" => [:notify_boost, :materialize_boost],
     "Like" => [:reaction],
     "EmojiReact" => [:reaction],
@@ -84,7 +85,8 @@ defmodule SukhiFedi.AP.Instructions.Route do
   @doc """
   Handlers for a forwarded copy (the signer is not the actor's server).
   Only handlers that re-fetch from the origin run: a relayed boost is
-  materialised from the booster and the note fetched back, and a
+  materialised once the booster's server serves the same Announce, with
+  the note fetched back, and a
   subscribed relay's forward is mirrored by `Instructions.Relayed`, which
   decides for itself whether the signer is such a relay.
   """

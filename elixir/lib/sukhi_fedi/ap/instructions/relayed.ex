@@ -15,7 +15,7 @@ defmodule SukhiFedi.AP.Instructions.Relayed do
     * **Otherwise** we take the object's `id` and fetch it from its own
       origin (`Federation.NoteFetcher.fetch_and_mirror/1`, a signed
       GET); the mirrored row is whatever that origin serves. Same shape
-      as `Instructions.Boosts.materialize_boost/1`, and the same price —
+      as a forwarded boost (`Instructions.Boosts.materialize_boost/2`), and the same price —
       one GET per relayed activity. That is what not trusting the relay
       costs.
 
@@ -60,7 +60,7 @@ defmodule SukhiFedi.AP.Instructions.Relayed do
   FEP-8b32 verdict, both as computed by the inbox controller — the two
   things about a forwarded activity we have actually authenticated.
 
-  Returns the gate it stopped at (the shape `Boosts.materialize_boost/1`
+  Returns the gate it stopped at (the shape `Boosts.materialize_boost/2`
   uses) so a caller — or a test — can see *why* nothing was mirrored,
   and which of the two paths mirrored it.
   """

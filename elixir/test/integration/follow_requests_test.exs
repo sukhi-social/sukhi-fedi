@@ -173,6 +173,42 @@ defmodule SukhiFedi.Integration.FollowRequestsTest do
 
       assert retries() == []
     end
+
+    test "an Undo of an older Follow leaves the newer one" do
+      carol = unlocked_account!("carol_refollow")
+      bob = remote_follower!("bob_refollow", "https://remote.test/users/bob_refollow")
+      older = "#{bob.actor_uri}/follows/1"
+      newer = "#{bob.actor_uri}/follows/2"
+
+      handle_follow(carol, bob.actor_uri)
+      handle_follow(carol, bob.actor_uri, nil, newer)
+      assert [%Follow{ap_id: ^newer}] = follows(carol.id)
+
+      followee = ActorJson.actor_uri(carol.username)
+      inner = fn id -> %{"type" => "Follow", "id" => id, "actor" => bob.actor_uri, "object" => followee} end
+
+      assert :ok = manual(fn -> Follows.undo_follow(bob.actor_uri, inner.(older)) end)
+      assert [%Follow{ap_id: ^newer}] = follows(carol.id)
+
+      assert :ok = manual(fn -> Follows.undo_follow(bob.actor_uri, inner.(newer)) end)
+      assert follows(carol.id) == []
+    end
+
+    test "an Undo of an older Follow keeps the newer Follow's waiting accept" do
+      carol = unlocked_account!("carol_undo_old")
+      uri = "https://unreachable.invalid/users/olga"
+      handle_follow(carol, uri)
+      assert [_] = retries()
+
+      followee = ActorJson.actor_uri(carol.username)
+      inner = %{"type" => "Follow", "id" => "#{uri}/follows/0", "actor" => uri, "object" => followee}
+
+      assert :ok = manual(fn -> Follows.undo_follow(uri, inner) end)
+      assert [_] = retries()
+
+      assert :ok = manual(fn -> Follows.undo_follow(uri, %{inner | "id" => "#{uri}/follows/1"}) end)
+      assert retries() == []
+    end
   end
 
   # ── helpers ────────────────────────────────────────────────────────────
@@ -198,13 +234,13 @@ defmodule SukhiFedi.Integration.FollowRequestsTest do
 
   defp perform(job), do: SukhiFedi.AP.FollowAcceptWorker.perform(job)
 
-  defp handle_follow(followee, follower_uri, instrument \\ nil) do
+  defp handle_follow(followee, follower_uri, instrument \\ nil, id \\ nil) do
     followee_uri = ActorJson.actor_uri(followee.username)
 
     follow =
       %{
         "type" => "Follow",
-        "id" => "#{follower_uri}/follows/1",
+        "id" => id || "#{follower_uri}/follows/1",
         "actor" => follower_uri,
         "object" => followee_uri
       }

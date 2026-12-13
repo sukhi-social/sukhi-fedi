@@ -14,7 +14,7 @@ defmodule SukhiFedi.AP.Instructions.Follows do
 
   alias SukhiFedi.Accounts
   alias SukhiFedi.AP.{ActorJson, FollowAcceptWorker}
-  alias SukhiFedi.AP.Instructions.{Extract, Resolve}
+  alias SukhiFedi.AP.Instructions.{Extract, Resolve, UndoMatch}
   alias SukhiFedi.{Notifications, Outbox, Relays, Repo}
   alias SukhiFedi.Schema.Account
   alias SukhiFedi.Views.{Follow, FollowRequest, Note}
@@ -113,7 +113,7 @@ defmodule SukhiFedi.AP.Instructions.Follows do
       deliver_accept(reply, inbox_url, save_data["followeeUri"])
       :ok
     else
-      with :ok <- record_follow(followee, follower_uri(save_data)) do
+      with :ok <- record_follow(followee, follower_uri(save_data), follow_id(save_data)) do
         deliver_accept(reply, inbox_url, save_data["followeeUri"])
         account_follow_extras(save_data["followeeUri"], inbox_url)
         :ok
@@ -122,17 +122,24 @@ defmodule SukhiFedi.AP.Instructions.Follows do
   end
 
   # The follower first, then the row and the followee's notification. With no
-  # local followee or no follower there is nothing to record.
-  defp record_follow(%Account{id: followee_id}, follower_uri) when is_binary(follower_uri) do
+  # local followee or no follower there is nothing to record. The row keeps
+  # the Follow's own id, so an `Undo` of an older Follow cannot remove it
+  # (`UndoMatch`); a Follow sent again moves the row to its newer id.
+  defp record_follow(%Account{id: followee_id}, follower_uri, follow_id)
+       when is_binary(follower_uri) do
     with {:ok, %Account{id: follower_id}} <- Resolve.resolve_or_ingest_actor(follower_uri) do
       %Follow{}
       |> Follow.changeset(%{
+        ap_id: follow_id,
         follower_uri: follower_uri,
         follower_id: follower_id,
         followee_id: followee_id,
         state: "accepted"
       })
-      |> SukhiFedi.Views.Upsert.put([:follower_uri, :followee_id], :nothing)
+      |> SukhiFedi.Views.Upsert.put(
+        [:follower_uri, :followee_id],
+        if(is_binary(follow_id), do: {:replace, [:ap_id]}, else: :nothing)
+      )
 
       Notifications.create(%{
         account_id: followee_id,
@@ -144,7 +151,10 @@ defmodule SukhiFedi.AP.Instructions.Follows do
     end
   end
 
-  defp record_follow(_, _), do: :ok
+  defp record_follow(_, _, _), do: :ok
+
+  defp follow_id(%{"follow" => follow}), do: UndoMatch.activity_id(follow)
+  defp follow_id(_save_data), do: nil
 
   # deco addon を切ってあるインスタンスでは、板の話は無い。
   defp maybe_deco_follow(save_data, inbox_url) do
@@ -251,6 +261,7 @@ defmodule SukhiFedi.AP.Instructions.Follows do
       # Already following is the same thing: the store keeps one follow per pair.
       %Follow{}
       |> Follow.changeset(%{
+        ap_id: UndoMatch.activity_id(req.follow_activity),
         follower_uri: uri,
         follower_id: follower.id,
         followee_id: followee_id,
@@ -413,7 +424,11 @@ defmodule SukhiFedi.AP.Instructions.Follows do
     end
   end
 
-  @doc "Undo(Follow): drop the follow row and nudge the ex-follower's actor cache."
+  @doc """
+  Undo(Follow): drop the follow row and nudge the ex-follower's actor cache.
+  Only the follow that Follow made: a newer Follow from the same actor keeps
+  its row and its waiting accept (`UndoMatch`).
+  """
   def undo_follow(actor_uri, inner) do
     followee_uri = Extract.extract_object_id(inner["object"])
     followee_id = followee_uri && Resolve.local_account_id_from_uri(followee_uri)
@@ -426,11 +441,12 @@ defmodule SukhiFedi.AP.Instructions.Follows do
 
     if followee_id do
       # A follow still waiting for its actor must not be accepted afterwards.
-      FollowAcceptWorker.cancel(actor_uri, followee_id)
+      FollowAcceptWorker.cancel(actor_uri, followee_id, UndoMatch.activity_id(inner))
 
       from(f in Follow,
         where: f.follower_uri == ^actor_uri and f.followee_id == ^followee_id
       )
+      |> UndoMatch.scope(inner)
       |> Repo.delete_all()
 
       # Nudge the ex-follower to refresh our actor cache so its

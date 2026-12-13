@@ -16,7 +16,7 @@ defmodule SukhiFedi.Integration.GroupMembershipTest do
   alias SukhiFedi.AP.Instructions.{Boosts, Follows, Memberships}
   alias SukhiFedi.Schema.{Account, OutboxEvent}
   alias SukhiFedi.Views.GroupMembership
-  alias SukhiFedi.Views.{Follow, Note}
+  alias SukhiFedi.Views.{Boost, Follow, Note}
 
   @group_uri "https://bonfire.test/pub/group/libs"
 
@@ -135,6 +135,60 @@ defmodule SukhiFedi.Integration.GroupMembershipTest do
 
       assert :created = announce(person, note)
       assert Repo.get!(Note, note.id).audience == nil
+    end
+
+    # Anyone can forward "this group announced that note". A copy that is
+    # not the group's own word is checked against the group's server first;
+    # one that cannot even name an Announce there writes nothing.
+    test "an unconfirmed copy credits no boost and stamps no audience" do
+      {alice, group, _m} = joined!("alice_an4", "libs_an4")
+      accept_follow!(alice, group)
+      note = remote_note!(group, "https://elsewhere.test/notes/an4")
+
+      forwarded = %{
+        "type" => "Announce",
+        "id" => "https://elsewhere.test/announces/an4",
+        "actor" => group.actor_uri,
+        "object" => note.ap_id
+      }
+
+      assert :unproven = Boosts.materialize_boost(forwarded, :unproven)
+      assert :unproven = Boosts.materialize_boost(Map.delete(forwarded, "id"), :unproven)
+      assert boosts_of(note) == []
+      assert Repo.get!(Note, note.id).audience == nil
+    end
+  end
+
+  # A boost is kept once per booster and note, so an Undo names the Announce
+  # it reverses: an old one must not take a newer boost with it.
+  describe "an Undo of a group's Announce" do
+    test "removes only the boost that Announce made" do
+      {alice, group, _m} = joined!("alice_un", "libs_un")
+      accept_follow!(alice, group)
+      note = remote_note!(group, "https://elsewhere.test/notes/un1")
+
+      older = "#{group.actor_uri}/announces/1"
+      newer = "#{group.actor_uri}/announces/2"
+      assert :created = announce(group, note, older)
+      assert :created = announce(group, note, newer)
+      assert [%Boost{ap_id: ^newer}] = boosts_of(note)
+
+      :ok = Boosts.undo_announce(group.actor_uri, undone(older, note))
+      assert [%Boost{ap_id: ^newer}] = boosts_of(note)
+
+      :ok = Boosts.undo_announce(group.actor_uri, undone(newer, note))
+      assert boosts_of(note) == []
+    end
+
+    test "that names no Announce removes the boost, as before" do
+      {alice, group, _m} = joined!("alice_un2", "libs_un2")
+      accept_follow!(alice, group)
+      note = remote_note!(group, "https://elsewhere.test/notes/un2")
+
+      assert :created = announce(group, note, "#{group.actor_uri}/announces/3")
+
+      :ok = Boosts.undo_announce(group.actor_uri, %{"type" => "Announce", "object" => note.ap_id})
+      assert boosts_of(note) == []
     end
   end
 
@@ -288,8 +342,15 @@ defmodule SukhiFedi.Integration.GroupMembershipTest do
     {alice, group, m}
   end
 
-  defp announce(booster, note),
-    do: Boosts.materialize_boost(%{"type" => "Announce", "actor" => booster.actor_uri, "object" => note.ap_id})
+  defp announce(booster, note, id \\ nil) do
+    %{"type" => "Announce", "actor" => booster.actor_uri, "object" => note.ap_id}
+    |> then(&if(id, do: Map.put(&1, "id", id), else: &1))
+    |> Boosts.materialize_boost(:proven)
+  end
+
+  defp undone(id, note), do: %{"type" => "Announce", "id" => id, "object" => note.ap_id}
+
+  defp boosts_of(%Note{id: note_id}), do: Repo.all(from b in Boost, where: b.note_id == ^note_id)
 
   # `materialize_boost` only follows boosters a local user follows (accepted).
   defp accept_follow!(follower, followee) do
