@@ -122,7 +122,7 @@ defmodule SukhiFedi.AP.Instructions do
   end
 
   defdelegate reingest_for_rebuild(activity), to: Mirror
-  defdelegate materialize_boost(activity, authority), to: Boosts
+  defdelegate materialize_boost(activity, authority, opts \\ []), to: Boosts
 
   # ── Private helpers ──────────────────────────────────────────────────────
 
