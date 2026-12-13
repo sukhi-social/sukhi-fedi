@@ -348,10 +348,13 @@ defmodule SukhiFedi.Maintenance.RebuildFromArchive do
   end
 
   # Whole activity (not the inner object) — `materialize_boost/1` reads the
-  # Announce's `actor` and `object`.
+  # Announce's `actor` and `object`. The archive keeps the bytes as they
+  # came, so an embedded actor is read here the way the live executor reads
+  # it (`Extract.with_actor_id/1`) before the boost lookup sees it.
   defp fetch_activity(%InboundEvent{object_key: key}) do
-    with {:ok, body} <- download(key) do
-      JSON.decode(body)
+    with {:ok, body} <- download(key),
+         {:ok, json} <- JSON.decode(body) do
+      {:ok, SukhiFedi.AP.Instructions.Extract.with_actor_id(json)}
     end
   end
 
