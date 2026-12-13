@@ -41,4 +41,11 @@ defmodule SukhiFedi.Maintenance.AnnounceGroupsTest do
              {at(3), Map.delete(a, "object")}
            ]) == [[a]]
   end
+
+  test "a receipt whose object the boost handler cannot read is not in the group" do
+    genuine = announce("https://remote.example/a/1")
+    odd = %{announce("https://elsewhere.example/a/2") | "object" => %{"@id" => @note}}
+
+    assert RebuildFromArchive.announce_groups([{at(1), genuine}, {at(2), odd}]) == [[genuine]]
+  end
 end
