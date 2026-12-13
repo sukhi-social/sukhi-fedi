@@ -11,7 +11,7 @@ defmodule SukhiFedi.Views.Upsert do
 
   * `{:ok, record}` — written now, or `{:replace, fields}` copied those fields onto the one there,
     or `{:renew, fields}` did the same — unless the record there carries another AP id, when it
-    is removed and this one written in its place, in one atomic write
+    is removed and this one written in its place, in one transaction
 
   * `{:exists, record}` — `:nothing`, and one was there; or `:renew`, and this one's id is one
     the record there replaced (the caller says what that means)
@@ -26,18 +26,19 @@ defmodule SukhiFedi.Views.Upsert do
   import Ecto.Query
 
   alias Ecto.Changeset
-  alias Ecto.Multi
   alias SukhiFedi.Repo
 
   @doc """
   Write `changeset` unless a record with the same `by` fields is there; `on_found` says what to
   do with that one.
 
-  `{:renew, fields}` is for a record that keeps the id of the activity that stated it (a Follow, an Announce), so an `Undo` names the one it takes
-  back. Its view has `superseded_ap_ids`. A newer activity stating the same fact takes the record
-  over, id and all. An AP id is final on its record (ecto_hosi's limit), so a different one
-  cannot be copied over: the record is removed and written anew in one atomic write, and a
-  failed write leaves the old one standing. The new record lists the ids it replaced, so one of
+  `{:renew, fields}` is for a record that keeps the id of the activity that stated it (a Follow,
+  an Announce), so an `Undo` names the one it takes back. Its view has `superseded_ap_ids`. A
+  newer activity stating the same fact takes the record over, id and all. An AP id is final on
+  its record (ecto_hosi's limit), so a different one cannot be copied over: the record is
+  removed and written anew in one transaction, and a failed insert puts the old one back. That
+  is ecto_hosi's undo on rollback, not one write: a node that stops between the two loses the
+  record until the activity comes again. The new record lists the ids it replaced, so one of
   them delivered again (a server's retry) is older, not newer, and changes nothing. A changeset
   with no id copies the other fields and leaves the id there as it is.
 
@@ -109,18 +110,20 @@ defmodule SukhiFedi.Views.Upsert do
       |> Enum.reject(&is_nil/1)
       |> Enum.take(@superseded_kept)
 
-    Multi.new()
-    |> Multi.delete(:found, found)
-    |> Multi.insert(:renewed, Changeset.put_change(changeset, :superseded_ap_ids, replaced))
-    |> Repo.transaction()
-    |> case do
-      {:ok, %{renewed: record}} -> {:ok, record}
-      {:error, :renewed, %Changeset{} = failed, _} -> {:error, failed}
-      {:error, _step, _reason, _} ->
-        {:error, Changeset.add_error(changeset, :ap_id, "was not renewed")}
-    end
+    # Not a `Multi` of the two: ecto_hosi works a one-write batch out from the records as they
+    # are before it, so the insert would still meet the old record's unique key. A transaction
+    # runs the two in order and puts the old record back if the insert fails.
+    Repo.transaction(fn ->
+      with {:deleted, {:ok, _}} <- {:deleted, Repo.delete(found)},
+           {:ok, record} <-
+             Repo.insert(Changeset.put_change(changeset, :superseded_ap_ids, replaced)) do
+        record
+      else
+        {:deleted, _} -> Repo.rollback(Changeset.add_error(changeset, :ap_id, "was not renewed"))
+        {:error, %Changeset{} = failed} -> Repo.rollback(failed)
+      end
+    end)
   end
-
 
   defp find(%Changeset{data: %schema{}} = changeset, by) do
     by
