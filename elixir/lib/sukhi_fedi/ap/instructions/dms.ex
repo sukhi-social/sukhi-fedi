@@ -166,6 +166,4 @@ defmodule SukhiFedi.AP.Instructions.DMs do
         :ok
     end)
   end
-
-  defp save_inbound_dm_note(_, _, _), do: :ok
 end
