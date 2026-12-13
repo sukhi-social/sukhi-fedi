@@ -44,7 +44,9 @@ defmodule SukhiFedi.AP.Instructions.Mirror do
     # public TL) decide who may see it. `dm_addressing?` folded both into
     # "non-public", which is why a followed remote's followers-only posts
     # never showed up.
-    if Extract.visibility_from(note) == "direct" do
+    visibility = Extract.visibility_from(note, Extract.authors(note) ++ Extract.authors(activity))
+
+    if visibility == "direct" do
       :ok
     else
       ap_id = note["id"]
@@ -71,7 +73,7 @@ defmodule SukhiFedi.AP.Instructions.Mirror do
           "content" => Extract.content_with_title(note),
           "title" => Extract.article_title(note),
           "ap_id" => ap_id,
-          "visibility" => Extract.visibility_from(note),
+          "visibility" => visibility,
           "cw" => Extract.content_warning(note),
           "sensitive" => note["sensitive"] == true,
           "emojis" => Emojis.from_tag(note["tag"]),

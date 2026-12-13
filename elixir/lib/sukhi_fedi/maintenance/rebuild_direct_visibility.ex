@@ -78,7 +78,7 @@ defmodule SukhiFedi.Maintenance.RebuildDirectVisibility do
   defp classify(%Note{} = n) do
     case fetch(n.ap_id) do
       {:ok, json} ->
-        verdict = verdict(n.ap_id, json)
+        verdict = verdict(n.ap_id, n.content, json)
 
         if verdict == :keep and Extract.extract_uri(json) != n.ap_id do
           Logger.warning("  skip ##{n.id} (#{n.ap_id}): fetched a different document")
@@ -93,24 +93,44 @@ defmodule SukhiFedi.Maintenance.RebuildDirectVisibility do
   end
 
   @doc """
-  What the fetched `json` says about the stored note `ap_id`. The proof
-  only counts for the row it names: a fetch can follow a redirect to
-  another document, and that document's audience says nothing about this
-  note, so anything whose `id` is not `ap_id` keeps the row `direct`.
+  What the fetched `json` says about the stored note `ap_id`, whose stored
+  body is `stored_content`. The proof only counts for the row it names:
+
+    * a fetch can follow a redirect to another document, and that
+      document's audience says nothing about this note, so anything whose
+      `id` is not `ap_id` keeps the row `direct`;
+    * the document must also be the revision we hold — its body, read the
+      way it was stored, equals `stored_content`. An origin that serves a
+      newer, public text under the same id says nothing about who the
+      text we hold was written for, and widening on its word would show
+      a private letter to everyone. A body that differs keeps the row.
 
   And only a Public address is proof: this repair exists for public posts
   misread as `direct`, so `public` (Public in `to`) and `unlisted` (Public
   in `cc`) widen the row, and a followers-only audience leaves it as it is.
   """
-  @spec verdict(String.t(), map()) :: :keep | {:rewrite, String.t()}
-  def verdict(ap_id, json) when is_binary(ap_id) and is_map(json) do
+  @spec verdict(String.t(), String.t() | nil, map()) :: :keep | {:rewrite, String.t()}
+  def verdict(ap_id, stored_content, json) when is_binary(ap_id) and is_map(json) do
     with ^ap_id <- Extract.extract_uri(json),
+         true <- same_revision?(stored_content, json),
          v when v in ["public", "unlisted"] <- Extract.visibility_from(json) do
       {:rewrite, v}
     else
       _ -> :keep
     end
   end
+
+  # The stored body is the document's `content` through the sanitizer —
+  # with an Article's title in front when the fetch path stored it, bare
+  # when the inbox path did — so either reading counts as the same text.
+  defp same_revision?(stored, json) when is_binary(stored) do
+    stored in [
+      SukhiFedi.HTML.sanitize(Extract.content_with_title(json)),
+      SukhiFedi.HTML.sanitize(json["content"] || "")
+    ]
+  end
+
+  defp same_revision?(_stored, _json), do: false
 
   defp fetch(uri) do
     case FedifyClient.fetch(uri, SukhiFedi.Accounts.signing_identity()) do

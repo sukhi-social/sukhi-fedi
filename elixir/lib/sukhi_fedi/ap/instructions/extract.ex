@@ -188,13 +188,24 @@ defmodule SukhiFedi.AP.Instructions.Extract do
       Enum.all?(audience, fn r -> not public?(r) end)
   end
 
-  def visibility_from(note) do
+  @doc """
+  The audience of `note` as one of our visibilities. `followers` means the
+  author's own followers may see it, so a `…/followers` address counts only
+  when it is a collection on the author's own server: anyone can write
+  another server's followers address into `to`, and that says nothing about
+  who follows the author. The author is the note's `attributedTo` or
+  `actor`; `visibility_from/2` takes it from the caller when the note alone
+  does not carry it (an object read out of its `Create`).
+  """
+  def visibility_from(note), do: visibility_from(note, authors(note))
+
+  def visibility_from(note, authors) when is_list(authors) do
     to = normalize_collection(note["to"] || [])
     cc = normalize_collection(note["cc"] || [])
 
     public_in_to = Enum.any?(to, &public?/1)
     public_in_cc = Enum.any?(cc, &public?/1)
-    has_followers_addr = Enum.any?(to ++ cc, &String.ends_with?(&1, "/followers"))
+    has_followers_addr = Enum.any?(to ++ cc, &authors_followers?(&1, authors))
 
     cond do
       public_in_to -> "public"
@@ -202,6 +213,16 @@ defmodule SukhiFedi.AP.Instructions.Extract do
       has_followers_addr -> "followers"
       true -> "direct"
     end
+  end
+
+  @doc "Who wrote `map` by its own say: its `attributedTo`, then its `actor` (ids)."
+  def authors(map) when is_map(map),
+    do: normalize_collection(map["attributedTo"] || []) ++ normalize_collection(map["actor"] || [])
+
+  def authors(_), do: []
+
+  defp authors_followers?(address, authors) do
+    String.ends_with?(address, "/followers") and Enum.any?(authors, &same_host?(&1, address))
   end
 
   # The trailing path segment of a local actor URI is its username

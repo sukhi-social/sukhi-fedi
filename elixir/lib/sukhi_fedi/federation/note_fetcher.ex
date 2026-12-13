@@ -23,23 +23,47 @@ defmodule SukhiFedi.Federation.NoteFetcher do
   alias SukhiFedi.Views.Note
   alias SukhiFedi.Federation.{ActorFetcher, FedifyClient, RemoteAccounts}
 
-  @spec fetch_and_mirror(String.t()) :: {:ok, Note.t()} | {:error, term()}
-  def fetch_and_mirror(uri) when is_binary(uri) do
+  @doc """
+  The note at `uri`, from the mirror or fetched from its origin.
+
+  `visibility:` — a list of visibilities the caller will take (default:
+  any). A note outside it is refused with `{:error, :not_visible}`, the
+  one we already hold and the one the origin serves alike, and a refused
+  fetch writes nothing. A relay uses it: the relay's word that a post is
+  public is not the post's, so only what the origin itself serves as
+  public may come in that way.
+  """
+  @spec fetch_and_mirror(String.t(), keyword()) :: {:ok, Note.t()} | {:error, term()}
+  def fetch_and_mirror(uri, opts \\ []) when is_binary(uri) do
+    allowed = Keyword.get(opts, :visibility)
+
     case Repo.get_by(Note, ap_id: uri) do
       %Note{} = n ->
-        {:ok, n}
+        if visible?(n.visibility, allowed), do: {:ok, n}, else: {:error, :not_visible}
 
       nil ->
         with {:ok, note_json} <- fetch_object(uri),
+             :ok <- audience_gate(note_json, allowed),
              {:ok, %Account{id: account_id}} <- resolve_attributed_to(note_json) do
           insert_note(note_json, account_id, uri)
         end
     end
   end
 
+  defp visible?(_visibility, nil), do: true
+  defp visible?(visibility, allowed), do: visibility in allowed
+
+  # Read the audience before anything is written — the author's shadow
+  # account included — so a refused note leaves no trace.
+  defp audience_gate(_note_json, nil), do: :ok
+
+  defp audience_gate(note_json, allowed) do
+    if visible?(Extract.visibility_from(note_json), allowed), do: :ok, else: {:error, :not_visible}
+  end
+
   # Fetch via the Bun `fedify.fetch.v1` endpoint so the GET is
   # HTTP-signed for Mastodon Secure Mode / Misskey auth-fetch-required
-  # peers. The `notes` table is the cache — `fetch_and_mirror/1` checks
+  # peers. The `notes` table is the cache — `fetch_and_mirror/2` checks
   # it first — so the Bun hop only happens on a genuine miss.
   #
   # An id can name an *activity*: a group's FEP-1b12 `Announce{Create}` points

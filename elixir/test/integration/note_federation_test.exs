@@ -513,6 +513,87 @@ defmodule SukhiFedi.Integration.NoteFederationTest do
     end
   end
 
+  describe "inbound DMs that are not believed" do
+    # Nothing — not even a participant row — is written before the letter
+    # is believed. Before, the sender and recipients joined the
+    # conversation first and only the note itself was checked.
+    test "a letter to no local account records no one" do
+      alice = create_remote_account!("alice_nolocal", "remote.example")
+      note_uri = "https://remote.example/notes/dm_nolocal"
+
+      assert :ok = Instructions.execute(dm(alice.actor_uri, alice.actor_uri, note_uri, ["https://elsewhere.example/users/carol"]))
+
+      assert participants(note_uri) == []
+      assert Repo.get_by(Note, ap_id: note_uri) == nil
+    end
+
+    test "a note id on another server than the sender records no one" do
+      bob = create_account!("bob_dm_spoof_id")
+      alice = create_remote_account!("alice_spoof_id", "remote.example")
+      note_uri = "https://elsewhere.example/notes/dm_spoof"
+
+      assert :ok = Instructions.execute(dm(alice.actor_uri, alice.actor_uri, note_uri, [local_uri(bob)]))
+
+      assert participants(note_uri) == []
+      assert Repo.get_by(Note, ap_id: note_uri) == nil
+    end
+
+    test "an author on another server than the sender records no one" do
+      bob = create_account!("bob_dm_spoof_author")
+      alice = create_remote_account!("alice_spoof_author", "remote.example")
+      carol = create_remote_account!("carol_elsewhere", "elsewhere.example")
+      note_uri = "https://remote.example/notes/dm_spoof_author"
+
+      assert :ok = Instructions.execute(dm(alice.actor_uri, carol.actor_uri, note_uri, [local_uri(bob)]))
+
+      assert participants(note_uri) == []
+      assert Repo.get_by(Note, ap_id: note_uri) == nil
+    end
+
+    test "another server's followers address does not hide a letter from the DM path" do
+      # Not the author's followers, so the note is direct — and a direct
+      # note to a local account is a DM, stored as one.
+      bob = create_account!("bob_dm_foreign_followers")
+      alice = create_remote_account!("alice_foreign_followers", "remote.example")
+      note_uri = "https://remote.example/notes/dm_foreign_followers"
+
+      assert :ok =
+               Instructions.execute(
+                 dm(alice.actor_uri, alice.actor_uri, note_uri, [
+                   local_uri(bob),
+                   "https://elsewhere.example/users/carol/followers"
+                 ])
+               )
+
+      assert %Note{visibility: "direct"} = Repo.get_by(Note, ap_id: note_uri)
+      assert %{unread: true} = participant(note_uri, bob.id)
+    end
+  end
+
+  defp dm(actor, author, note_uri, to) do
+    %{
+      "action" => "save",
+      "object" => %{
+        "type" => "Create",
+        "actor" => actor,
+        "object" => %{
+          "type" => "Note",
+          "id" => note_uri,
+          "attributedTo" => author,
+          "content" => "psst",
+          "to" => to,
+          "context" => note_uri
+        }
+      }
+    }
+  end
+
+  defp local_uri(account), do: "https://#{Config.domain!()}/users/#{account.username}"
+
+  defp participants(conversation_ap_id) do
+    Repo.all(from(cp in ConversationParticipant, where: cp.conversation_ap_id == ^conversation_ap_id))
+  end
+
   defp participant(conversation_ap_id, account_id) do
     Repo.one(
       from(cp in ConversationParticipant,

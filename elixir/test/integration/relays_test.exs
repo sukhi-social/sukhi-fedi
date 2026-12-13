@@ -173,6 +173,40 @@ defmodule SukhiFedi.Integration.RelaysTest do
       assert :not_public = Relayed.maybe_ingest(followers, "relay.example")
     end
 
+    test "Public on the activity does not open a followers-only note inside it" do
+      # The note's own audience is what would be stored, so it is the one
+      # that is read: a relay (or anyone) wrapping a followers-only note
+      # in a public-looking Create does not make it public.
+      uri = remote_note!("https://origin.example/notes/7")
+
+      wrapped = %{
+        "type" => "Create",
+        "actor" => "https://origin.example/users/a",
+        "to" => [@public],
+        "object" => %{
+          "type" => "Note",
+          "id" => uri,
+          "attributedTo" => "https://origin.example/users/a",
+          "to" => ["https://origin.example/users/a/followers"]
+        }
+      }
+
+      assert :not_public = Relayed.maybe_ingest(wrapped, "relay.example")
+      assert :not_public = Relayed.maybe_ingest(wrapped, "relay.example", true)
+    end
+
+    test "a note the origin keeps to followers is not taken on a relay's word" do
+      # The relay's Announce says Public; the note we hold (as its origin
+      # serves it) says followers. The note wins.
+      uri = remote_note!("https://origin.example/notes/8", "followers")
+
+      announce = %{"type" => "Announce", "actor" => @relay_actor, "object" => uri, "to" => [@public]}
+      assert :not_public = Relayed.maybe_ingest(announce, "relay.example")
+
+      bare = %{"type" => "Create", "actor" => "https://origin.example/users/a", "object" => uri, "to" => [@public]}
+      assert :not_public = Relayed.maybe_ingest(bare, "relay.example")
+    end
+
     test "our own post bounced back by the relay is not mirrored again" do
       alice = local!("relay_boomerang")
       uri = "https://#{SukhiFedi.Config.domain!()}/users/#{alice.username}/notes/1"
@@ -393,7 +427,7 @@ defmodule SukhiFedi.Integration.RelaysTest do
 
   # A note already in the mirror: `fetch_and_mirror/1` returns it without
   # reaching for the network, so the ingest path is testable end to end.
-  defp remote_note!(ap_id) do
+  defp remote_note!(ap_id, visibility \\ "public") do
     author =
       insert_account!(%Account{
         username: "rn_#{System.unique_integer([:positive])}",
@@ -406,7 +440,7 @@ defmodule SukhiFedi.Integration.RelaysTest do
     insert_note!(%Note{
       account_id: author.id,
       content: "relayed",
-      visibility: "public",
+      visibility: visibility,
       ap_id: ap_id
     })
 

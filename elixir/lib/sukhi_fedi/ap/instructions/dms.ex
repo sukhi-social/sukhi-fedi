@@ -18,47 +18,59 @@ defmodule SukhiFedi.AP.Instructions.DMs do
   @doc """
   Detect incoming DMs: Create activity wrapping a Note whose `to` doesn't
   include the AS#Public URI. Record conversation participants for inbox queries.
+
+  Nothing is written until the letter is believed: a local account is
+  addressed, and the note's id and its author both live on the sending
+  actor's server (the one the inbox authenticated). Only then do the
+  sender and the recipients join the conversation and the note get
+  stored, so a letter that is refused leaves no participant behind, and
+  no server can file a DM under another server's author.
   """
   def maybe_handle_dm(%{"type" => "Create", "object" => object, "actor" => actor_uri})
-      when is_map(object) do
-    to_list = Extract.normalize_collection(object["to"] || [])
-
+      when is_map(object) and is_binary(actor_uri) do
     # A DM has no Public and no `/followers` audience. Followers-only is
     # NOT a DM — `Mirror` stores it with `visibility: "followers"` — so
     # gate on the same `direct` verdict instead of "non-public", which
     # also matched followers-only and sent it down this path for nothing.
-    is_direct = Extract.visibility_from(object) == "direct"
+    authors = Extract.authors(object) ++ [actor_uri]
 
-    if is_direct do
-      # A reply joins its parent's conversation first, so a thread stays
-      # one conversation even when the origin omits a stable `context`
-      # (Misskey-family servers do). Fall back to the AP thread id, then
-      # to this note's own id as a brand-new thread's root.
-      conversation_ap_id =
-        dm_parent_conversation(Extract.extract_uri(object["inReplyTo"])) ||
-          object["context"] || object["conversation"] || object["id"]
+    with "direct" <- Extract.visibility_from(object, authors),
+         [_ | _] = local_recipients <- local_recipients(object),
+         true <- Extract.same_host?(object["id"], actor_uri),
+         author_uri = Extract.extract_uri(object["attributedTo"]) || actor_uri,
+         true <- Extract.same_host?(author_uri, actor_uri),
+         %Account{} = sender <- resolve_dm_sender(author_uri) do
+      conversation_ap_id = conversation_of(object)
 
-      local_recipients = Enum.filter(to_list, &Extract.own_host?/1)
-
-      # The note belongs to the sender, not the recipient. Resolve (and,
-      # on first contact, ingest) the sender's account once: it authors
-      # the stored note and joins the conversation so the recipient sees
-      # who the DM is from.
-      sender = resolve_dm_sender(object, actor_uri)
-
+      # The note belongs to the sender, not the recipient: the sender
+      # authors the stored note and joins the conversation so the
+      # recipient sees who the DM is from.
       record_sender_participant(conversation_ap_id, sender)
       Enum.each(local_recipients, &record_participant(conversation_ap_id, &1))
 
-      # Persist only when a local account is actually addressed and the
-      # note's id is on the sender's host (no spoofed ap_id). Idempotent on
-      # the note's AP id, so re-delivery doesn't duplicate.
-      if local_recipients != [] and Extract.same_host?(object["id"], actor_uri) do
-        save_inbound_dm_note(object, sender, conversation_ap_id)
-      end
+      # Idempotent on the note's AP id, so re-delivery doesn't duplicate.
+      save_inbound_dm_note(object, sender, conversation_ap_id)
     end
+
+    :ok
   end
 
   def maybe_handle_dm(_), do: :ok
+
+  defp local_recipients(object) do
+    (object["to"] || [])
+    |> Extract.normalize_collection()
+    |> Enum.filter(&Extract.own_host?/1)
+  end
+
+  # A reply joins its parent's conversation first, so a thread stays
+  # one conversation even when the origin omits a stable `context`
+  # (Misskey-family servers do). Fall back to the AP thread id, then to
+  # this note's own id as a brand-new thread's root.
+  defp conversation_of(object) do
+    dm_parent_conversation(Extract.extract_uri(object["inReplyTo"])) ||
+      object["context"] || object["conversation"] || object["id"]
+  end
 
   # Resolve the `conversation_ap_id` of the note an inbound DM replies to,
   # so the reply threads with it. Every note keeps its AP id, ours and
@@ -93,14 +105,11 @@ defmodule SukhiFedi.AP.Instructions.DMs do
 
   defp record_participant(_, _), do: :ok
 
-  # The sender authors the DM. `attributedTo` is the canonical author;
-  # fall back to the Create's actor. Returns nil if we can't resolve or
-  # ingest them — then the note and participant are skipped rather than
-  # mis-attributed to the recipient.
-  defp resolve_dm_sender(object, actor_uri) do
-    uri = Extract.extract_uri(object["attributedTo"]) || actor_uri
-
-    case uri && Resolve.resolve_or_ingest_actor(uri) do
+  # The sender authors the DM: `attributedTo`, or the Create's actor. nil
+  # when we can't resolve or ingest them — then nothing is recorded rather
+  # than mis-attributed to the recipient.
+  defp resolve_dm_sender(uri) do
+    case Resolve.resolve_or_ingest_actor(uri) do
       {:ok, %Account{} = account} -> account
       _ -> nil
     end
