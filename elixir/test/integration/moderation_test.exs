@@ -158,6 +158,21 @@ defmodule SukhiFedi.Integration.ModerationTest do
       assert Moderation.instance_policy(nil) == :pass
     end
 
+    test "Ingest.policy reads the actor the way the executor does" do
+      admin = create_account!("ip_admin2")
+      {:ok, _} = Moderation.block_instance("evil.example", "suspend", "abuse", admin.id)
+
+      for actor <- [
+            "https://evil.example/users/m",
+            %{"id" => "https://evil.example/users/m"},
+            %{"@id" => "https://evil.example/users/m"}
+          ] do
+        assert SukhiFedi.AP.Ingest.policy(%{"type" => "Like", "actor" => actor}) == :reject
+      end
+
+      assert SukhiFedi.AP.Ingest.policy(%{"type" => "Like"}) == :pass
+    end
+
     test "silenced_author_ids/0 returns only accounts on :silence instances" do
       admin = create_account!("sa_admin")
 
