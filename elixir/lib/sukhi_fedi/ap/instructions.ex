@@ -67,6 +67,7 @@ defmodule SukhiFedi.AP.Instructions do
   def execute(instruction, signer_host \\ :internal, author_signed? \\ false)
 
   def execute(%{"action" => "save", "object" => object_data}, signer_host, author_signed?) do
+    object_data = Extract.with_actor_id(object_data)
     kind = if is_map(object_data), do: object_data["type"]
 
     # Which handlers look at which type is one table (`Route`); this only

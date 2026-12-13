@@ -23,6 +23,21 @@ defmodule SukhiFedi.AP.Instructions.Extract do
   def extract_uri(%{"@id" => id}) when is_binary(id), do: id
   def extract_uri(_), do: nil
 
+  @doc """
+  The activity with its `actor` as a bare id. Servers may embed the actor
+  (`{"id": …, "type": "Person"}`); the handlers match on a string, so the
+  executor reads it here once instead of each handler learning both
+  shapes. An actor with no id is left as it is (nothing will trust it).
+  """
+  def with_actor_id(%{"actor" => actor} = activity) when not is_binary(actor) do
+    case extract_uri(actor) do
+      uri when is_binary(uri) -> %{activity | "actor" => uri}
+      _ -> activity
+    end
+  end
+
+  def with_actor_id(activity), do: activity
+
   def extract_object_id(id) when is_binary(id), do: id
   def extract_object_id(%{"id" => id}) when is_binary(id), do: id
   def extract_object_id(_), do: nil
