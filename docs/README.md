@@ -94,6 +94,7 @@ Start at [`DEVELOPING.md`](DEVELOPING.md), then [`ARCHITECTURE.md`](ARCHITECTURE
 | A server shell, `sukhi` | [`SERVER_SHELL.md`](SERVER_SHELL.md) (ja) |
 | Writing federation intake as a reducer | [`FEDERATION_REDUCER.md`](FEDERATION_REDUCER.md) (ja) |
 | Pulling everything you follow in bulk | [`PULL_FEDERATION_BULK.md`](PULL_FEDERATION_BULK.md) (ja) |
+| A light Matrix server inside sukhi (tacchaka's goals, with Polyjuice) | [`MATRIX_TACCHAKA_PLAN.ja.md`](MATRIX_TACCHAKA_PLAN.ja.md) (ja) |
 | The Misskey API | [`MISSKEY_API.md`](MISSKEY_API.md) |
 | Not started / waiting on a decision | [`../TODO.md`](../TODO.md) / [`../OPEN_QUESTIONS.md`](../OPEN_QUESTIONS.md) (ja) |
 
