@@ -318,7 +318,7 @@ defmodule SukhiFedi.AP.Instructions.Follows do
       })
       |> SukhiFedi.Views.Upsert.put([:follower_uri, :followee_id], {:replace, [:state]})
 
-      Repo.delete(req)
+      forget_request(req)
 
       # A block that landed after `still_allowed/2` ran `sever/2` before this
       # follow existed. Asking once more after the write closes that gap, as
@@ -361,7 +361,7 @@ defmodule SukhiFedi.AP.Instructions.Follows do
          %Account{} = followee <- Accounts.get(followee_id) do
       uri = follower_uri_of(follower)
       refuse(followee, follower, req.follow_activity)
-      Repo.delete(req)
+      forget_request(req)
       # A local follower's request also left a `pending` row behind.
       drop_pending_follow(uri, followee_id)
       {:ok, uri}
@@ -383,6 +383,17 @@ defmodule SukhiFedi.AP.Instructions.Follows do
   end
 
   def refuse(_followee, _follower, _follow), do: :ok
+
+  @doc """
+  Delete a follow request that may already be gone. A block's `sever/2` and
+  the owner's answer can both reach for the same row; whichever comes second
+  finds nothing, and must not stop there (`Repo.delete/1` would raise a stale
+  entry and skip what follows it).
+  """
+  def forget_request(%FollowRequest{id: id}) do
+    Repo.delete_all(from r in FollowRequest, where: r.id == ^id)
+    :ok
+  end
 
   defp drop_pending_follow(follower_uri, followee_id) do
     Repo.delete_all(

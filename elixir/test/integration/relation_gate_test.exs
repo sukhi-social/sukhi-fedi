@@ -74,6 +74,19 @@ defmodule SukhiFedi.Integration.RelationGateTest do
       assert requests(alice.id) == []
     end
 
+    test "a request already taken away is forgotten without a stale error" do
+      alice = local!("rg_alice7", locked: true)
+      bob = local!("rg_bob7")
+      manual(fn -> Social.request_follow(bob, alice.id) end)
+      [req] = requests(alice.id)
+
+      # as when a block's sever and the owner's answer reach it together
+      :ok = Follows.forget_request(req)
+
+      assert :ok = Follows.forget_request(req)
+      assert requests(alice.id) == []
+    end
+
     test "unfollowing takes the request away too" do
       alice = local!("rg_alice5", locked: true)
       bob = local!("rg_bob5")

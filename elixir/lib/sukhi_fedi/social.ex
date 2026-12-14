@@ -423,7 +423,7 @@ defmodule SukhiFedi.Social do
         :ok
 
       %FollowRequest{} = req ->
-        Repo.delete(req)
+        Follows.forget_request(req)
         Follows.refuse(followee, follower, req.follow_activity)
     end
   end
