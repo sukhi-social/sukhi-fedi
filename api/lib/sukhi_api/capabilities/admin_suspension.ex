@@ -44,7 +44,6 @@ defmodule SukhiApi.Capabilities.AdminSuspension do
   defp choose(req, fun) do
     admin = req.assigns.current_account
 
-
     with {:ok, id} <- notice_id(req),
          {:ok, :ok} <- GatewayRpc.run(@admin, fun, [id, admin.id]) do
       ok(200, %{id: id, ignored: fun == :ignore})
