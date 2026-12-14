@@ -47,6 +47,7 @@
 **Polyjuice に無いもの(自分たちで書く):**
 
 - **状態解決 v2**(room v12 の変更を含む)。`polyjuice_util` のコメントにも「範囲外」とある。
+  sara で書いた試作(v2 まで、v2.1 は未対応)が [sara/matrix/](../sara/matrix/README.md) にある。Elixir で書くときの下書きにする。
 - ルームの DAG の保存、forward extremities、soft-fail。
 - 連合のエンドポイント: `/send`(トランザクション)、`make_join` / `send_join`、`/backfill`、`/get_missing_events`、`/state_ids`、`/event`。
   (`polyjuice_server` の汎用 `call/3` に、エンドポイントの定義を足す形で書ける)

@@ -1,0 +1,46 @@
+(* SPDX-License-Identifier: AGPL-3.0-or-later *)
+(* matrix.build: 例と試しのための、イベントを作る短い道具。
+   ts(origin_server_ts)を流して作る:  3 -> member "IMA" "@alice" "@alice" "join" <"CREATE"> *)
+use matrix.event;
+
+(* power_levels。users のほかは既定の値(users_default 0、state_default 50、ban 50、kick 50、invite 0) *)
+levels : (Str | Int)* => Pl;
+levels := _ -> u |-> (u | 0 | <> | 50 | 50 | 50 | 0);
+
+create : Str => Str => Int => Ev;
+create id sender := _ -> ts |-> (id | "m.room.create" | "" | sender | ts | <> | () -> Body.Create);
+
+member : Str => Str => Str => Str => Str* => Int => Ev;
+member id sender key m auth := _ -> ts |-> (id | "m.room.member" | key | sender | ts | auth | m -> Body.Member);
+
+power : Str => Str => (Str | Int)* => Str* => Int => Ev;
+power id sender users auth := _ -> ts |-> (id | "m.room.power_levels" | "" | sender | ts | auth | users -> levels -> Body.Power);
+
+rules : Str => Str => Str => Str* => Int => Ev;
+rules id sender r auth := _ -> ts |-> (id | "m.room.join_rules" | "" | sender | ts | auth | r -> Body.Rules);
+
+topic : Str => Str => Str* => Int => Ev;
+topic id sender auth := _ -> ts |-> (id | "m.room.topic" | "" | sender | ts | auth | () -> Body.Plain);
+
+(* よく使う始まり: alice が作り、public にして、bob・charlie・zara が入った部屋 *)
+initialEvents : Ev*;
+initialEvents := <
+  1 -> create "CREATE" "@alice",
+  2 -> member "IMA" "@alice" "@alice" "join" <"CREATE">,
+  3 -> power "IPOWER" "@alice" <("@alice" | 100)> <"CREATE", "IMA">,
+  4 -> rules "IJR" "@alice" "public" <"CREATE", "IMA", "IPOWER">,
+  5 -> member "IMB" "@bob" "@bob" "join" <"CREATE", "IJR", "IPOWER">,
+  6 -> member "IMC" "@charlie" "@charlie" "join" <"CREATE", "IJR", "IPOWER">,
+  7 -> member "IMZ" "@zara" "@zara" "join" <"CREATE", "IJR", "IPOWER">
+>;
+
+initialState : StateMap;
+initialState := initialEvents -> map entryOf;
+
+(* 始まりの状態に、いくつかのイベントをかぶせる *)
+putEv : (Ev | StateMap) => StateMap;
+putEv := _ -> (e | acc) |-> acc -> setSlot (e -> slot) e.1;
+
+withEvents : Ev* => StateMap;
+withEvents := _ -> fold_left initialState putEv;
+

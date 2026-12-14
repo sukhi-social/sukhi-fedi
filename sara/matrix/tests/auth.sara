@@ -1,0 +1,25 @@
+(* 出力: main = (Up "T" | Down "送り手が部屋にいない" | Down "相手より強くない" | Up "BAN" | Up "P2" | Down "@alice の力を動かせない" | Down "招かれていない") *)
+(* SPDX-License-Identifier: AGPL-3.0-or-later *)
+use matrix.event;
+use matrix.auth;
+
+pl1 := (<("@alice" | 100), ("@bob" | 50)> | 0 | <> | 50 | 50 | 50 | 0);
+
+create := ("C" | "m.room.create" | "" | "@alice" | 1 | <> | () -> Body.Create);
+pow := ("P" | "m.room.power_levels" | "" | "@alice" | 2 | <"C"> | pl1 -> Body.Power);
+alice := ("MA" | "m.room.member" | "@alice" | "@alice" | 3 | <"C"> | "join" -> Body.Member);
+bob := ("MB" | "m.room.member" | "@bob" | "@bob" | 4 | <"C"> | "join" -> Body.Member);
+
+st := <(("m.room.create" | "") | create), (("m.room.power_levels" | "") | pow), (("m.room.member" | "@alice") | alice), (("m.room.member" | "@bob") | bob)>;
+
+
+topic : Str => (Str | Str | Str | Str | Int | Str* | Body);
+topic who := ("T" | "m.room.topic" | "" | who | 5 | <> | () -> Body.Plain);
+
+main := ( "@bob" -> topic -> tryAuthorize st -> { Up(e) |-> e.1 -> inU ; Down(r) |-> r -> inD }
+        | "@carol" -> topic -> tryAuthorize st -> { Up(e) |-> e.1 -> inU ; Down(r) |-> r -> inD }
+        | ("BAN" | "m.room.member" | "@alice" | "@bob" | 6 | <> | "ban" -> Body.Member) -> tryAuthorize st -> { Up(e) |-> e.1 -> inU ; Down(r) |-> r -> inD }
+        | ("BAN" | "m.room.member" | "@bob" | "@alice" | 6 | <> | "ban" -> Body.Member) -> tryAuthorize st -> { Up(e) |-> e.1 -> inU ; Down(r) |-> r -> inD }
+        | ("P2" | "m.room.power_levels" | "" | "@bob" | 7 | <> | (<("@alice" | 100), ("@bob" | 50), ("@carol" | 50)> | 0 | <> | 50 | 50 | 50 | 0) -> Body.Power) -> tryAuthorize st -> { Up(e) |-> e.1 -> inU ; Down(r) |-> r -> inD }
+        | ("P3" | "m.room.power_levels" | "" | "@bob" | 8 | <> | (<("@alice" | 0), ("@bob" | 50)> | 0 | <> | 50 | 50 | 50 | 0) -> Body.Power) -> tryAuthorize st -> { Up(e) |-> e.1 -> inU ; Down(r) |-> r -> inD }
+        | ("J" | "m.room.member" | "@eve" | "@eve" | 9 | <> | "join" -> Body.Member) -> tryAuthorize st -> { Up(e) |-> e.1 -> inU ; Down(r) |-> r -> inD } );

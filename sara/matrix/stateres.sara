@@ -1,0 +1,226 @@
+(* SPDX-License-Identifier: AGPL-3.0-or-later *)
+(* matrix.stateres: 状態解決 v2(Matrix の room version 2〜11)。
+
+   いくつかの状態(フォークした枝それぞれの、場所 → イベント ID の表)を 1 つにまとめる。
+   手順は仕様の「State resolution v2」の通り:
+     1. どの状態でも同じ場所は、そのまま(unconflicted)。食い違う場所のイベントが conflicted
+     2. 認可の鎖の差(auth difference)を足して、full conflicted set にする
+     3. 力にかかわるイベント(power events)と、その鎖のうち 2 にあるものを、
+        力の順(reverse topological power ordering)に並べて、1 から順に規則に照らす
+     4. 解いた power_levels から mainline を作り、残りを mainline の順に並べて、続けて規則に照らす
+     5. 最後に 1 をかぶせる
+   規則は引数で渡す(matrix.auth の tryAuthorize、または本物の規則)。
+   v2.1(room version 12、MSC4297)の変更は入っていない。 *)
+use matrix.event;
+use matrix.auth;
+
+(* 規則の形。認可に使う状態と、イベントを受けて、通るか(落ちるなら理由) *)
+type Rule := (AuthState => Ev => u'Ev +| d'Str);
+
+(* 結果。解いた状態と、落ちたイベント (ID | 理由) *)
+type Outcome := ( state: StateMap | rejected: (Str | Str)* );
+
+(* ---- イベントの鎖 ---- *)
+
+authOf : Ev* => Str => Str*;
+authOf store := _ -> i |-> store -> get i? -> { Up(e) |-> e.6 ; Down |-> <> };
+
+(* ids の auth_events を、たどれるだけたどる。seen は見たもの *)
+walk : Ev* => Str* => Str* => Str*;
+rec walk store seen := _ -> (:)? -> {
+  Up(i | rest) |-> i -> in seen? -> {
+    Up |-> rest -> walk store seen ;
+    Down |-> ((i -> authOf store) ++ rest) -> walk store ((i | seen) -> (:))
+  } ;
+  Down |-> seen
+};
+
+(* いくつかのイベントの、認可の鎖(イベント自身は入れない。鎖の中で出会えば入る) *)
+chainOf : Ev* => Str* => Str*;
+chainOf store := _ -> fold_left <> (fn [ (i | acc) |-> acc ++ (i -> authOf store) ]) -> walk store <>;
+
+(* ---- 1. 食い違いを分ける ---- *)
+
+at : Slot => StateMap => u'Str +| d'();
+at k := _ -> lookup k?;
+
+itself : (u'Str +| d'()) => u'Str +| d'();
+itself := _ -> v |-> v;
+
+(* 場所ごとに、みんな同じ ID なら unconflicted、そうでなければ ID を conflicted へ *)
+splitFrom : StateMap* => Slot* => (StateMap | Str*);
+rec splitFrom states := _ -> (:)? -> {
+  Up(k | rest) |-> (rest -> splitFrom states) -> acc |-> (states -> map (at k) -> keep itself) -> ids |-> (ids -> unionWith <>) -> uniq |-> {
+    ((ids -> length) = (states -> length))? -> uniq -> only? -> {
+      Up(i) |-> (((k | i) | acc.1) -> (:) | acc.2) ;
+      Down |-> (acc.1 | acc.2 -> unionWith uniq)
+    } ;
+    else -> (acc.1 | acc.2 -> unionWith uniq)
+  } ;
+  Down |-> (<> | <>)
+};
+
+slotsOf : StateMap* => Slot*;
+slotsOf := _ -> fold_left <> (fn [ (s | acc) |-> acc -> unionWith (s -> firsts) ]);
+
+(* ---- 2. 認可の鎖の差 ---- *)
+
+meetAll : Str** => Str*;
+meetAll := _ -> (:)? -> { Up(h | t) |-> t -> fold_left h (fn [ (s | acc) |-> acc -> within s ]) ; Down |-> <> };
+
+joinAll : Str** => Str*;
+joinAll := _ -> fold_left <> (fn [ (s | acc) |-> acc -> unionWith s ]);
+
+seconds : (K | V)* => V*;
+rec seconds := _ -> (:)? -> {
+  Up(p | rest) |-> p -> (k | v) |-> (v | rest -> seconds) -> (:) ;
+  Down |-> <>
+};
+
+(* その状態にあるイベントの、認可の鎖 *)
+firstsAndChain : Ev* => StateMap => Str*;
+firstsAndChain store := _ -> s |-> s -> seconds -> chainOf store;
+
+authDiff : Ev* => StateMap* => Str*;
+authDiff store := _ -> map (fn [ s |-> s -> firstsAndChain store ]) -> chains |-> chains -> joinAll -> without (chains -> meetAll);
+
+(* ---- 3. 力にかかわるイベント ---- *)
+
+(* power_levels、join_rules、ほかの人を出す・締め出す membership *)
+power? : Ev => u'Ev +| d'Ev;
+power? := _ -> e |-> {
+  (e.2 = "m.room.power_levels")? -> { (e.3 = "")? -> e -> inU ; else -> e -> inD } ;
+  (e.2 = "m.room.join_rules")? -> { (e.3 = "")? -> e -> inU ; else -> e -> inD } ;
+  (e.2 = "m.room.member")? -> {
+    (e.3 = e.4)? -> e -> inD ;
+    else -> e.7 -> { Member(m) |-> { (m = "leave")? -> e -> inU ; (m = "ban")? -> e -> inU ; else -> e -> inD } ; else |-> e -> inD }
+  } ;
+  else -> e -> inD
+};
+
+powerId? : Ev* => Str => u'Str +| d'Str;
+powerId? store := _ -> i |-> store -> get i? -> {
+  Up(e) |-> e -> power? -> { Up |-> i -> inU ; Down |-> i -> inD } ;
+  Down |-> i -> inD
+};
+
+(* そのイベント自身の auth_events から作る、認可の状態 *)
+authStateOf : Ev* => Ev => AuthState;
+authStateOf store := _ -> e |-> e.6 -> keep (fn [ i |-> store -> get i? ]) -> map authEntry;
+
+(* 送り手の力(イベント自身の auth_events の power_levels で量る) *)
+senderLevel : Ev* => Ev => Int;
+senderLevel store := _ -> e |-> e -> authStateOf store -> levelOf e.4;
+
+(* 力の順の鍵: 力の強い順、古い順、ID の順 *)
+powerKey : Ev* => Str => (Int | Int | Str);
+powerKey store := _ -> i |-> store -> get i? -> {
+  Up(e) |-> ((0 - (e -> senderLevel store)) | e.5 | i) ;
+  Down |-> (0 | 0 | i)
+};
+
+(* left のうち、auth_events がもう left に残っていないもの *)
+ready? : Ev* => Str* => Str => u'Str +| d'Str;
+ready? store left := _ -> i |-> i -> authOf store -> within left -> (:)? -> { Up |-> i -> inD ; Down |-> i -> inU };
+
+(* Kahn の並べ方。親から先に、選べるもののうち鍵のいちばん小さいもの *)
+topo : Ev* => Str* => Str* => Str*;
+rec topo store done := _ -> left |-> left -> keep (ready store left?) -> map (powerKey store) -> sortWith tripleBefore -> (:)? -> {
+  Up(k | t) |-> left -> removeAll k.3 -> topo store ((k.3 | done) -> (:)) ;
+  Down |-> done -> reverse
+};
+
+(* ---- 規則に照らす ---- *)
+
+(* 規則が見る場所: create、power_levels、join_rules、送り手の membership、membership なら相手の membership *)
+needSlots : Ev => Slot*;
+needSlots := _ -> e |-> {
+  (e.2 = "m.room.member")? -> <createSlot, powerSlot, rulesSlot, ("m.room.member" | e.4), ("m.room.member" | e.3)> ;
+  else -> <createSlot, powerSlot, rulesSlot, ("m.room.member" | e.4)>
+};
+
+(* 今の状態にあるものを、イベント自身の auth_events の上にかぶせる *)
+overlay : Ev* => StateMap => AuthState => Slot* => AuthState;
+rec overlay store partial base := _ -> (:)? -> {
+  Up(k | rest) |-> partial -> lookup k? -> {
+    Up(i) |-> store -> get i? -> {
+      Up(a) |-> rest -> overlay store partial (base -> setSlot k a) ;
+      Down |-> rest -> overlay store partial base
+    } ;
+    Down |-> rest -> overlay store partial base
+  } ;
+  Down |-> base
+};
+
+(* 1 つずつ規則に照らす(iterative auth checks) *)
+iterate : Ev* => Rule => Outcome => Str* => Outcome;
+rec iterate store rule acc := _ -> (:)? -> {
+  Up(i | rest) |-> store -> get i? -> {
+    Up(e) |-> (e -> needSlots -> overlay store acc.1 (e -> authStateOf store)) -> st |-> e -> rule st -> {
+      Up |-> rest -> iterate store rule ((acc.1 -> setSlot (e -> slot) i) | acc.2) ;
+      Down(r) |-> rest -> iterate store rule (acc.1 | (acc.2 ++ <(i | r)>))
+    } ;
+    Down |-> rest -> iterate store rule (acc.1 | (acc.2 ++ <(i | "イベントが手もとにない")>))
+  } ;
+  Down |-> acc
+};
+
+(* ---- 4. mainline ---- *)
+
+(* そのイベントの auth_events にある power_levels *)
+isPl? : Ev* => Str => u'Str +| d'Str;
+isPl? store := _ -> a |-> store -> get a? -> {
+  Up(p) |-> { (p.2 = "m.room.power_levels")? -> a -> inU ; else -> a -> inD } ;
+  Down |-> a -> inD
+};
+
+plParent? : Ev* => Str => u'Str +| d'();
+plParent? store := _ -> i |-> i -> authOf store -> find (isPl store?)?;
+
+(* 解いた power_levels から、さかのぼれるだけ *)
+plChain : Ev* => Str => Str*;
+rec plChain store := _ -> i |-> (i | i -> plParent store? -> { Up(p) |-> p -> plChain store ; Down |-> <> }) -> (:);
+
+posIn? : (Int | Str)* => Str => u'Int +| d'();
+rec posIn? ml := _ -> i |-> ml -> (:)? -> {
+  Up(p | rest) |-> p -> (n | j) |-> { (j = i)? -> n -> inU ; else -> i -> posIn rest? } ;
+  Down |-> () -> inD
+};
+
+(* イベントから power_levels をさかのぼって、最初に出会う mainline の位置(古いほど小さい)。なければ 0 *)
+climb : Ev* => (Int | Str)* => (u'Str +| d'()) => Int;
+rec climb store ml := _ -> {
+  Up(i) |-> i -> posIn ml? -> { Up(n) |-> n ; Down |-> i -> plParent store? -> climb store ml } ;
+  Down |-> 0
+};
+
+mainKey : Ev* => (Int | Str)* => Str => (Int | Int | Str);
+mainKey store ml := _ -> i |-> store -> get i? -> {
+  Up(e) |-> ((i -> inU -> climb store ml) | e.5 | i) ;
+  Down |-> (0 | 0 | i)
+};
+
+third : (Int | Int | Str) => Str;
+third := _ -> k |-> k.3;
+
+(* ---- まとめ ---- *)
+
+known? : Ev* => Str => u'Str +| d'();
+known? store := _ -> i |-> store -> get i? -> answerWith i -> { Up(x) |-> x -> inU ; Down |-> () -> inD };
+
+putEntry : ((Slot | Str) | StateMap) => StateMap;
+putEntry := _ -> (p | acc) |-> p -> (k | v) |-> acc -> setSlot k v;
+
+(* 解いた power_levels からの mainline。古いほうから 1, 2, … *)
+mainlineOf : Ev* => StateMap => (Int | Str)*;
+mainlineOf store := _ -> lookup powerSlot? -> { Up(p) |-> p -> plChain store -> reverse -> numbered ; Down |-> <> };
+
+resolve : Ev* => Rule => StateMap* => Outcome;
+resolve store rule := _ -> states |-> (states -> slotsOf -> splitFrom states) -> sp |-> (sp.1 | sp.2) -> (clean | conflicted) |->
+  (conflicted -> unionWith (states -> authDiff store) -> keep (known store?)) -> full |->
+  (full -> keep (powerId store?)) -> powers |->
+  (powers -> unionWith (powers -> chainOf store -> within full)) -> powerSet |->
+  (powerSet -> topo store <> -> iterate store rule (clean | <>)) -> afterPower |->
+  (afterPower.1 -> mainlineOf store) -> ml |->
+  (full -> without powerSet -> map (mainKey store ml) -> sortWith tripleBefore -> map third -> iterate store rule afterPower) -> done |->
+  ((clean -> fold_left done.1 putEntry -> tidy) | done.2);

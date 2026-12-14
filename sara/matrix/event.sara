@@ -1,0 +1,129 @@
+(* SPDX-License-Identifier: AGPL-3.0-or-later *)
+(* matrix.event: Matrix のルームのイベントと、状態の表。
+   状態解決 v2(stateres)と認可の規則(auth)が共通に使う形だけを置く。
+
+   イベントは、状態解決に要る部分だけを持つ。署名・ハッシュ・prev_events は持たない
+   (確かめるのは入口の仕事。ここに来るイベントは、もう確かめてある)。
+   本文(content)は、規則が読む形だけを、和 Body で持つ。 *)
+
+(* power_levels の中身。値は位置で持つ(stage0 は名前で取り出せない。名前は型の上のメモ)
+   .1 users  .2 users_default  .3 events  .4 state_default  .5 ban  .6 kick  .7 invite *)
+type Pl := ( users: (Str | Int)* | usersDefault: Int | events: (Str | Int)* | stateDefault: Int | ban: Int | kick: Int | invite: Int );
+
+(* 本文。規則が読むものだけ。ほかの種類は Plain *)
+type Body := Create +| Member Str +| Power (Pl) +| Rules Str +| Plain;
+
+(* イベント。.1 event_id  .2 type  .3 state_key  .4 sender  .5 origin_server_ts  .6 auth_events  .7 本文 *)
+type Ev := ( id: Str | kind: Str | key: Str | sender: Str | ts: Int | auth: Str* | body: Body );
+
+(* 状態の場所 (type | state_key) *)
+type Slot := ( kind: Str | key: Str );
+
+(* 状態の表: 場所ごとにイベントの ID。同じ場所は 1 つだけ *)
+type StateMap := (Slot | Str)*;
+
+(* 認可に使う状態: 場所ごとにイベントそのもの *)
+type AuthState := (Slot | Ev)*;
+
+slot : Ev => Slot;
+slot := _ -> e |-> (e.2 | e.3);
+
+(* ---- 置き場からイベントを引く ---- *)
+
+(* store -> get i? *)
+get? : Str => Ev* => u'Ev +| d'();
+rec get? i := _ -> (:)? -> {
+  Up(e | rest) |-> { (e.1 = i)? -> e -> inU ; else -> rest -> get i? } ;
+  Down |-> () -> inD
+};
+
+(* イベントを、状態の表の 1 行に *)
+entryOf : Ev => (Slot | Str);
+entryOf := _ -> e |-> (e -> slot | e.1);
+
+(* イベントを、認可の状態の 1 行に *)
+authEntry : Ev => (Slot | Ev);
+authEntry := _ -> e |-> (e -> slot | e);
+
+(* ---- 表(組のリスト) ---- *)
+
+(* 場所 k の値を v にする(前の値は消す) *)
+dropKey : K => (K | V)* => (K | V)*;
+rec dropKey k := _ -> (:)? -> {
+  Up(p | rest) |-> p -> (k2 | v) |-> { (k2 = k)? -> rest -> dropKey k ; else -> (p | rest -> dropKey k) -> (:) } ;
+  Down |-> <>
+};
+
+setSlot : K => V => (K | V)* => (K | V)*;
+setSlot k v := _ -> dropKey k -> rest |-> ((k | v) | rest) -> (:);
+
+(* ---- 集合(重なりのないリスト) ---- *)
+
+addOnce : A => A* => A*;
+addOnce x := _ -> xs |-> x -> in xs? -> { Up |-> xs ; Down |-> (x | xs) -> (:) };
+
+(* xs -> unionWith ys: ys に、xs のうちまだないものを足す(xs だけの重なりも消える: xs -> unionWith <>) *)
+unionWith : A* => A* => A*;
+unionWith ys := _ -> fold_left ys (fn [ (h | acc) |-> acc -> addOnce h ]);
+
+(* xs -> without ys: xs のうち ys にないもの *)
+without : A* => A* => A*;
+without ys := _ -> keep (fn [ x |-> x -> noneOf ys? ]);
+
+(* xs -> within ys: xs のうち ys にもあるもの *)
+within : A* => A* => A*;
+within ys := _ -> keep (fn [ x |-> x -> in ys? ]);
+
+removeAll : A => A* => A*;
+removeAll x := _ -> drop (fn [ y |-> y -> same x? ]);
+
+(* ---- 並べる ----
+   before は「a が b より前か」: a -> before b が上なら前 *)
+
+(* いちばん前のもの。best は今の候補 *)
+minWith : (A => A => u'() +| d'()) => A => A* => A;
+rec minWith before best := _ -> (:)? -> {
+  Up(h | t) |-> h -> before best -> { Up |-> t -> minWith before h ; Down |-> t -> minWith before best } ;
+  Down |-> best
+};
+
+(* 選んで並べる(小さい集まりだけを並べるので、これで足りる) *)
+sortWith : (A => A => u'() +| d'()) => A* => A*;
+rec sortWith before := _ -> (:)? -> {
+  Up(h | t) |-> t -> minWith before h -> m |-> (m | (h | t) -> (:) -> removeAll m -> sortWith before) -> (:) ;
+  Down |-> <>
+};
+
+(* (Int | Int | Str) を、左から比べる *)
+tripleBefore : (Int | Int | Str) => (Int | Int | Str) => u'() +| d'();
+tripleBefore b := _ -> a |-> {
+  (a.1 < b.1)? -> () -> inU ;
+  (a.1 > b.1)? -> () -> inD ;
+  else -> {
+    (a.2 < b.2)? -> () -> inU ;
+    (a.2 > b.2)? -> () -> inD ;
+    else -> { (a.3 < b.3)? -> () -> inU ; else -> () -> inD }
+  }
+};
+
+(* (Str | Str) を、左から比べる(表を見せるときの順) *)
+slotBefore : Slot => Slot => u'() +| d'();
+slotBefore b := _ -> a |-> {
+  (a.1 < b.1)? -> () -> inU ;
+  (a.1 > b.1)? -> () -> inD ;
+  else -> { (a.2 < b.2)? -> () -> inU ; else -> () -> inD }
+};
+
+entryBefore : (Slot | Str) => (Slot | Str) => u'() +| d'();
+entryBefore b := _ -> a |-> a.1 -> slotBefore b.1;
+
+(* 状態の表を、場所の順に並べる *)
+tidy : StateMap => StateMap;
+tidy := _ -> sortWith entryBefore;
+
+(* 表の左側だけ *)
+firsts : (K | V)* => K*;
+rec firsts := _ -> (:)? -> {
+  Up(p | rest) |-> p -> (k | v) |-> (k | rest -> firsts) -> (:) ;
+  Down |-> <>
+};
