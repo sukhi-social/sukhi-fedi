@@ -25,6 +25,13 @@ defmodule SukhiApi.Router do
   (gateway unreachable). On success, the bound account, app, and
   granted scopes are placed on `req[:assigns]` for the handler.
 
+  ### Admin-only routes
+
+  Right after the scope check, `SukhiApi.AdminAuth.check/2` refuses a
+  non-admin account on any route whose scope is an admin scope or whose
+  opts carry `admin: true` (403 `admin_required`). It is the only
+  "is this an admin?" check on this surface; handlers do not repeat it.
+
   ### The first-party cookie
 
   With no bearer, the `session_token` cookie (the login cookie the
@@ -47,7 +54,7 @@ defmodule SukhiApi.Router do
 
   require Logger
 
-  alias SukhiApi.{Registry, TokenCache, TokenRateLimit}
+  alias SukhiApi.{AdminAuth, Registry, TokenCache, TokenRateLimit}
 
   @spec handle(map()) :: {:ok, map()}
   def handle(%{} = req) do
@@ -55,27 +62,25 @@ defmodule SukhiApi.Router do
       {:ok, handler, pattern, params, opts} ->
         req = Map.put(req, :path_params, params)
 
-        case authenticate(req, opts) do
-          {:ok, req} ->
-            try do
-              req |> SukhiApi.ApiIds.to_uuids(pattern) |> handler.()
-            rescue
-              e ->
-                Logger.error(
-                  "capability handler crashed: " <>
-                    Exception.format(:error, e, __STACKTRACE__)
-                )
-
-                {:ok, json(500, %{error: Exception.message(e)})}
-            end
-
-          {:error, status, body} ->
-            {:ok, json(status, body)}
+        with {:ok, req} <- authenticate(req, opts),
+             :ok <- AdminAuth.check(req, opts) do
+          run(handler, req, pattern)
+        else
+          {:error, status, body} -> {:ok, json(status, body)}
         end
 
       :not_found ->
         {:ok, json(404, %{error: "not_found", path: Map.get(req, :path)})}
     end
+  end
+
+  # Handler crashes become a 500 so the gateway never sees a `:badrpc`.
+  defp run(handler, req, pattern) do
+    req |> SukhiApi.ApiIds.to_uuids(pattern) |> handler.()
+  rescue
+    e ->
+      Logger.error("capability handler crashed: " <> Exception.format(:error, e, __STACKTRACE__))
+      {:ok, json(500, %{error: Exception.message(e)})}
   end
 
   defp find_route(req) do

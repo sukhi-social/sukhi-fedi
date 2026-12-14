@@ -11,12 +11,12 @@ defmodule SukhiApi.Capabilities.AdminSuspension do
 
   The notice's `id` is a URL, so it travels in the body, not the path. Every
   route needs an `admin:read` / `admin:write` token (the router) and an admin
-  account (`AdminAuth`, per handler).
+  account (`SukhiApi.AdminAuth`, in the router).
   """
 
   use SukhiApi.Capability
 
-  alias SukhiApi.{AdminAuth, GatewayRpc}
+  alias SukhiApi.GatewayRpc
   alias SukhiApi.Views.AdminSuspension, as: View
 
   @admin SukhiFedi.Fedi.DeliverySuspension.Admin
@@ -30,9 +30,8 @@ defmodule SukhiApi.Capabilities.AdminSuspension do
     ]
   end
 
-  def list(req) do
-    with {:ok, _admin} <- AdminAuth.require_admin(req),
-         {:ok, rows} <- GatewayRpc.run(@admin, :list, []) do
+  def list(_req) do
+    with {:ok, rows} <- GatewayRpc.run(@admin, :list, []) do
       ok(200, View.render_list(rows))
     else
       other -> failure(other)
@@ -43,8 +42,10 @@ defmodule SukhiApi.Capabilities.AdminSuspension do
   def unignore(req), do: choose(req, :unignore)
 
   defp choose(req, fun) do
-    with {:ok, admin} <- AdminAuth.require_admin(req),
-         {:ok, id} <- notice_id(req),
+    admin = req.assigns.current_account
+
+
+    with {:ok, id} <- notice_id(req),
          {:ok, :ok} <- GatewayRpc.run(@admin, fun, [id, admin.id]) do
       ok(200, %{id: id, ignored: fun == :ignore})
     else
@@ -52,7 +53,6 @@ defmodule SukhiApi.Capabilities.AdminSuspension do
     end
   end
 
-  defp failure({:error, :forbidden}), do: ok(403, %{error: "admin_required"})
   defp failure({:error, :not_found}), do: ok(404, %{error: "suspension_not_found"})
   defp failure({:error, :bad_request}), do: ok(400, %{error: "bad_request"})
   defp failure({:unavailable, why}), do: ok(503, GatewayRpc.unavailable_body(why))
