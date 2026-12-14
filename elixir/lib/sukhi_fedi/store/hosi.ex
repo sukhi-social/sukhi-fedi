@@ -71,7 +71,10 @@ defmodule SukhiFedi.Store.Hosi do
       SukhiFedi.Views.Server,
       SukhiFedi.Views.Nodeinfo,
       SukhiFedi.Views.Relay,
-      SukhiFedi.Views.Emoji
+      SukhiFedi.Views.Emoji,
+      SukhiFedi.Views.MatrixRoom,
+      SukhiFedi.Views.MatrixEvent,
+      SukhiFedi.Views.MatrixState
     ]
   end
 

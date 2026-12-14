@@ -181,7 +181,15 @@ Matrix.Room ──► Matrix.Rules.check/3, resolve/3 ──► 主 (答えを�
 - §3.2 の「ルームで振り分ける、いくつかの Port」は、まだ一つ。第 2 段の送り手はこのサーバーの人だけなので足りる。影は主と同じ流れで呼ばれるので、遅いと最大 2 秒イベントが遅れる。
 - 試し: room version 11 と 12 で、create、参加者のメッセージ、参加していない人のメッセージ、公開と招待制への参加、力の足りない状態イベント、作った人の状態イベント。polyjuice_util と sara が同じ答えになるかを、C コンパイラがあるところで(CI も)確かめる。
 
-**まだのもの:** image の中での sara のコンパイル(Dockerfile)。2b から 2e。
+**2b イベントの組み立て(済み):** `SukhiFedi.Matrix.Pdu.seal/4`。中身のハッシュ → redaction した形に署名 → 参照ハッシュから event_id。
+仕様の付録「Signing events」の例と同じ答えになることを試しで見ている。room version 12 のルーム ID は create イベントの ID から作る(`Pdu.room_id/2`)。
+
+**2c 保存(済み):** store(hosigraph)に 3 つの view。`matrix_rooms`(ルーム ID と版)、`matrix_events`(イベントを丸ごと `pdu` に、引く欄を外に)、
+`matrix_state`(`{type, state_key}` ごとに、いまの状態を持つイベント。`m.room.member` の membership を写して、参加しているルームを一度で引く)。
+どれも持ち主はいない(ルームは作った人より長く残る)。読み書きは `SukhiFedi.Matrix.Store` だけ。イベントの束と状態の変化は一度の書き込み。
+並び(`/sync`、`/messages`)は記録の id(保存した時刻の順)。
+
+**まだのもの:** image の中での sara のコンパイル(Dockerfile)。2d、2e。
 
 ## 5. テスト
 

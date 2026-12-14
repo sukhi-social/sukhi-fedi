@@ -118,7 +118,9 @@ defmodule SukhiFedi.Matrix.RulesTest do
           start_supervised!({Rules.Sara, bin: bin, name: name})
           {:ok, server: name}
 
+        # CI has one: there, a missing compiler would quietly skip the comparison.
         :no_compiler ->
+          if System.get_env("CI"), do: flunk("no C compiler to build sara/matrix/runtime")
           {:ok, server: nil}
       end
     end

@@ -56,7 +56,10 @@ defmodule SukhiFedi.Views.ActivityPub do
     "feedback",
     "inbound-event",
     "outbound-event",
-    "tombstone"
+    "tombstone",
+    "matrix-room",
+    "matrix-event",
+    "matrix-state"
   ]
 
   attribute(:type, :keyword, values: @types, record_type: true)

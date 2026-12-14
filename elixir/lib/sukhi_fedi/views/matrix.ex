@@ -1,0 +1,122 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+defmodule SukhiFedi.Views.MatrixRoom do
+  @moduledoc """
+  A Matrix room this server takes part in (the `:matrix` addon). Its ID and
+  room version never change. It belongs to no one: a room outlives the
+  account that made it.
+  """
+  use Ecto.Schema
+  use Ecto.Hosi.View
+  import Ecto.Changeset
+
+  hosi_where(type: "matrix-room")
+  hosi_owner(:nobody)
+  hosi_final([:room_id, :version, :creator])
+  hosi_unique(:room_id, name: "matrix_rooms_room_id_index")
+
+  @primary_key {:id, Ecto.Hosi.UUIDv7, read_after_writes: true}
+  schema "matrix_rooms" do
+    hosi_attributes(SukhiFedi.Views.ActivityPub, type: :type, registered_at: :registered_at)
+
+    field :room_id, :string, source: :"matrix-room/room-id"
+    field :version, :string, source: :"matrix-room/version"
+    # the Matrix user ID of whoever sent its create event
+    field :creator, :string, source: :"matrix-room/creator"
+  end
+
+  def changeset(room, attrs) do
+    room
+    |> cast(attrs, [:room_id, :version, :creator])
+    |> validate_required([:room_id, :version, :creator])
+    |> SukhiFedi.Views.Ids.put_new_id(:registered_at)
+    |> unique_constraint(:room_id, name: "matrix_rooms_room_id_index")
+  end
+end
+
+defmodule SukhiFedi.Views.MatrixEvent do
+  @moduledoc """
+  One event of a Matrix room, as it was accepted: `pdu` is the whole event
+  (with its `event_id`), the other fields are what it is looked up by. The
+  record's id sorts by the time it was stored, so it is the room's stream
+  order (`/sync`, `/messages`).
+
+  Only `pdu` changes, when the event is redacted; everything else is final.
+  """
+  use Ecto.Schema
+  use Ecto.Hosi.View
+  import Ecto.Changeset
+
+  hosi_where(type: "matrix-event")
+  hosi_owner(:nobody)
+  hosi_final([:event_id, :room_id, :event_type, :state_key, :sender, :depth])
+  hosi_unique(:event_id, name: "matrix_events_event_id_index")
+
+  @primary_key {:id, Ecto.Hosi.UUIDv7, read_after_writes: true}
+  schema "matrix_events" do
+    hosi_attributes(SukhiFedi.Views.ActivityPub, type: :type, registered_at: :registered_at)
+
+    field :event_id, :string, source: :"matrix-event/event-id"
+    field :room_id, :string, source: :"matrix-event/room-id"
+    field :event_type, :string, source: :"matrix-event/type"
+    # nil for an event that is not state; "" is a state key like any other
+    field :state_key, :string, source: :"matrix-event/state-key"
+    field :sender, :string, source: :"matrix-event/sender"
+    field :depth, :integer, source: :"matrix-event/depth"
+    field :pdu, :map, source: :"matrix-event/pdu"
+  end
+
+  def changeset(event, attrs) do
+    event
+    |> cast(attrs, [:event_id, :room_id, :event_type, :state_key, :sender, :depth, :pdu])
+    |> validate_required([:event_id, :room_id, :event_type, :sender, :depth, :pdu])
+    |> SukhiFedi.Views.Ids.put_new_id(:registered_at)
+    |> unique_constraint(:event_id, name: "matrix_events_event_id_index")
+  end
+
+  @doc "A redaction: the event's content as its room version keeps it."
+  def redact_changeset(event, pdu), do: change(event, pdu: pdu)
+end
+
+defmodule SukhiFedi.Views.MatrixState do
+  @moduledoc """
+  A room's current state, one record per `{event_type, state_key}`: which
+  event holds it now. `membership` is copied out of an `m.room.member` event,
+  so "which rooms is this user in" is one lookup.
+  """
+  use Ecto.Schema
+  use Ecto.Hosi.View
+  import Ecto.Changeset
+
+  hosi_where(type: "matrix-state")
+  hosi_owner(:nobody)
+  hosi_final([:room_id, :event_type, :state_key])
+
+  hosi_unique([:room_id, :event_type, :state_key],
+    name: "matrix_state_room_type_key_index"
+  )
+
+  @primary_key {:id, Ecto.Hosi.UUIDv7, read_after_writes: true}
+  schema "matrix_state" do
+    hosi_attributes(SukhiFedi.Views.ActivityPub, type: :type, registered_at: :registered_at)
+
+    field :room_id, :string, source: :"matrix-state/room-id"
+    field :event_type, :string, source: :"matrix-state/type"
+    field :state_key, :string, source: :"matrix-state/state-key"
+    field :event_id, :string, source: :"matrix-state/event-id"
+    field :membership, :string, source: :"matrix-state/membership"
+  end
+
+  def changeset(state, attrs) do
+    state
+    |> cast(attrs, [:room_id, :event_type, :state_key, :event_id, :membership])
+    |> validate_required([:room_id, :event_type, :state_key, :event_id])
+    |> SukhiFedi.Views.Ids.put_new_id(:registered_at)
+    |> unique_constraint([:room_id, :event_type, :state_key],
+      name: "matrix_state_room_type_key_index"
+    )
+  end
+
+  @doc "The same state now held by another event."
+  def move_changeset(state, event_id, membership),
+    do: change(state, event_id: event_id, membership: membership)
+end
