@@ -44,6 +44,13 @@ defmodule SukhiFedi.Integration.LocalOnlyTest do
     assert %Note{local_only: false} = Repo.get(Note, post!(a, false).id)
   end
 
+  test "a form's \"false\" is not read as local only" do
+    a = create_account!("lo_form")
+
+    assert %Note{local_only: false} = Repo.get(Note, post!(a, "false").id)
+    assert %Note{local_only: true} = Repo.get(Note, post!(a, "true").id)
+  end
+
   test "an Update is not queued for a local-only note" do
     a = create_account!("lo_update")
     note = post!(a, true)

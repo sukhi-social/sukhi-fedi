@@ -195,12 +195,34 @@ defmodule SukhiFedi.Social do
             actor_uri = local_actor_uri(follower)
 
             case existing_follow(actor_uri, target_id) do
-              nil -> insert_follow_with_outbox(follower, actor_uri, target, decision)
-              %Follow{} = f -> {:ok, f}
+              nil ->
+                follower
+                |> insert_follow_with_outbox(actor_uri, target, decision)
+                |> recheck_gate(follower, target)
+
+              %Follow{} = f ->
+                {:ok, f}
             end
         end
     end
   end
+
+  # The gate read the block state before our insert. A block that committed
+  # in between ran `sever/2` before our row existed, and found nothing to cut.
+  # Asking once more after our own commit closes that gap: `block/2` writes
+  # then severs, we write then ask, so whichever commits last sees the other.
+  defp recheck_gate({:ok, _} = ok, follower, target) do
+    case RelationGate.follow(follower, target) do
+      :refuse ->
+        sever(follower.id, target.id)
+        {:error, :blocked}
+
+      _ ->
+        ok
+    end
+  end
+
+  defp recheck_gate(other, _follower, _target), do: other
 
   defp insert_follow_with_outbox(
          %Account{id: follower_id},

@@ -57,11 +57,35 @@ defmodule SukhiFedi.AP.Instructions.Follows do
   defp answer(:refuse, save_data, _reply, inbox_url, followee),
     do: refuse_follow(save_data, inbox_url, followee)
 
-  defp answer(:pending, save_data, _reply, _inbox_url, followee),
-    do: hold_pending_request(save_data, followee)
+  defp answer(:pending, save_data, _reply, _inbox_url, followee) do
+    save_data
+    |> hold_pending_request(followee)
+    |> recheck_gate(save_data, followee)
+  end
 
-  defp answer(:accept, save_data, reply, inbox_url, followee),
-    do: accept_follow(save_data, reply, inbox_url, followee)
+  defp answer(:accept, save_data, reply, inbox_url, followee) do
+    save_data
+    |> accept_follow(reply, inbox_url, followee)
+    |> recheck_gate(save_data, followee)
+  end
+
+  # The gate read the block state before the row was written. A block that
+  # committed in between ran `Social.sever/2` before the row existed, and
+  # found nothing to cut. Asking once more after the write closes that gap:
+  # `Moderation.block/2` writes then severs, we write then ask, so whichever
+  # commits last sees the other. The follower now has a row (the write
+  # resolved it); without one there was nothing to keep.
+  defp recheck_gate(:ok, save_data, %Account{} = followee) do
+    with uri when is_binary(uri) <- follower_uri(save_data),
+         %Account{} = follower <- Accounts.by_actor_uri(uri),
+         :refuse <- RelationGate.follow(follower, followee, invited?(save_data, followee)) do
+      SukhiFedi.Social.sever(follower.id, followee.id)
+    end
+
+    :ok
+  end
+
+  defp recheck_gate(result, _save_data, _followee), do: result
 
   # A Follow aimed at no account of ours (a board, or an account gone) has
   # nothing for the gate to weigh; the old path handles it as before.

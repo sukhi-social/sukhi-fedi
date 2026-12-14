@@ -231,8 +231,11 @@ and don't copy their shape:
   each step is a guarded, ordered gate, but it should not grow.
 - `Moderation.block/2` writes the block, then cuts follows
   (`Social.sever/2`) outside that write: the block is a store record and
-  the `Undo(Follow)` goes through the PG outbox. Blocking again cuts
-  whatever is left.
+  the `Undo(Follow)` goes through the PG outbox. A follow written while
+  the block lands is caught by the other side: both follow paths ask
+  `RelationGate` again after their own write and sever if it now refuses,
+  so whichever commits last sees the other. Blocking again cuts whatever
+  is left.
 
 ## 10. Web client: the same rule, in CSS
 

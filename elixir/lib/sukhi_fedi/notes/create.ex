@@ -134,8 +134,9 @@ defmodule SukhiFedi.Notes.Create do
     # (公開のまま local API/timeline から普通に読める)、出前だけを
     # 止める。投稿にも保存する ── payload にだけ載せていたころは、
     # 作るときだけ止まって、編集・削除・backfill では外へ出ていた
-    # (`Visibility.local_only?/1`)。
-    local_only? = !!(params[:local_only] || params["local_only"])
+    # (`Visibility.local_only?/1`)。フォームで来た `"false"` を真と読むと、
+    # 公開の投稿が AP の URL から消えるので `truthy?/1` を通す。
+    local_only? = truthy?(params[:local_only] || params["local_only"])
 
     # 長い文章として出すか(AP の `Article`)。notes には持たせない ──
     # `local_only` と同じで、連合の側にだけ効く上乗せ。
