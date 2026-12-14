@@ -20,7 +20,8 @@ defmodule SukhiFedi.Views.Upsert do
     insert failed
 
   Two writers at once: the later insert fails its unique constraint, and the record the earlier
-  one wrote is looked up and handled the same way.
+  one wrote is looked up and handled the same way. A renewal that finds the record already gone
+  or already written anew by the other looks again the same way.
   """
 
   import Ecto.Query
@@ -45,6 +46,9 @@ defmodule SukhiFedi.Views.Upsert do
   An activity's own time is not used to order them: one that states none is given the time it
   came in, which would rank it above a newer one that states its time.
   """
+  # A renewal that met another writer mid-way looks again, this many times at most.
+  @raced_tries 2
+
   @spec put(Changeset.t(), [atom()], :nothing | {:replace | :renew, [atom()]}) ::
           {:ok, struct()} | {:exists, struct()} | {:error, Changeset.t()}
   def put(changeset, by, on_found)
@@ -52,22 +56,34 @@ defmodule SukhiFedi.Views.Upsert do
   def put(%Changeset{valid?: false} = changeset, by, _on_found) when is_list(by),
     do: {:error, changeset}
 
-  def put(%Changeset{} = changeset, by, on_found) when is_list(by) do
-    case find(changeset, by) do
-      nil ->
-        case Repo.insert(changeset) do
-          {:error, %Changeset{} = failed} = error ->
-            case unique_error?(failed) && find(changeset, by) do
-              found when is_struct(found) -> on_found(found, changeset, on_found)
-              _ -> error
-            end
+  def put(%Changeset{} = changeset, by, on_found) when is_list(by),
+    do: put(changeset, by, on_found, @raced_tries)
 
-          written ->
-            written
-        end
+  defp put(changeset, by, on_found, tries) do
+    result =
+      case find(changeset, by) do
+        nil ->
+          case Repo.insert(changeset) do
+            {:error, %Changeset{} = failed} = error ->
+              case unique_error?(failed) && find(changeset, by) do
+                found when is_struct(found) -> on_found(found, changeset, on_found)
+                _ -> error
+              end
 
-      found ->
-        on_found(found, changeset, on_found)
+            written ->
+              written
+          end
+
+        found ->
+          on_found(found, changeset, on_found)
+      end
+
+    case result do
+      # Another delivery renewed the record between this one's read and its write: what is
+      # there now decides, as it would have had this one come second.
+      {:error, :raced} when tries > 0 -> put(changeset, by, on_found, tries - 1)
+      {:error, :raced} -> {:error, Changeset.add_error(changeset, :ap_id, "was not renewed")}
+      other -> other
     end
   end
 
@@ -101,7 +117,10 @@ defmodule SukhiFedi.Views.Upsert do
   end
 
   # How many replaced ids a record keeps: a retry comes back within days, not after dozens of
-  # newer activities.
+  # newer activities. Not all of them: each renewal writes the whole list again, so one remote
+  # that renews without end would make every write of its row larger without end. Past this
+  # many, an old retry can take the record back; that only reaches the sender's own follow or
+  # boost, whose `Undo` then names an id the row no longer has.
   @superseded_kept 16
 
   defp take_over(found, changeset, replaced) do
@@ -113,14 +132,19 @@ defmodule SukhiFedi.Views.Upsert do
     # Not a `Multi` of the two: ecto_hosi works a one-write batch out from the records as they
     # are before it, so the insert would still meet the old record's unique key. A transaction
     # runs the two in order and puts the old record back if the insert fails.
+    # A delete that finds the record gone, or an insert that meets one with the same fields, means
+    # another delivery got there first: `:raced`, and `put/4` looks again.
     Repo.transaction(fn ->
-      with {:deleted, {:ok, _}} <- {:deleted, Repo.delete(found)},
+      with {:deleted, {:ok, _}} <- {:deleted, Repo.delete(found, stale_error_field: :ap_id)},
            {:ok, record} <-
              Repo.insert(Changeset.put_change(changeset, :superseded_ap_ids, replaced)) do
         record
       else
-        {:deleted, _} -> Repo.rollback(Changeset.add_error(changeset, :ap_id, "was not renewed"))
-        {:error, %Changeset{} = failed} -> Repo.rollback(failed)
+        {:deleted, _} ->
+          Repo.rollback(:raced)
+
+        {:error, %Changeset{} = failed} ->
+          if unique_error?(failed), do: Repo.rollback(:raced), else: Repo.rollback(failed)
       end
     end)
   end
