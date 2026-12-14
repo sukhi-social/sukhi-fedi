@@ -330,7 +330,15 @@ defmodule SukhiFedi.Social do
 
         multi =
           if local_target? do
-            multi
+            # A locked account of ours may still hold the request: it goes
+            # with the follow, or `authorize/2` would bring the follow back.
+            Multi.delete_all(
+              multi,
+              :request,
+              from(r in FollowRequest,
+                where: r.followee_id == ^target_id and r.follower_id == ^follower.id
+              )
+            )
           else
             Outbox.enqueue_multi(
               multi,
@@ -574,7 +582,9 @@ defmodule SukhiFedi.Social do
 
             uris_following_viewer =
               from(f in Follow,
-                where: f.follower_uri in ^uris and f.followee_id == ^viewer.id,
+                where:
+                  f.follower_uri in ^uris and f.followee_id == ^viewer.id and
+                    f.state == "accepted",
                 select: f.follower_uri
               )
               |> Repo.all()

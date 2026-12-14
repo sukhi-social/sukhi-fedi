@@ -46,6 +46,25 @@ defmodule SukhiFedi.Integration.RelationGateTest do
       assert follows(alice.id) == []
       assert requests(alice.id) == []
     end
+
+    test "the owner is not followed by a request it has not authorized" do
+      alice = local!("rg_alice4", locked: true)
+      bob = local!("rg_bob4")
+      manual(fn -> Social.request_follow(bob, alice.id) end)
+
+      assert [%{followed_by: false}] = Social.list_relationships(alice, [bob.id])
+    end
+
+    test "unfollowing takes the request away too" do
+      alice = local!("rg_alice5", locked: true)
+      bob = local!("rg_bob5")
+      manual(fn -> Social.request_follow(bob, alice.id) end)
+
+      assert {:ok, _} = manual(fn -> Social.unfollow(bob, alice.id) end)
+
+      assert follows(alice.id) == []
+      assert requests(alice.id) == []
+    end
   end
 
   describe "a local follow across a block" do
