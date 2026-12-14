@@ -28,6 +28,7 @@ defmodule SukhiFedi.Addons.Matrix do
 
   @impl true
   def supervision_children do
-    if SukhiFedi.Matrix.Rules.Sara.bin(), do: [SukhiFedi.Matrix.Rules.Sara], else: []
+    sara = if SukhiFedi.Matrix.Rules.Sara.bin(), do: [SukhiFedi.Matrix.Rules.Sara], else: []
+    sara ++ SukhiFedi.Matrix.Room.children()
   end
 end

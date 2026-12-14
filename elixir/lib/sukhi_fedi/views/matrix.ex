@@ -67,7 +67,10 @@ defmodule SukhiFedi.Views.MatrixEvent do
 
   def changeset(event, attrs) do
     event
-    |> cast(attrs, [:event_id, :room_id, :event_type, :state_key, :sender, :depth, :pdu])
+    # "" is a state key, not a blank one
+    |> cast(attrs, [:event_id, :room_id, :event_type, :state_key, :sender, :depth, :pdu],
+      empty_values: []
+    )
     |> validate_required([:event_id, :room_id, :event_type, :sender, :depth, :pdu])
     |> SukhiFedi.Views.Ids.put_new_id(:registered_at)
     |> unique_constraint(:event_id, name: "matrix_events_event_id_index")
@@ -108,8 +111,10 @@ defmodule SukhiFedi.Views.MatrixState do
 
   def changeset(state, attrs) do
     state
-    |> cast(attrs, [:room_id, :event_type, :state_key, :event_id, :membership])
-    |> validate_required([:room_id, :event_type, :state_key, :event_id])
+    # "" is a state key, not a blank one: required means present, not non-empty
+    |> cast(attrs, [:room_id, :event_type, :state_key, :event_id, :membership], empty_values: [])
+    |> validate_required([:room_id, :event_type, :event_id])
+    |> then(&if(get_field(&1, :state_key), do: &1, else: add_error(&1, :state_key, "is missing")))
     |> SukhiFedi.Views.Ids.put_new_id(:registered_at)
     |> unique_constraint([:room_id, :event_type, :state_key],
       name: "matrix_state_room_type_key_index"
