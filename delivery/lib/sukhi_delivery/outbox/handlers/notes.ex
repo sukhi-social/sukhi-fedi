@@ -28,6 +28,7 @@ defmodule SukhiDelivery.Outbox.Handlers.Notes do
     only: [
       actor_for: 1,
       followers_inboxes: 1,
+      delivered_inboxes: 1,
       inbox_for_actor_uri: 1,
       note_ap_id: 2,
       note_author_inbox: 1,
@@ -123,13 +124,17 @@ defmodule SukhiDelivery.Outbox.Handlers.Notes do
         :no_actor
 
       %{actor_uri: actor_uri} ->
-        recipients =
-          (followers_inboxes(actor_uri) ++
-             relays_for(p) ++ group_update_inboxes(p["audience_cc"], p["audience"]))
-          |> Enum.uniq()
-
         ap_id = p["ap_id"] || note_ap_id(actor_uri, p["note_id"])
         activity_id = "#{ap_id}#update-#{update_tag(p)}"
+
+        # Everyone who got the Create gets the edit, not only today's
+        # followers (`Recipients.delivered_inboxes/1`).
+        recipients =
+          (followers_inboxes(actor_uri) ++
+             relays_for(p) ++
+             group_update_inboxes(p["audience_cc"], p["audience"]) ++
+             delivered_inboxes("#{ap_id}/activity"))
+          |> Enum.uniq()
 
         translator_payload =
           %{
@@ -176,13 +181,20 @@ defmodule SukhiDelivery.Outbox.Handlers.Notes do
   defp update_tag(%{"quote_of_ap_id" => q}) when is_binary(q), do: "quote"
   defp update_tag(_), do: "quote-removed"
 
-  def deleted(%{"account_id" => account_id, "ap_id" => ap_id} = _p) do
+  def deleted(%{"account_id" => account_id, "ap_id" => ap_id} = p) do
     case actor_for(account_id) do
       nil ->
         :no_actor
 
       %{actor_uri: actor_uri} ->
-        recipients = followers_inboxes(actor_uri) ++ relay_inboxes()
+        # Whoever holds a copy: today's followers, and every inbox the
+        # Create reached, so the reply's parent author, the people it
+        # mentioned and its group forget it too. Relays only for a note
+        # that went to them.
+        recipients =
+          (followers_inboxes(actor_uri) ++
+             relays_for(p) ++ delivered_inboxes("#{ap_id}/activity"))
+          |> Enum.uniq()
         activity_id = "#{ap_id}#delete"
 
         # A Delete always goes by push, to everyone. Take the Create out of

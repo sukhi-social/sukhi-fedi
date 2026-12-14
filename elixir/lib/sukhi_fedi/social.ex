@@ -10,11 +10,12 @@ defmodule SukhiFedi.Social do
   import Ecto.Query
 
   alias SukhiFedi.Accounts
+  alias SukhiFedi.AP.Instructions.Follows
   alias Ecto.Multi
-  alias SukhiFedi.{Outbox, AccountRepo, Repo}
+  alias SukhiFedi.{Outbox, AccountRepo, RelationGate, Repo}
   alias SukhiFedi.Addons.Moderation
   alias SukhiFedi.Schema.Account
-  alias SukhiFedi.Views.{AccountNote, Follow, GroupMembership}
+  alias SukhiFedi.Views.{AccountNote, Follow, FollowRequest, GroupMembership}
 
   # ── reads ─────────────────────────────────────────────────────────────────
 
@@ -162,8 +163,13 @@ defmodule SukhiFedi.Social do
   @doc """
   Local user `follower` requests to follow account id `target_id`.
 
-  Local target ⇒ inserted as `accepted` synchronously (no federation
-  round-trip, no outbox event). Remote target ⇒ inserted as `pending`
+  Whether it may happen at all is `SukhiFedi.RelationGate`'s to say: a block
+  either way, or a domain block, refuses it (`{:error, :blocked}`).
+
+  Local target ⇒ no federation round-trip, no outbox event. An unlocked
+  target is followed `accepted` at once; a locked one gets a `pending`
+  row and a `FollowRequest` for its owner to authorize or reject, the same
+  queue a remote follower waits in. Remote target ⇒ inserted as `pending`
   and `sns.outbox.follow.requested` is enqueued; the row flips to
   `accepted` when the remote's `Accept(Follow)` arrives through the
   inbox (`SukhiFedi.AP.Instructions.maybe_handle_follow_accept/1`).
@@ -171,7 +177,7 @@ defmodule SukhiFedi.Social do
   Idempotent: a duplicate follow returns the existing row.
   """
   @spec request_follow(Account.t(), String.t()) ::
-          {:ok, Follow.t()} | {:error, :self_follow | :not_found | term()}
+          {:ok, Follow.t()} | {:error, :self_follow | :not_found | :blocked | term()}
   def request_follow(%Account{id: same}, target_id) when same == target_id,
     do: {:error, :self_follow}
 
@@ -181,22 +187,58 @@ defmodule SukhiFedi.Social do
         {:error, :not_found}
 
       %Account{} = target ->
-        actor_uri = local_actor_uri(follower)
+        case RelationGate.follow(follower, target) do
+          :refuse ->
+            {:error, :blocked}
 
-        case existing_follow(actor_uri, target_id) do
-          nil -> insert_follow_with_outbox(follower, actor_uri, target)
-          %Follow{} = f -> {:ok, f}
+          decision ->
+            actor_uri = local_actor_uri(follower)
+
+            case existing_follow(actor_uri, target_id) do
+              nil ->
+                follower
+                |> insert_follow_with_outbox(actor_uri, target, decision)
+                |> recheck_gate(follower, target)
+
+              %Follow{} = f ->
+                {:ok, f}
+            end
         end
     end
   end
 
-  defp insert_follow_with_outbox(%Account{id: follower_id}, actor_uri, %Account{} = target) do
-    # Local target ⇒ no federation round-trip needed. Skip the outbox
-    # event entirely and stamp the follow as `accepted` so home-timeline
-    # visibility kicks in immediately. Remote target ⇒ start in `pending`
-    # and wait for the remote's Accept(Follow) (handled by
-    # `AP.Instructions.maybe_handle_follow_accept/1`).
+  # The gate read the block state before our insert. A block that committed
+  # in between ran `sever/2` before our row existed, and found nothing to cut.
+  # Asking once more after our own commit closes that gap: `block/2` writes
+  # then severs, we write then ask, so whichever commits last sees the other.
+  defp recheck_gate({:ok, _} = ok, follower, target) do
+    case RelationGate.follow(follower, target) do
+      :refuse ->
+        sever(follower.id, target.id)
+        {:error, :blocked}
+
+      _ ->
+        ok
+    end
+  end
+
+  defp recheck_gate(other, _follower, _target), do: other
+
+  defp insert_follow_with_outbox(
+         %Account{id: follower_id},
+         actor_uri,
+         %Account{} = target,
+         decision
+       ) do
+    # Local target ⇒ no federation round-trip needed, no outbox event.
+    # Unlocked ⇒ `accepted` at once, so home-timeline visibility kicks in
+    # immediately. Locked ⇒ `pending`, with a FollowRequest for the owner
+    # (`AP.Instructions.Follows.authorize/2` / `reject/2`).
+    # Remote target ⇒ start in `pending` and wait for the remote's
+    # Accept(Follow) (handled by `AP.Instructions.maybe_handle_follow_accept/1`);
+    # whether it is locked is the remote's to decide.
     local_target? = is_nil(target.domain)
+    waits? = local_target? and decision == :pending
 
     multi =
       Multi.new()
@@ -207,29 +249,41 @@ defmodule SukhiFedi.Social do
           follower_uri: actor_uri,
           follower_id: follower_id,
           followee_id: target.id,
-          state: if(local_target?, do: "accepted", else: "pending")
+          state: if(local_target? and not waits?, do: "accepted", else: "pending")
         })
       )
 
     multi =
-      if local_target? do
-        multi
-      else
-        Outbox.enqueue_multi(
-          multi,
-          :outbox_event,
-          "sns.outbox.follow.requested",
-          "follow",
-          & &1.follow.id,
-          fn %{follow: f} ->
-            %{
-              follow_id: f.id,
-              follower_uri: f.follower_uri,
-              followee_id: f.followee_id,
-              followee_username: target.username
-            }
-          end
-        )
+      cond do
+        waits? ->
+          Multi.insert(
+            multi,
+            :request,
+            FollowRequest.changeset(%FollowRequest{}, %{
+              follower_id: follower_id,
+              followee_id: target.id
+            })
+          )
+
+        local_target? ->
+          multi
+
+        true ->
+          Outbox.enqueue_multi(
+            multi,
+            :outbox_event,
+            "sns.outbox.follow.requested",
+            "follow",
+            & &1.follow.id,
+            fn %{follow: f} ->
+              %{
+                follow_id: f.id,
+                follower_uri: f.follower_uri,
+                followee_id: f.followee_id,
+                followee_username: target.username
+              }
+            end
+          )
       end
 
     multi
@@ -240,7 +294,7 @@ defmodule SukhiFedi.Social do
           SukhiFedi.Notifications.create(%{
             account_id: target.id,
             from_account_id: follower_id,
-            kind: "follow"
+            kind: if(waits?, do: "follow_request", else: "follow")
           })
         end
 
@@ -276,7 +330,15 @@ defmodule SukhiFedi.Social do
 
         multi =
           if local_target? do
-            multi
+            # A locked account of ours may still hold the request: it goes
+            # with the follow, or `authorize/2` would bring the follow back.
+            Multi.delete_all(
+              multi,
+              :request,
+              from(r in FollowRequest,
+                where: r.followee_id == ^target_id and r.follower_id == ^follower.id
+              )
+            )
           else
             Outbox.enqueue_multi(
               multi,
@@ -306,6 +368,67 @@ defmodule SukhiFedi.Social do
         end
     end
   end
+
+  @doc """
+  Cut every follow between two accounts, both ways, with any request still
+  waiting either way. This is what a block does to follows
+  (`SukhiFedi.Addons.Moderation.block/2`).
+
+  No `Block` activity goes out (as Bonfire does). A remote account still
+  hears what changed for its follows: an `Undo(Follow)` for our follow of
+  it, and a `Reject(Follow)` for its follow of us. Between two remote
+  accounts there is nothing of ours to cut.
+  """
+  @spec sever(String.t(), String.t()) :: :ok
+  def sever(a_id, b_id) when is_uuid(a_id) and is_uuid(b_id) do
+    with %Account{} = a <- Accounts.get(a_id),
+         %Account{} = b <- Accounts.get(b_id) do
+      drop_follow(a, b)
+      drop_follow(b, a)
+    end
+
+    :ok
+  end
+
+  # `follower` stops following `followee`, as far as it is ours to stop.
+  defp drop_follow(%Account{domain: nil} = follower, %Account{} = followee) do
+    # Our own follow: `unfollow/2` sends the Undo when the followee is remote.
+    _ = unfollow(follower, followee.id)
+    drop_request(follower, followee)
+  end
+
+  defp drop_follow(%Account{} = follower, %Account{domain: nil} = followee) do
+    uri = follower.actor_uri
+
+    with true <- is_binary(uri),
+         %Follow{} = f <- existing_follow(uri, followee.id) do
+      Repo.delete(f)
+
+      follow =
+        %{"type" => "Follow", "actor" => uri, "object" => local_actor_uri(followee)}
+        |> then(&if(is_binary(f.ap_id), do: Map.put(&1, "id", f.ap_id), else: &1))
+
+      Follows.refuse(followee, follower, follow)
+    end
+
+    drop_request(follower, followee)
+  end
+
+  defp drop_follow(_follower, _followee), do: :ok
+
+  # A follow still waiting for a locked account of ours to say yes.
+  defp drop_request(%Account{} = follower, %Account{domain: nil} = followee) do
+    case Repo.get_by(FollowRequest, followee_id: followee.id, follower_id: follower.id) do
+      nil ->
+        :ok
+
+      %FollowRequest{} = req ->
+        Follows.forget_request(req)
+        Follows.refuse(followee, follower, req.follow_activity)
+    end
+  end
+
+  defp drop_request(_follower, _followee), do: :ok
 
   # ── join / leave a group ─────────────────────────────────────────────────
 
@@ -459,7 +582,9 @@ defmodule SukhiFedi.Social do
 
             uris_following_viewer =
               from(f in Follow,
-                where: f.follower_uri in ^uris and f.followee_id == ^viewer.id,
+                where:
+                  f.follower_uri in ^uris and f.followee_id == ^viewer.id and
+                    f.state == "accepted",
                 select: f.follower_uri
               )
               |> Repo.all()
