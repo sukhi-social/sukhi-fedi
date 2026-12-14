@@ -15,8 +15,6 @@ defmodule SukhiFedi.Integration.TodayTest do
   alias SukhiFedi.Addons.Moderation
   alias SukhiFedi.Schema.Account
 
-  @by "019a0000-0000-7000-8000-000000000001"
-
   defp account!(name), do: insert_account!(%Account{username: name, display_name: name, summary: ""})
 
   test "nothing waiting is an empty list" do
@@ -34,7 +32,7 @@ defmodule SukhiFedi.Integration.TodayTest do
 
     {:ok, note} = Feedback.submit(%{"body" => "the button is hard to find"}, alice.id)
     {:ok, handled} = Feedback.submit(%{"body" => "thanks"}, nil)
-    {:ok, _} = Feedback.mark_handled(handled.id, @by)
+    {:ok, _} = Feedback.mark_handled(handled.id, bob.id)
 
     assert [
              %{kind: "reports", count: 2, oldest_at: reports_since},
