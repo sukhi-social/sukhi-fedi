@@ -1,0 +1,205 @@
+(* SPDX-License-Identifier: AGPL-3.0-or-later *)
+(* matrix.table: 速さのための、文字列を鍵にした表(AVL 木)と、力の順の山(leftist heap)と、併合で並べる道具。
+
+   リストの表は、引くたびに頭から見るので、部屋が大きくなると遅い(数千の member で目に見えて遅い)。
+   状態解決の中では、イベントの置き場、状態の表、見たものの集合を、この木で持つ。
+   stage0 の < は Int と Str しか比べられないので、鍵は Str に決めてある
+   (状態の場所 (type | state_key) は、木の中に木を入れて持つ: matrix.stateres の STree)。
+
+   木は消さない(状態解決では足すだけで足りる)。 *)
+
+type Tree V := Tip +| Node (Tree V | Str | V | Tree V | Int);
+
+tip : Tree V;
+tip := () -> Tree.Tip;
+
+height : Tree V => Int;
+height := _ -> { Tip |-> 0 ; Node(n) |-> n.5 };
+
+(* l k v r から節を作る(釣り合いは見ない)。r を流す *)
+mk : Tree V => Str => V => Tree V => Tree V;
+mk l k v := _ -> r |-> ((l -> height) | (r -> height)) -> (a | b) |-> { (a > b)? -> (l | k | v | r | a + 1) -> Tree.Node ; else -> (l | k | v | r | b + 1) -> Tree.Node };
+
+(* 左が重いとき *)
+leanLeft : Tree V => Str => V => Tree V => Tree V;
+leanLeft l k v := _ -> r |-> l -> {
+  Node(a) |-> {
+    ((a.1 -> height) < (a.4 -> height))? -> a.4 -> {
+      Node(b) |-> (r -> mk b.4 k v) -> right |-> (b.1 -> mk a.1 a.2 a.3) -> left |-> right -> mk left b.2 b.3 ;
+      Tip |-> r -> mk l k v
+    } ;
+    else -> (r -> mk a.4 k v) -> right |-> right -> mk a.1 a.2 a.3
+  } ;
+  Tip |-> r -> mk l k v
+};
+
+(* 右が重いとき *)
+leanRight : Tree V => Str => V => Tree V => Tree V;
+leanRight l k v := _ -> r |-> r -> {
+  Node(a) |-> {
+    ((a.4 -> height) < (a.1 -> height))? -> a.1 -> {
+      Node(b) |-> (b.1 -> mk l k v) -> left |-> (a.4 -> mk b.4 a.2 a.3) -> right |-> right -> mk left b.2 b.3 ;
+      Tip |-> r -> mk l k v
+    } ;
+    else -> (a.1 -> mk l k v) -> left |-> a.4 -> mk left a.2 a.3
+  } ;
+  Tip |-> r -> mk l k v
+};
+
+balance : Tree V => Str => V => Tree V => Tree V;
+balance l k v := _ -> r |-> ((l -> height) | (r -> height)) -> (a | b) |-> {
+  (a > (b + 1))? -> r -> leanLeft l k v ;
+  (b > (a + 1))? -> r -> leanRight l k v ;
+  else -> r -> mk l k v
+};
+
+(* 鍵 k に v を置く(前の値は消す) *)
+put : Str => V => Tree V => Tree V;
+rec put k v := _ -> {
+  Tip |-> tip -> mk tip k v ;
+  Node(n) |-> {
+    (k < n.2)? -> (n.1 -> put k v) -> l |-> n.4 -> balance l n.2 n.3 ;
+    (k > n.2)? -> (n.4 -> put k v) -> r |-> r -> balance n.1 n.2 n.3 ;
+    else -> n.4 -> mk n.1 k v
+  }
+};
+
+(* 鍵 k の値 *)
+at? : Str => Tree V => u'V +| d'();
+rec at? k := _ -> {
+  Tip |-> () -> inD ;
+  Node(n) |-> { (k < n.2)? -> n.1 -> at k? ; (k > n.2)? -> n.4 -> at k? ; else -> n.3 -> inU }
+};
+
+(* 鍵があれば上、なければ下。どちらも鍵を運ぶ *)
+has? : Tree V => Str => u'Str +| d'Str;
+has? t := _ -> k |-> t -> at k? -> answerWith k;
+
+lacks? : Tree V => Str => u'Str +| d'Str;
+lacks? t := _ -> k |-> t -> at k? -> answerWith k -> flip;
+
+(* 鍵の順に、(鍵 | 値) を acc の前へ *)
+pairsOnto : (Str | V)* => Tree V => (Str | V)*;
+rec pairsOnto acc := _ -> {
+  Tip |-> acc ;
+  Node(n) |-> (n.4 -> pairsOnto acc) -> rest |-> n.1 -> pairsOnto (((n.2 | n.3) | rest) -> (:))
+};
+
+pairs : Tree V => (Str | V)*;
+pairs := _ -> pairsOnto <>;
+
+keysOnto : Str* => Tree V => Str*;
+rec keysOnto acc := _ -> {
+  Tip |-> acc ;
+  Node(n) |-> (n.4 -> keysOnto acc) -> rest |-> n.1 -> keysOnto ((n.2 | rest) -> (:))
+};
+
+keys : Tree V => Str*;
+keys := _ -> keysOnto <>;
+
+valuesOnto : V* => Tree V => V*;
+rec valuesOnto acc := _ -> {
+  Tip |-> acc ;
+  Node(n) |-> (n.4 -> valuesOnto acc) -> rest |-> n.1 -> valuesOnto ((n.3 | rest) -> (:))
+};
+
+values : Tree V => V*;
+values := _ -> valuesOnto <>;
+
+size : Tree V => Int;
+rec size := _ -> { Tip |-> 0 ; Node(n) |-> (n.1 -> size) + (n.4 -> size) + 1 };
+
+(* ---- 集合(値のない木) ---- *)
+
+
+putKey : Str => Tree () => Tree ();
+putKey k := _ -> put k ();
+
+addStep : (Str | Tree ()) => Tree ();
+addStep := _ -> (k | s) |-> s -> putKey k;
+
+setOf : Str* => Tree ();
+setOf := _ -> fold_left tip addStep;
+
+(* s に xs を足す *)
+addAll : Str* => Tree () => Tree ();
+addAll xs := _ -> s |-> xs -> fold_left s addStep;
+
+(* ---- 力の順の山(leftist heap)。鍵は (Int | Int | Str) を左から比べる ---- *)
+
+type Key := (Int | Int | Str);
+type Heap := HEmpty +| HNode (Heap | Key | Heap | Int);
+
+hempty : Heap;
+hempty := () -> Heap.HEmpty;
+
+rank : Heap => Int;
+rank := _ -> { HEmpty |-> 0 ; HNode(n) |-> n.4 };
+
+keyBefore : Key => Key => u'() +| d'();
+keyBefore b := _ -> a |-> {
+  (a.1 < b.1)? -> () -> inU ;
+  (a.1 > b.1)? -> () -> inD ;
+  else -> {
+    (a.2 < b.2)? -> () -> inU ;
+    (a.2 > b.2)? -> () -> inD ;
+    else -> { (a.3 < b.3)? -> () -> inU ; else -> () -> inD }
+  }
+};
+
+hnode : Key => Heap => Heap => Heap;
+hnode k a := _ -> b |-> {
+  ((a -> rank) < (b -> rank))? -> (b | k | a | (a -> rank) + 1) -> Heap.HNode ;
+  else -> (a | k | b | (b -> rank) + 1) -> Heap.HNode
+};
+
+meld : Heap => Heap => Heap;
+rec meld h := _ -> g |-> h -> {
+  HEmpty |-> g ;
+  HNode(x) |-> g -> {
+    HEmpty |-> h ;
+    HNode(y) |-> x.2 -> keyBefore y.2 -> {
+      Up |-> (x.3 -> meld g) -> m |-> m -> hnode x.2 x.1 ;
+      Down |-> (y.3 -> meld h) -> m |-> m -> hnode y.2 y.1
+    }
+  }
+};
+
+hpush : Key => Heap => Heap;
+hpush k := _ -> h |-> h -> meld ((hempty | k | hempty | 1) -> Heap.HNode);
+
+(* いちばん前の鍵と、残りの山 *)
+hpop? : Heap => u'(Key | Heap) +| d'();
+hpop? := _ -> {
+  HEmpty |-> () -> inD ;
+  HNode(n) |-> (n.2 | n.3 -> meld n.1) -> inU
+};
+
+(* ---- 併合で並べる。before は「a が b より前か」: a -> before b ---- *)
+
+halves : A* => (A* | A*);
+rec halves := _ -> (:)? -> {
+  Up(h | t) |-> t -> halves -> (a | b) |-> (b | (h | a) -> (:)) ;
+  Down |-> (<> | <>)
+};
+
+merged : (A => A => u'() +| d'()) => (A* | A*) => A*;
+rec merged before := _ -> (xs | ys) |-> xs -> (:)? -> {
+  Up(x | xt) |-> ys -> (:)? -> {
+    Up(y | yt) |-> y -> before x -> {
+      Up |-> (y | (xs | yt) -> merged before) -> (:) ;
+      Down |-> (x | (xt | ys) -> merged before) -> (:)
+    } ;
+    Down |-> xs
+  } ;
+  Down |-> ys
+};
+
+mergeSort : (A => A => u'() +| d'()) => A* => A*;
+rec mergeSort before := _ -> xs |-> xs -> (:)? -> {
+  Up(h | t) |-> t -> (:)? -> {
+    Up |-> xs -> halves -> (a | b) |-> ((a -> mergeSort before) | (b -> mergeSort before)) -> merged before ;
+    Down |-> xs
+  } ;
+  Down |-> xs
+};

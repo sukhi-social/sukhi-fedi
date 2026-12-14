@@ -1,0 +1,45 @@
+(* 出力: main = (Down "締め出しを解く力が足りない" | Up "U2" | Up "L3" | Down "部屋にいない" | Down "ほかの人の場所には書けない" | Up "S6" | Down "この部屋はほかのサーバーとつながない" | Up "F8") *)
+(* SPDX-License-Identifier: AGPL-3.0-or-later *)
+(* 締め出しを解く(unban)には ban の力が要る。@ で始まる state_key は本人しか書けない。
+   m.federate が false の部屋には、ほかのサーバーの人は書けない *)
+use matrix.event;
+use matrix.build;
+use matrix.auth;
+
+(* kick は 0、ban は 50。carol は 10。x.status はだれでも書ける *)
+soft : Pl;
+soft := (<("@alice" | 100), ("@carol" | 10)> | 0 | <("x.status" | 0)> | 50 | 50 | 0 | 0 | 0 | 50 | <>);
+
+room : Ev*;
+room := <
+  1 -> create "C" "@alice:a.example",
+  2 -> member "MA" "@alice" "@alice" "join" <"C">,
+  ("P" | "m.room.power_levels" | "" | "@alice" | 3 | <"C", "MA"> | soft -> Body.Power | <>),
+  4 -> rules "JR" "@alice" "public" <"C", "MA", "P">,
+  5 -> member "MC" "@carol" "@carol" "join" <"C", "JR", "P">,
+  6 -> member "MD" "@dan" "@dan" "join" <"C", "JR", "P">,
+  7 -> member "BE" "@alice" "@eve" "ban" <"C", "MA", "P">
+>;
+
+(* 作った人と同じサーバーの人しか書けない部屋 *)
+local : Ev*;
+local := <
+  ("C" | "m.room.create" | "" | "@alice:a.example" | 1 | <> | ("11" | "@alice:a.example" | <> | () -> Fed.LocalOnly) -> Body.Create | <>),
+  2 -> member "MA" "@alice:a.example" "@alice:a.example" "join" <"C">,
+  3 -> rules "JR" "@alice:a.example" "public" <"C", "MA">
+>;
+
+verdict : AuthState => Ev => u'Str +| d'Str;
+verdict st := _ -> tryAuthorize st -> { Up(e) |-> e.1 -> inU ; Down(r) |-> r -> inD };
+
+st : AuthState;
+st := room -> authOf;
+
+main := ( 8 -> member "U1" "@carol" "@eve" "leave" <> -> verdict st
+        | 8 -> member "U2" "@alice" "@eve" "leave" <> -> verdict st
+        | 8 -> member "L3" "@carol" "@dan" "leave" <> -> verdict st
+        | 8 -> member "L4" "@eve" "@eve" "leave" <> -> verdict st
+        | ("S5" | "x.status" | "@dan" | "@carol" | 8 | <> | () -> Body.Plain | <>) -> verdict st
+        | ("S6" | "x.status" | "@carol" | "@carol" | 8 | <> | () -> Body.Plain | <>) -> verdict st
+        | 4 -> member "F7" "@bob:b.example" "@bob:b.example" "join" <> -> verdict (local -> authOf)
+        | 4 -> member "F8" "@bob:a.example" "@bob:a.example" "join" <> -> verdict (local -> authOf) );

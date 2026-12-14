@@ -1,20 +1,40 @@
 (* SPDX-License-Identifier: AGPL-3.0-or-later *)
 (* matrix.event: Matrix のルームのイベントと、状態の表。
-   状態解決 v2(stateres)と認可の規則(auth)が共通に使う形だけを置く。
+   状態解決 v2 / v2.1(stateres)と認可の規則(auth)が共通に使う形だけを置く。
 
-   イベントは、状態解決に要る部分だけを持つ。署名・ハッシュ・prev_events は持たない
+   イベントは、状態解決と規則に要る部分だけを持つ。署名・ハッシュは持たない
    (確かめるのは入口の仕事。ここに来るイベントは、もう確かめてある)。
    本文(content)は、規則が読む形だけを、和 Body で持つ。 *)
+use matrix.table;
 
 (* power_levels の中身。値は位置で持つ(stage0 は名前で取り出せない。名前は型の上のメモ)
-   .1 users  .2 users_default  .3 events  .4 state_default  .5 ban  .6 kick  .7 invite *)
-type Pl := ( users: (Str | Int)* | usersDefault: Int | events: (Str | Int)* | stateDefault: Int | ban: Int | kick: Int | invite: Int );
+   .1 users  .2 users_default  .3 events  .4 state_default  .5 ban  .6 kick  .7 invite
+   .8 events_default  .9 redact  .10 notifications
+   書いていない値は、既定の値で埋めてある(users_default 0、state_default 50、ban 50、kick 50、invite 0、
+   events_default 0、redact 50)。仕様は「足した・消した」も変化として見るが、ここでは既定の値と同じなら変化なしと見る *)
+type Pl := ( users: (Str | Int)* | usersDefault: Int | events: (Str | Int)* | stateDefault: Int | ban: Int | kick: Int | invite: Int
+           | eventsDefault: Int | redact: Int | notifications: (Str | Int)* );
 
-(* 本文。規則が読むものだけ。ほかの種類は Plain *)
-type Body := Create +| Member Str +| Power (Pl) +| Rules Str +| Plain;
+(* create の m.federate *)
+type Fed := Federated +| LocalOnly;
 
-(* イベント。.1 event_id  .2 type  .3 state_key  .4 sender  .5 origin_server_ts  .6 auth_events  .7 本文 *)
-type Ev := ( id: Str | kind: Str | key: Str | sender: Str | ts: Int | auth: Str* | body: Body );
+(* create の中身。.1 room_version  .2 creator(v10 まで。v11 からは使わない)  .3 additional_creators(v12)  .4 m.federate *)
+type Make := ( version: Str | creator: Str | more: Str* | federate: Fed );
+
+(* 第三者の招き(m.room.member の content.third_party_invite.signed)。
+   .1 mxid  .2 token  .3 signed の署名のうち、入口で確かめて通った公開鍵(base64)。
+   mxid や token が欠けているときは "" にする *)
+type Signed := ( mxid: Str | token: Str | keys: Str* );
+
+(* 本文。規則が読むものだけ。ほかの種類は Plain
+   Member: membership だけ。MemberVia: (membership | join_authorised_via_users_server)。
+   Member3p: (membership | content.third_party_invite.signed)。
+   Invite3p: m.room.third_party_invite の公開鍵(public_key と public_keys をまとめたもの) *)
+type Body := Create (Make) +| Member Str +| MemberVia (Str | Str) +| Member3p (Str | Signed) +| Invite3p Str*
+           +| Power (Pl) +| Rules Str +| Plain;
+
+(* イベント。.1 event_id  .2 type  .3 state_key  .4 sender  .5 origin_server_ts  .6 auth_events  .7 本文  .8 prev_events *)
+type Ev := ( id: Str | kind: Str | key: Str | sender: Str | ts: Int | auth: Str* | body: Body | prev: Str* );
 
 (* 状態の場所 (type | state_key) *)
 type Slot := ( kind: Str | key: Str );
@@ -27,6 +47,19 @@ type AuthState := (Slot | Ev)*;
 
 slot : Ev => Slot;
 slot := _ -> e |-> (e.2 | e.3);
+
+(* membership の本文なら、その membership *)
+membershipOf? : Body => u'Str +| d'();
+membershipOf? := _ -> {
+  Member(m) |-> m -> inU ;
+  MemberVia(p) |-> p.1 -> inU ;
+  Member3p(p) |-> p.1 -> inU ;
+  else |-> () -> inD
+};
+
+(* prev_events を付けかえる *)
+after : Str* => Ev => Ev;
+after ps := _ -> e |-> (e.1 | e.2 | e.3 | e.4 | e.5 | e.6 | e.7 | ps);
 
 (* ---- 置き場からイベントを引く ---- *)
 
@@ -80,19 +113,9 @@ removeAll x := _ -> drop (fn [ y |-> y -> same x? ]);
 (* ---- 並べる ----
    before は「a が b より前か」: a -> before b が上なら前 *)
 
-(* いちばん前のもの。best は今の候補 *)
-minWith : (A => A => u'() +| d'()) => A => A* => A;
-rec minWith before best := _ -> (:)? -> {
-  Up(h | t) |-> h -> before best -> { Up |-> t -> minWith before h ; Down |-> t -> minWith before best } ;
-  Down |-> best
-};
-
-(* 選んで並べる(小さい集まりだけを並べるので、これで足りる) *)
+(* 並べる(併合で。matrix.table の mergeSort) *)
 sortWith : (A => A => u'() +| d'()) => A* => A*;
-rec sortWith before := _ -> (:)? -> {
-  Up(h | t) |-> t -> minWith before h -> m |-> (m | (h | t) -> (:) -> removeAll m -> sortWith before) -> (:) ;
-  Down |-> <>
-};
+sortWith before := _ -> mergeSort before;
 
 (* (Int | Int | Str) を、左から比べる *)
 tripleBefore : (Int | Int | Str) => (Int | Int | Str) => u'() +| d'();
@@ -127,3 +150,30 @@ rec firsts := _ -> (:)? -> {
   Up(p | rest) |-> p -> (k | v) |-> (k | rest -> firsts) -> (:) ;
   Down |-> <>
 };
+
+(* ---- 状態の木(type ごとに、state_key ごとに、イベントの ID) ---- *)
+
+bGet : Slot => Tree (Tree Str) => u'Str +| d'();
+bGet k := _ -> b |-> b -> at k.1? -> { Up(t) |-> t -> at k.2? ; Down |-> () -> inD };
+
+bPut : Slot => Str => Tree (Tree Str) => Tree (Tree Str);
+bPut k v := _ -> b |-> (b -> at k.1? -> { Up(t) |-> t ; Down |-> tip }) -> inner |-> (inner -> put k.2 v) -> inner2 |-> b -> put k.1 inner2;
+
+boardStep : ((Slot | Str) | Tree (Tree Str)) => Tree (Tree Str);
+boardStep := _ -> (p | b) |-> p -> (k | v) |-> b -> bPut k v;
+
+boardOf : StateMap => Tree (Tree Str);
+boardOf := _ -> fold_left tip boardStep;
+
+slotRow : Str => (Str | Str) => (Slot | Str);
+slotRow kind := _ -> (k | v) |-> ((kind | k) | v);
+
+(* 場所の順に、表へ *)
+boardRows : (Str | Tree Str)* => StateMap;
+rec boardRows := _ -> (:)? -> {
+  Up(p | rest) |-> p -> (kind | inner) |-> (inner -> pairs -> map (slotRow kind)) ++ (rest -> boardRows) ;
+  Down |-> <>
+};
+
+boardList : Tree (Tree Str) => StateMap;
+boardList := _ -> pairs -> boardRows;

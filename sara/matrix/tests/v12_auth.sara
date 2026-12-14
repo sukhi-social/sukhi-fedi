@@ -1,0 +1,27 @@
+(* 出力: main = (Down "創設者を power_levels に書けない" | Down "相手より強くない" | Up "B3" | Up "J4" | Up "B5" | Up "P6") *)
+(* SPDX-License-Identifier: AGPL-3.0-or-later *)
+(* room version 12: 作った人と additional_creators は、力が無限。power_levels の users には書けない。
+   v11 では、同じことをしても創設者は守られない *)
+use matrix.event;
+use matrix.build;
+use matrix.auth;
+
+room : Str => Ev*;
+room ver := <
+  1 -> createIn ver <"@bob"> "C" "@alice",
+  2 -> member "MA" "@alice" "@alice" "join" <"C"> -> after <"C">,
+  3 -> power "P" "@alice" <("@mod" | 100)> <"MA">,
+  4 -> rules "JR" "@alice" "public" <"MA", "P">,
+  5 -> member "MB" "@bob" "@bob" "join" <"JR", "P">,
+  6 -> member "MM" "@mod" "@mod" "join" <"JR", "P">
+>;
+
+verdict : AuthState => Ev => u'Str +| d'Str;
+verdict st := _ -> tryAuthorize st -> { Up(e) |-> e.1 -> inU ; Down(r) |-> r -> inD };
+
+main := ( 7 -> power "P1" "@alice" <("@mod" | 100), ("@alice" | 100)> <> -> verdict (room "12" -> authOf)
+        | 7 -> member "B2" "@mod" "@alice" "ban" <> -> verdict (room "12" -> authOf)
+        | 7 -> member "B3" "@bob" "@mod" "ban" <> -> verdict (room "12" -> authOf)
+        | 2 -> member "J4" "@alice" "@alice" "join" <> -> after <"C"> -> verdict (<1 -> createIn "12" <"@bob"> "C" "@alice"> -> authOf)
+        | 7 -> member "B5" "@mod" "@alice" "ban" <> -> verdict (room "11" -> authOf)
+        | 7 -> power "P6" "@alice" <("@mod" | 50)> <> -> verdict (room "12" -> authOf) );

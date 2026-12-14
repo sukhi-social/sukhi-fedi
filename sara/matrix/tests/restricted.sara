@@ -1,0 +1,30 @@
+(* 出力: main = (Up "R1" | Down "通した人が部屋にいない" | Down "通した人がいない" | Down "通した人に招く力がない" | Down "招かれていない" | Up "R6") *)
+(* SPDX-License-Identifier: AGPL-3.0-or-later *)
+(* restricted(v8 から)と knock_restricted(v10 から): join_authorised_via_users_server の人が、
+   部屋にいて招く力を持っていれば、招かれていなくても入れる *)
+use matrix.event;
+use matrix.build;
+use matrix.auth;
+
+(* 招くには 50 が要る部屋。alice は 100、bob は 0 *)
+strict : Pl;
+strict := (<("@alice" | 100)> | 0 | <> | 50 | 50 | 50 | 50 | 0 | 50 | <>);
+
+base : Str => Str => Ev*;
+base ver rule := <
+  1 -> createIn ver <> "C" "@alice",
+  2 -> member "MA" "@alice" "@alice" "join" <"C">,
+  ("P" | "m.room.power_levels" | "" | "@alice" | 3 | <"C", "MA"> | strict -> Body.Power | <>),
+  4 -> rules "JR" "@alice" rule <"C", "MA", "P">,
+  5 -> member "MB" "@bob" "@bob" "join" <"C", "JR", "P">
+>;
+
+verdict : AuthState => Ev => u'Str +| d'Str;
+verdict st := _ -> tryAuthorize st -> { Up(e) |-> e.1 -> inU ; Down(r) |-> r -> inD };
+
+main := ( 6 -> joinVia "R1" "@dan" "@alice" <> -> verdict (base "11" "restricted" -> authOf)
+        | 6 -> joinVia "R2" "@dan" "@zed" <> -> verdict (base "11" "restricted" -> authOf)
+        | 6 -> member "R3" "@dan" "@dan" "join" <> -> verdict (base "11" "restricted" -> authOf)
+        | 6 -> joinVia "R4" "@dan" "@bob" <> -> verdict (base "11" "restricted" -> authOf)
+        | 6 -> joinVia "R5" "@dan" "@alice" <> -> verdict (base "9" "knock_restricted" -> authOf)
+        | 6 -> joinVia "R6" "@dan" "@alice" <> -> verdict (base "10" "knock_restricted" -> authOf) );

@@ -1,13 +1,24 @@
 (* SPDX-License-Identifier: AGPL-3.0-or-later *)
-(* matrix.auth: 認可の規則(状態に頼る部分)の、小さな版。
+(* matrix.auth: 認可の規則のうち、状態に頼る部分(room version 2〜12)。
 
    状態解決は「この規則に照らして通るか」を何度も聞く。規則は引数で渡すので、
    ここを本物(polyjuice_util の Polyjuice.Util.RoomVersion.authorized?)に差しかえても、
    stateres は変わらない。
 
-   ここにあるのは、状態解決の例を動かすのに足りる部分だけ。
-   入っていないもの: knock、restricted な join_rules、third_party_invite、
-   create のあとの最初の join の厳密な形、room version ごとの違い(v11 の creator、v12 の創設者の力)。 *)
+   仕様の「Authorisation rules」を、番号の順に並べてある。room version は create の content から読む。
+   版ごとの違い:
+     v3〜v5  m.room.aliases は、送り手のドメインと state_key が合えば通る(v6 でなくなった)
+     v6〜    power_levels の notifications も、events と同じに見る
+     v7〜    knock(membership と join_rules)
+     v8〜    restricted な join_rules(join_authorised_via_users_server)
+     v10〜   knock_restricted
+     v11〜   部屋を作った人は create の sender(v10 までは content.creator)
+     v12〜   創設者(create の sender と additional_creators)の力は無限。power_levels の users に書けない。
+             create は auth_events に入らず、room_id から決まる(stateres が認可の状態に足す)
+
+   ここに来ないもの(入口の仕事): イベントの形・署名・ハッシュ、auth_events の重なりや余り、
+   room_id とドメイン、join_authorised_via_users_server の署名、third_party_invite の署名そのもの
+   (入口で確かめて、通った公開鍵を Signed.keys に入れておく)、power_levels の値が整数か。 *)
 use matrix.event;
 
 createSlot : Slot;
@@ -17,9 +28,61 @@ powerSlot := ("m.room.power_levels" | "");
 rulesSlot : Slot;
 rulesSlot := ("m.room.join_rules" | "");
 
+(* 創設者の力(v12)。正しい力の値(2^53 より小さい)のどれよりも大きい *)
+infinite : Int;
+infinite := 9007199254740992;
+
+(* ---- 版 ---- *)
+
+(* room version の名前を数に。知らない版は 0 *)
+versionNum : Str => Int;
+versionNum := _ -> v |-> <("1" | 1), ("2" | 2), ("3" | 3), ("4" | 4), ("5" | 5), ("6" | 6), ("7" | 7), ("8" | 8), ("9" | 9), ("10" | 10), ("11" | 11), ("12" | 12)>
+  -> lookup v? -> { Up(n) |-> n ; Down |-> 0 };
+
 (* st -> stateEv k? *)
 stateEv? : Slot => AuthState => u'Ev +| d'();
 stateEv? k := _ -> lookup k?;
+
+makeOfEv? : Ev => u'Make +| d'();
+makeOfEv? := _ -> e |-> e.7 -> { Create(m) |-> m -> inU ; else |-> () -> inD };
+
+makeOf? : AuthState => u'Make +| d'();
+makeOf? := _ -> stateEv createSlot? -> { Up(c) |-> c -> makeOfEv? ; Down |-> () -> inD };
+
+(* 部屋の版。create がなければ 0 *)
+verOf : AuthState => Int;
+verOf := _ -> makeOf? -> { Up(m) |-> m.1 -> versionNum ; Down |-> 0 };
+
+(* 部屋を作った人たち。v10 までは content.creator、v11 は create の sender、v12 はそれに additional_creators を足す *)
+creatorsOf : Ev => Str*;
+creatorsOf := _ -> c |-> c -> makeOfEv? -> {
+  Up(m) |-> (m.1 -> versionNum) -> v |-> {
+    (v > 11)? -> (c.4 | m.3) -> (:) ;
+    else -> { (v > 10)? -> <c.4> ; else -> <m.2> }
+  } ;
+  Down |-> <c.4>
+};
+
+creators : AuthState => Str*;
+creators := _ -> stateEv createSlot? -> { Up(c) |-> c -> creatorsOf ; Down |-> <> };
+
+(* ---- ドメイン ---- *)
+
+(* "@alice:example.org" の "example.org"。: がなければ "" *)
+afterColon : Char* => Str;
+rec afterColon := _ -> (:)? -> {
+  Up(c | rest) |-> { (c = ':')? -> rest -> map toStr -> concat ; else -> rest -> afterColon } ;
+  Down |-> ""
+};
+
+domainOf : Str => Str;
+domainOf := _ -> scalars -> afterColon;
+
+(* @ で始まるか *)
+userish? : Str => u'Str +| d'Str;
+userish? := _ -> s |-> s -> dropPrefix "@"? -> answerWith s;
+
+(* ---- 状態から読む ---- *)
 
 plOf? : AuthState => u'Pl +| d'();
 plOf? := _ -> stateEv powerSlot? -> {
@@ -30,7 +93,7 @@ plOf? := _ -> stateEv powerSlot? -> {
 (* その人の membership。なければ "leave" *)
 membership : Str => AuthState => Str;
 membership u := _ -> stateEv ("m.room.member" | u)? -> {
-  Up(m) |-> m.7 -> { Member(x) |-> x ; else |-> "leave" } ;
+  Up(m) |-> m.7 -> membershipOf? -> { Up(x) |-> x ; Down |-> "leave" } ;
   Down |-> "leave"
 };
 
@@ -40,17 +103,21 @@ joinRule := _ -> stateEv rulesSlot? -> {
   Down |-> "invite"
 };
 
-(* 力。power_levels がなければ、部屋を作った人が 100、ほかは 0 *)
-levelOf : Str => AuthState => Int;
-levelOf u := _ -> st |-> st -> plOf? -> {
+(* power_levels の users から。なければ users_default。power_levels がなければ、作った人が 100、ほかは 0 *)
+plainLevel : Str => Str* => AuthState => Int;
+plainLevel u cs := _ -> plOf? -> {
   Up(pl) |-> pl.1 -> lookup u? -> { Up(n) |-> n ; Down |-> pl.2 } ;
-  Down |-> st -> stateEv createSlot? -> {
-    Up(c) |-> { (c.4 = u)? -> 100 ; else -> 0 } ;
-    Down |-> 0
-  }
+  Down |-> u -> in cs? -> { Up |-> 100 ; Down |-> 0 }
 };
 
-(* 状態のイベントを送るのに要る力 *)
+(* 力。v12 の創設者は無限 *)
+levelOf : Str => AuthState => Int;
+levelOf u := _ -> st |-> (st -> creators) -> cs |-> {
+  ((st -> verOf) > 11)? -> u -> in cs? -> { Up |-> infinite ; Down |-> st -> plainLevel u cs } ;
+  else -> st -> plainLevel u cs
+};
+
+(* 状態のイベントを送るのに要る力。power_levels がなければ 0 *)
 needFor : Str => AuthState => Int;
 needFor kind := _ -> plOf? -> {
   Up(pl) |-> pl.3 -> lookup kind? -> { Up(n) |-> n ; Down |-> pl.4 } ;
@@ -65,81 +132,192 @@ kickLevel := _ -> plOf? -> { Up(pl) |-> pl.6 ; Down |-> 50 };
 inviteLevel : AuthState => Int;
 inviteLevel := _ -> plOf? -> { Up(pl) |-> pl.7 ; Down |-> 0 };
 
-(* ---- 規則 ---- *)
-
-(* ふつうの状態イベント: 送り手が部屋にいて、力が足りる *)
-tryState : AuthState => Ev => u'Ev +| d'Str;
-tryState st := _ -> e |-> {
-  ((st -> membership e.4) = "join")? -> {
-    ((st -> levelOf e.4) < (st -> needFor e.2))? -> "力が足りない" -> inD ;
-    else -> e -> inU
-  } ;
-  else -> "送り手が部屋にいない" -> inD
+(* ---- 規則が見る場所(auth events selection) ----
+   create、power_levels、送り手の membership。membership なら、相手の membership と join_rules、
+   第三者の招きなら m.room.third_party_invite、restricted な join なら通した人の membership *)
+authSlots : Ev => Slot*;
+authSlots := _ -> e |-> <createSlot, powerSlot, ("m.room.member" | e.4)> -> base |-> e.7 -> {
+  Member |-> base ++ <("m.room.member" | e.3), rulesSlot> ;
+  MemberVia(p) |-> base ++ <("m.room.member" | e.3), rulesSlot, ("m.room.member" | p.2)> ;
+  Member3p(p) |-> base ++ <("m.room.member" | e.3), rulesSlot, ("m.room.third_party_invite" | (p.2).2)> ;
+  else |-> base
 };
 
-(* 入る *)
-tryJoin : AuthState => Ev => u'Ev +| d'Str;
-tryJoin st := _ -> e |-> (st -> membership e.3) -> now |-> {
+(* ---- create ---- *)
+
+tryCreate : Ev => u'Ev +| d'Str;
+tryCreate := _ -> e |-> {
+  ((e.8 -> length) > 0)? -> "create の前にイベントがある" -> inD ;
+  else -> e -> makeOfEv? -> {
+    Up(m) |-> (m.1 -> versionNum) -> v |-> {
+      (v = 0)? -> "知らない room version" -> inD ;
+      (v > 10)? -> e -> inU ;
+      else -> { (m.2 = "")? -> "create に creator がない" -> inD ; else -> e -> inU }
+    } ;
+    Down |-> "create の中身がない" -> inD
+  }
+};
+
+(* ---- membership ---- *)
+
+joinInvited : Str => Ev => u'Ev +| d'Str;
+joinInvited now := _ -> e |-> {
+  (now = "invite")? -> e -> inU ;
+  (now = "join")? -> e -> inU ;
+  else -> "招かれていない" -> inD
+};
+
+(* restricted: 招かれているか、もういるか、招く力のある、部屋にいる人が通したか *)
+joinRestricted : AuthState => Str => Ev => u'Ev +| d'Str;
+joinRestricted st now := _ -> e |-> {
+  (now = "invite")? -> e -> inU ;
+  (now = "join")? -> e -> inU ;
+  else -> e.7 -> {
+    MemberVia(p) |-> {
+      ((st -> membership p.2) = "join")? -> { ((st -> levelOf p.2) < (st -> inviteLevel))? -> "通した人に招く力がない" -> inD ; else -> e -> inU } ;
+      else -> "通した人が部屋にいない" -> inD
+    } ;
+    else |-> "通した人がいない" -> inD
+  }
+};
+
+(* 入るの、最初の join でないとき *)
+joinRest : AuthState => Int => Str => Str => Ev => u'Ev +| d'Str;
+joinRest st v now rule := _ -> e |-> {
   (e.4 = e.3)? -> {
     (now = "ban")? -> "締め出されている" -> inD ;
-    (now = "join")? -> e -> inU ;
-    (now = "invite")? -> e -> inU ;
-    else -> (st -> joinRule) -> rule |-> {
+    else -> {
+      (rule = "invite")? -> e -> joinInvited now ;
+      (rule = "knock")? -> { (v > 6)? -> e -> joinInvited now ; else -> "招かれていない" -> inD } ;
+      (rule = "restricted")? -> { (v > 7)? -> e -> joinRestricted st now ; else -> "招かれていない" -> inD } ;
+      (rule = "knock_restricted")? -> { (v > 9)? -> e -> joinRestricted st now ; else -> "招かれていない" -> inD } ;
       (rule = "public")? -> e -> inU ;
-      else -> st -> stateEv createSlot? -> {
-        Up(c) |-> {
-          (c.4 = e.4)? -> st -> plOf? -> { Up |-> "招かれていない" -> inD ; Down |-> e -> inU } ;
-          else -> "招かれていない" -> inD
-        } ;
-        Down |-> "招かれていない" -> inD
-      }
+      else -> "招かれていない" -> inD
     }
   } ;
   else -> "ほかの人を入れることはできない" -> inD
 };
 
+(* 入る。prev_events が create だけで、入るのが作った人なら、最初の join として通る *)
+tryJoin : AuthState => Int => Ev => u'Ev +| d'Str;
+tryJoin st v := _ -> e |-> (st -> membership e.3) -> now |-> (st -> joinRule) -> rule |-> st -> stateEv createSlot? -> {
+  Down |-> "部屋の create がない" -> inD ;
+  Up(c) |-> {
+    (e.8 = <c.1>)? -> e.3 -> in (c -> creatorsOf)? -> { Up |-> e -> inU ; Down |-> e -> joinRest st v now rule } ;
+    else -> e -> joinRest st v now rule
+  }
+};
+
+(* 第三者の招きを、仕様の順に確かめる *)
+pendingOk : AuthState => Signed => Ev => u'Ev +| d'Str;
+pendingOk st sg := _ -> e |-> {
+  (sg.1 = e.3)? -> st -> stateEv ("m.room.third_party_invite" | sg.2)? -> {
+    Up(t) |-> {
+      (t.4 = e.4)? -> t.7 -> {
+        Invite3p(ks) |-> sg.3 -> within ks -> (:)? -> { Up |-> e -> inU ; Down |-> "署名が合わない" -> inD } ;
+        else |-> "署名が合わない" -> inD
+      } ;
+      else -> "third_party_invite を出した人と違う" -> inD
+    } ;
+    Down |-> "token の third_party_invite がない" -> inD
+  } ;
+  else -> "mxid が state_key と合わない" -> inD
+};
+
+tokenOk : AuthState => Signed => Ev => u'Ev +| d'Str;
+tokenOk st sg := _ -> e |-> {
+  (sg.2 = "")? -> "signed に token がない" -> inD ;
+  else -> e -> pendingOk st sg
+};
+
+sealOk : AuthState => Signed => Ev => u'Ev +| d'Str;
+sealOk st sg := _ -> e |-> {
+  (sg.1 = "")? -> "signed に mxid がない" -> inD ;
+  else -> e -> tokenOk st sg
+};
+
+(* 第三者の招き *)
+tryInvite3p : AuthState => Signed => Ev => u'Ev +| d'Str;
+tryInvite3p st sg := _ -> e |-> {
+  ((st -> membership e.3) = "ban")? -> "締め出されている" -> inD ;
+  else -> e -> sealOk st sg
+};
+
 (* 招く *)
 tryInvite : AuthState => Ev => u'Ev +| d'Str;
-tryInvite st := _ -> e |-> (st -> membership e.3) -> now |-> {
-  ((st -> membership e.4) = "join")? -> {
-    (now = "join")? -> "もう部屋にいる" -> inD ;
-    (now = "ban")? -> "締め出されている" -> inD ;
-    else -> { ((st -> levelOf e.4) < (st -> inviteLevel))? -> "力が足りない" -> inD ; else -> e -> inU }
-  } ;
-  else -> "送り手が部屋にいない" -> inD
+tryInvite st := _ -> e |-> e.7 -> {
+  Member3p(p) |-> e -> tryInvite3p st p.2 ;
+  else |-> (st -> membership e.3) -> now |-> {
+    ((st -> membership e.4) = "join")? -> {
+      (now = "join")? -> "もう部屋にいる" -> inD ;
+      (now = "ban")? -> "締め出されている" -> inD ;
+      else -> { ((st -> levelOf e.4) < (st -> inviteLevel))? -> "力が足りない" -> inD ; else -> e -> inU }
+    } ;
+    else -> "送り手が部屋にいない" -> inD
+  }
 };
 
-(* ほかの人に向けた kick と ban: 送り手が部屋にいて、要る力があり、相手より強い *)
-tryOverOther : AuthState => Int => Ev => u'Ev +| d'Str;
-tryOverOther st need := _ -> e |-> ((st -> levelOf e.4) | (st -> levelOf e.3)) -> (mine | theirs) |-> {
-  ((st -> membership e.4) = "join")? -> {
-    (mine < need)? -> "力が足りない" -> inD ;
-    else -> { (mine > theirs)? -> e -> inU ; else -> "相手より強くない" -> inD }
-  } ;
-  else -> "送り手が部屋にいない" -> inD
+(* ほかの人に向けた kick と ban: 要る力があり、相手より強い *)
+overOther : AuthState => Int => Ev => u'Ev +| d'Str;
+overOther st need := _ -> e |-> ((st -> levelOf e.4) | (st -> levelOf e.3)) -> (mine | theirs) |-> {
+  (mine < need)? -> "力が足りない" -> inD ;
+  else -> { (mine > theirs)? -> e -> inU ; else -> "相手より強くない" -> inD }
 };
 
-(* 出る(自分で)、出す(kick) *)
-tryLeave : AuthState => Ev => u'Ev +| d'Str;
-tryLeave st := _ -> e |-> (st -> membership e.3) -> now |-> {
+(* 出る(自分で)、出す(kick)、締め出しを解く *)
+tryLeave : AuthState => Int => Ev => u'Ev +| d'Str;
+tryLeave st v := _ -> e |-> (st -> membership e.3) -> now |-> {
   (e.4 = e.3)? -> {
     (now = "join")? -> e -> inU ;
     (now = "invite")? -> e -> inU ;
+    (now = "knock")? -> { (v > 6)? -> e -> inU ; else -> "部屋にいない" -> inD } ;
     else -> "部屋にいない" -> inD
   } ;
-  else -> e -> tryOverOther st (st -> kickLevel)
+  else -> {
+    ((st -> membership e.4) = "join")? -> {
+      (now = "ban")? -> { ((st -> levelOf e.4) < (st -> banLevel))? -> "締め出しを解く力が足りない" -> inD ; else -> e -> overOther st (st -> kickLevel) } ;
+      else -> e -> overOther st (st -> kickLevel)
+    } ;
+    else -> "送り手が部屋にいない" -> inD
+  }
 };
 
 (* 締め出す *)
 tryBan : AuthState => Ev => u'Ev +| d'Str;
-tryBan st := _ -> e |-> e -> tryOverOther st (st -> banLevel);
+tryBan st := _ -> e |-> {
+  ((st -> membership e.4) = "join")? -> e -> overOther st (st -> banLevel) ;
+  else -> "送り手が部屋にいない" -> inD
+};
 
-tryMember : AuthState => Str => Ev => u'Ev +| d'Str;
-tryMember st m := _ -> e |-> {
-  (m = "join")? -> e -> tryJoin st ;
+knockRest : AuthState => Ev => u'Ev +| d'Str;
+knockRest st := _ -> e |-> (st -> membership e.4) -> now |-> {
+  (e.4 = e.3)? -> {
+    (now = "ban")? -> "締め出されている" -> inD ;
+    (now = "invite")? -> "もう招かれている" -> inD ;
+    (now = "join")? -> "もう部屋にいる" -> inD ;
+    else -> e -> inU
+  } ;
+  else -> "ほかの人のノックはできない" -> inD
+};
+
+(* ノックする(v7 から) *)
+tryKnock : AuthState => Int => Ev => u'Ev +| d'Str;
+tryKnock st v := _ -> e |-> (st -> joinRule) -> rule |-> {
+  (v < 7)? -> "知らない membership" -> inD ;
+  else -> {
+    (rule = "knock")? -> e -> knockRest st ;
+    (rule = "knock_restricted")? -> { (v > 9)? -> e -> knockRest st ; else -> "ノックできない部屋" -> inD } ;
+    else -> "ノックできない部屋" -> inD
+  }
+};
+
+tryMember : AuthState => Int => Str => Ev => u'Ev +| d'Str;
+tryMember st v m := _ -> e |-> {
+  (m = "join")? -> e -> tryJoin st v ;
   (m = "invite")? -> e -> tryInvite st ;
-  (m = "leave")? -> e -> tryLeave st ;
+  (m = "leave")? -> e -> tryLeave st v ;
   (m = "ban")? -> e -> tryBan st ;
+  (m = "knock")? -> e -> tryKnock st v ;
   else -> "知らない membership" -> inD
 };
 
@@ -172,40 +350,99 @@ userOk? who sl old new := _ -> u |-> (old.1 -> lookup u? | new.1 -> lookup u?) -
   }
 };
 
-(* events の 1 種類ぶん *)
-eventOk? : Int => Pl => Pl => Str => u'Str +| d'Str;
-eventOk? sl old new := _ -> k |-> (old.3 -> lookup k? | new.3 -> lookup k?) -> (ov | nv) |-> {
+(* events(または notifications)の 1 種類ぶん *)
+eventOk? : Int => (Str | Int)* => (Str | Int)* => Str => u'Str +| d'Str;
+eventOk? sl old new := _ -> k |-> (old -> lookup k? | new -> lookup k?) -> (ov | nv) |-> {
   (ov = nv)? -> k -> inU ;
   else -> ov -> upTo sl? -> { Up |-> nv -> upTo sl? -> answerWith k ; Down |-> k -> inD }
 };
 
-tryPower : AuthState => Pl => Ev => u'Ev +| d'Str;
-tryPower st new := _ -> e |-> st -> plOf? -> {
+mapOk? : Int => (Str | Int)* => (Str | Int)* => u'Str* +| d'Str;
+mapOk? sl old := _ -> new |-> old -> firsts -> unionWith (new -> firsts) -> throughAll (fn [ k |-> k -> eventOk sl old new? ])?;
+
+(* notifications は v6 から *)
+notesOk? : Int => Int => Pl => Pl => u'Str* +| d'Str;
+notesOk? v sl old := _ -> new |-> { (v > 5)? -> new.10 -> mapOk sl old.10? ; else -> <> -> inU };
+
+changeOk : AuthState => Int => Pl => Ev => u'Ev +| d'Str;
+changeOk st v new := _ -> e |-> st -> plOf? -> {
   Down |-> e -> inU ;
   Up(old) |-> (st -> levelOf e.4) -> sl |->
-    <(old.2 | new.2), (old.4 | new.4), (old.5 | new.5), (old.6 | new.6), (old.7 | new.7)>
+    <(old.2 | new.2), (old.8 | new.8), (old.4 | new.4), (old.5 | new.5), (old.9 | new.9), (old.6 | new.6), (old.7 | new.7)>
     -> throughAll (fn [ p |-> p -> fieldOk sl? ])? -> {
       Down |-> "既定の力を、自分より上に動かせない" -> inD ;
       Up |-> old.1 -> firsts -> unionWith (new.1 -> firsts) -> throughAll (fn [ u |-> u -> userOk e.4 sl old new? ])? -> {
         Down(u) |-> <u, " の力を動かせない"> -> concat -> inD ;
-        Up |-> old.3 -> firsts -> unionWith (new.3 -> firsts) -> throughAll (fn [ k |-> k -> eventOk sl old new? ])? -> {
+        Up |-> new.3 -> mapOk sl old.3? -> {
           Down(k) |-> <k, " に要る力を動かせない"> -> concat -> inD ;
-          Up |-> e -> inU
+          Up |-> new -> notesOk v sl old? -> {
+            Down(k) |-> <"notifications の ", k, " を動かせない"> -> concat -> inD ;
+            Up |-> e -> inU
+          }
         }
       }
     }
 };
 
+tryPower : AuthState => Int => Pl => Ev => u'Ev +| d'Str;
+tryPower st v new := _ -> e |-> {
+  (v > 11)? -> new.1 -> firsts -> within (st -> creators) -> (:)? -> {
+    Up |-> "創設者を power_levels に書けない" -> inD ;
+    Down |-> e -> changeOk st v new
+  } ;
+  else -> e -> changeOk st v new
+};
+
+(* ---- 部屋にいる人の状態イベント ---- *)
+
+inPlace : AuthState => Int => Ev => u'Ev +| d'Str;
+inPlace st v := _ -> e |-> e.7 -> { Power(pl) |-> e -> tryPower st v pl ; else |-> e -> inU };
+
+(* 要る力があり、@ で始まる state_key は送り手のものだけ *)
+fitOther : AuthState => Int => Ev => u'Ev +| d'Str;
+fitOther st v := _ -> e |-> {
+  ((st -> levelOf e.4) < (st -> needFor e.2))? -> "力が足りない" -> inD ;
+  else -> e.3 -> userish? -> {
+    Up(k) |-> { (k = e.4)? -> e -> inPlace st v ; else -> "ほかの人の場所には書けない" -> inD } ;
+    Down |-> e -> inPlace st v
+  }
+};
+
+tryOther : AuthState => Int => Ev => u'Ev +| d'Str;
+tryOther st v := _ -> e |-> {
+  ((st -> membership e.4) = "join")? -> {
+    (e.2 = "m.room.third_party_invite")? -> { ((st -> levelOf e.4) < (st -> inviteLevel))? -> "力が足りない" -> inD ; else -> e -> inU } ;
+    else -> e -> fitOther st v
+  } ;
+  else -> "送り手が部屋にいない" -> inD
+};
+
+(* create を確かめたあと *)
+afterCreate : AuthState => Int => Ev => u'Ev +| d'Str;
+afterCreate st v := _ -> e |-> {
+  (e.2 = "m.room.aliases")? -> {
+    (v < 6)? -> { ((e.4 -> domainOf) = e.3)? -> e -> inU ; else -> "ドメインが state_key と合わない" -> inD } ;
+    else -> e -> tryOther st v
+  } ;
+  (e.2 = "m.room.member")? -> e.7 -> membershipOf? -> {
+    Up(m) |-> e -> tryMember st v m ;
+    Down |-> "membership がない" -> inD
+  } ;
+  else -> e -> tryOther st v
+};
+
 (* 規則の入口。状態解決にはこれを渡す *)
 tryAuthorize : AuthState => Ev => u'Ev +| d'Str;
 tryAuthorize st := _ -> e |-> {
-  (e.2 = "m.room.create")? -> e -> inU ;
+  (e.2 = "m.room.create")? -> e -> tryCreate ;
   else -> st -> stateEv createSlot? -> {
     Down |-> "部屋の create がない" -> inD ;
-    Up |-> e.7 -> {
-      Member(m) |-> e -> tryMember st m ;
-      Power(pl) |-> e -> tryState st ->? try (fn [ x |-> x -> tryPower st pl ]) ;
-      else |-> e -> tryState st
+    Up(c) |-> (st -> verOf) -> v |-> c.7 -> {
+      Create(m) |-> m.4 -> {
+        LocalOnly |-> { ((e.4 -> domainOf) = (c.4 -> domainOf))? -> e -> afterCreate st v ; else -> "この部屋はほかのサーバーとつながない" -> inD } ;
+        Federated |-> e -> afterCreate st v
+      } ;
+      else |-> "部屋の create がない" -> inD
     }
   }
 };
