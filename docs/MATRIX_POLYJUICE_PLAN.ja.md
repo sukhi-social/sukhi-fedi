@@ -131,6 +131,21 @@ Matrix.Room ──► Matrix.Rules.check/3, resolve/3 ──► 主 (答えを�
 - 第 0 段は、**一つの PR に収まる大きさ**にする。中身は「依存を足す」「写したものを置く」「空のアドオン」「C のコンパイル」だけで、動くものは何も変わらない。
 - 第 2 段の終わりで、TACCHAKA_PLAN の Q5 のとおり一度止まり、第 3 段に進むかを決め直す。
 
+### 4.1 第 0 段でしたこと(2026-12-14)
+
+- アドオン `:matrix`(`SukhiFedi.Addons.Matrix`)。**instance.json の `"addons": {"matrix": true}` がないと動かない**(`ENABLED_ADDONS=all` でも)。
+  ID にサーバー名が入って後から変えられないので、運営者が選んだときだけにした。`SukhiFedi.Addon.Registry` の `@opt_in` に、nodeinfo_monitor と並べた。
+- 入口: router の `match "/_matrix/*_"` → `SukhiFedi.Matrix.Plug`。いまは全部 404 `M_UNRECOGNIZED`。アドオンが止まっているときは、ほかの道と同じ 404。
+- `polyjuice_util` を git の `2029730` で依存に(mix.lock に drops とともに書いた)。仕様の付録の答え(canonical JSON、署名)と合うかの試しを置いた。
+- sara の C: `sara/matrix/runtime/gen/serve.c`(生成物)。`gen.sh` が sara2c で作り、`cc.sh` が C だけでコンパイルし、`check-gen.sh` が古くないかを見る。
+  作った sara2c の版は `runtime/TOOLCHAIN`。CI(`.github/workflows/sara.yml`)は C から作って答えを確かめる。
+
+**後に回したもの:**
+
+- `polyjuice_server` の写し。8600 行あり、使わないうちに写しても確かめようがない。**使う段で、使う分だけ写す**(第 1 段で Key・WellKnown・version、第 2 段で Client と Room)。
+- image の中での sara のコンパイル。使うのは第 2 段(影)からなので、そのときに Dockerfile(gateway と combined)に足す。
+- CI での `check-gen.sh`。cotta(OCaml)を CI で取ってこられるかが、まだ分からない。
+
 ## 5. テスト
 
 - **sara の試し**(`sara/matrix/tests/`、16 本)は、そのまま CI で走らせる。stage0(isara)と sara2c の実行ファイルの両方で同じ答えになることも見る。

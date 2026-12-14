@@ -4,7 +4,8 @@
   "site_icon": "/favicon.png",
   "unauthenticated_redirect": "https://about.sukhi.social",
   "addons": {
-    "nodeinfo_monitor": false
+    "nodeinfo_monitor": false,
+    "matrix": false
   },
   "frontends": {
     "relay": { "type": "builtin" },

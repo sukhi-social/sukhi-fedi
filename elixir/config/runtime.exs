@@ -14,6 +14,12 @@ config :sukhi_fedi,
 
 config :sukhi_fedi, :nodeinfo_monitor_configured, nodeinfo_monitor_configured
 
+# The :matrix addon (docs/MATRIX_POLYJUICE_PLAN.ja.md) runs only when
+# instance.json says `"addons": {"matrix": true}` — ENABLED_ADDONS=all is not enough.
+config :sukhi_fedi,
+       :matrix_configured,
+       SukhiShared.InstanceConfig.addon_enabled?(instance_config, "matrix")
+
 config :sukhi_fedi,
        :unauthenticated_redirect,
        SukhiShared.InstanceConfig.unauthenticated_redirect(instance_config)

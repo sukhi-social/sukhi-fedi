@@ -1,11 +1,11 @@
 #!/bin/sh
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# runtime を作り、tests/requests.jsonl の 1 行ずつの頼みに、tests/requests.out と同じ答えを返すかを確かめる。
+# gen/serve.c から runtime を作り(OCaml は要らない)、tests/requests.jsonl の 1 行ずつの頼みに、tests/requests.out と同じ答えを返すかを確かめる。
 # 確保したものがすべて解放されること(PN_STATS の live=0)も見る。
-#   COTTA=../cotta SARALIB_STD=../saralib-std sh sara/matrix/runtime/test.sh
+#   sh sara/matrix/runtime/test.sh
 set -eu
 cd "$(dirname "$0")"
-BIN=$(sh build.sh)
+BIN=$(sh cc.sh)
 got=$(mktemp)
 trap 'rm -f "$got"' EXIT
 PN_STATS=1 "./$BIN" < tests/requests.jsonl > "$got" 2> "$got.err" || { cat "$got.err"; echo "FAIL: 終了コードが 0 でない(live が 0 でない?)"; rm -f "$got.err"; exit 1; }

@@ -14,7 +14,7 @@ Polyjuice には状態解決がないので、Elixir で書く前に、手順を
 | `build.sara` | 例と試しのための、イベントを作る道具と、始まりの部屋 |
 | `json.sara` | JSON の値 `Json` と、読む・作る小道具 |
 | `wire.sara` | Matrix の JSON(PDU と状態)と、状態解決の値のあいだ。`respond : Json => Json` |
-| `runtime/` | sara2c の出力に標準入出力をつなぐ runtime(`pn_io.h`)と、作る `build.sh`・試す `test.sh` |
+| `runtime/` | sara2c の出力に標準入出力をつなぐ runtime(`pn_io.h`)と、sara2c で C を作る `gen.sh`・生成物 `gen/serve.c`・C からコンパイルする `cc.sh`・試す `test.sh` |
 | `tests/*.sara` | 1 行目に期待する出力。下の表 |
 
 | 試し | 確かめること |
@@ -69,12 +69,14 @@ v12 の創設者、`@` で始まる state_key)。本番で polyjuice_util の規
 
 ## 標準入出力で使う(sara2c と runtime)
 
-`runtime/build.sh` は、`runtime/serve.sara`(`main := respond;`)を sara2c で C にし、`pn_io.h` をつないで実行ファイルにします。
+`runtime/gen.sh` は、`runtime/serve.sara`(`main := respond;`)を sara2c で C にし、`pn_io.h` をつないで `gen/serve.c` に書きます。`gen/serve.c` はリポジトリに置くので、実行ファイルは `cc.sh` で C だけから作れます(OCaml は要りません)。
 1 行に 1 つの JSON を読み、1 行で答えます。Elixir からは Port で起動して、行ごとにやりとりする想定です。
 
 ```sh
-COTTA=../cotta SARALIB_STD=../saralib-std sh sara/matrix/runtime/build.sh   # → runtime/_build/matrix-stateres
-COTTA=../cotta SARALIB_STD=../saralib-std sh sara/matrix/runtime/test.sh    # 試し
+sh sara/matrix/runtime/cc.sh     # gen/serve.c(リポジトリにある生成物)から → runtime/_build/matrix-stateres。C のコンパイラだけで足りる
+sh sara/matrix/runtime/test.sh   # 試し(これも C だけ)
+COTTA=../cotta SARALIB_STD=../saralib-std sh sara/matrix/runtime/gen.sh         # sara を直したら、gen/serve.c を作りなおす
+COTTA=../cotta SARALIB_STD=../saralib-std sh sara/matrix/runtime/check-gen.sh   # gen/serve.c が古くないか(TOOLCHAIN の版で)
 ```
 
 頼みと答え:
@@ -89,7 +91,7 @@ COTTA=../cotta SARALIB_STD=../saralib-std sh sara/matrix/runtime/test.sh    # �
   `signed` の署名を確かめられた公開鍵を `verified_keys` として足します。署名とハッシュは、呼ぶ側で確かめておきます
 - 数は整数だけです。room version は create の `content.room_version` で、11 までは v2、12 からは v2.1 で解きます
 - 読めない行には `{"error": …}` を返して、次の行に進みます。sara の側の実行時エラーでは、標準エラーに書いて終了コード 1 で止まるので、呼ぶ側は起動しなおします
-- `pn_io.h` は sara2c の出力の `main` で、値を表示する 3 行を `pn_io_serve(main の値)` に差しかえてつなぎます(`build.sh` の awk)。
+- `pn_io.h` は sara2c の出力の `main` で、値を表示する 3 行を `pn_io_serve(main の値)` に差しかえてつなぎます(`gen.sh` の awk)。
   Json の和は、構成子の名前(`JNull JFalse JTrue JNum JStr JArr JObj`)で探します。`main` は `Json => Json` なら何でもよく、Matrix のことは知りません
 
 2000 人の部屋で 1000 人ぶん食い違う頼み(930KB の JSON)に、読むところから書くところまで 0.31 秒で答えます。

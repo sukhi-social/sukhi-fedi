@@ -159,7 +159,10 @@ defmodule SukhiFedi.Web.WebSurfaceTest do
     "match /api/v1/*_",
     "match /api/admin/*_",
     "match /api/v2/*_",
-    "match /oauth/*_"
+    "match /oauth/*_",
+
+    # ── Matrix (the :matrix addon; 404 unless instance.json turns it on)
+    "match /_matrix/*_"
   ]
 
   # Must not answer a stranger. Each one says why, and how it is held shut.

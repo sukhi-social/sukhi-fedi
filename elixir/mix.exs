@@ -60,6 +60,16 @@ defmodule SukhiFedi.MixProject do
       # image. Pinned to a tag: ojak-ex is young and its API may change.
       {:ojak, github: "sukhi-social/ojak-ex", tag: "v0.1.3"},
 
+      # Matrix (the :matrix addon, off unless instance.json turns it on):
+      # canonical JSON, ed25519, content/reference hashes, redaction, ids, and
+      # the auth rules of room versions 1–12. hex has only 0.2.2 (2021, no room
+      # v12), so the repository is pinned. It brings `drops` (the author's
+      # fork, also pinned) for the client-API types. Apache-2.0.
+      # docs/MATRIX_POLYJUICE_PLAN.ja.md
+      {:polyjuice_util,
+       git: "https://gitlab.com/polyjuice/polyjuice_util.git",
+       ref: "2029730c33d876eb728a599ec5436492ca5b0300"},
+
       # Postgres for the job queues (Oban); the business data is in hosigraph
       {:ecto_sql, "~> 3.11"},
       {:postgrex, "~> 0.18"},

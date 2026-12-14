@@ -648,6 +648,16 @@ defmodule SukhiFedi.Web.Router do
     SukhiFedi.Web.PluginPlug.call(conn, SukhiFedi.Web.PluginPlug.init([]))
   end
 
+  # ── Matrix (the :matrix addon) ─────────────────────────────────────────
+  # One door for the Matrix APIs (client, federation, keys, media). Shut — the
+  # same 404 as any path nobody serves — unless instance.json turned the addon
+  # on; then SukhiFedi.Matrix.Plug answers. docs/MATRIX_POLYJUICE_PLAN.ja.md
+  match "/_matrix/*_" do
+    if SukhiFedi.Addon.Registry.enabled?(:matrix),
+      do: SukhiFedi.Matrix.Plug.call(conn, []),
+      else: send_resp(conn, 404, "not found")
+  end
+
   # Whatever no route above names: a page of a web front (WEB_UPSTREAMS), or
   # a crawler asking for the public preview of a profile / note at `/@alice`
   # (`/@alice/123`). `*path` catches a `@`-leading segment too, so the split
