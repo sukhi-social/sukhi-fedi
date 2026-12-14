@@ -56,7 +56,10 @@ defmodule SukhiFedi.Integration.InboxSuspendedKeyTest do
     url = "https://#{Application.get_env(:sukhi_fedi, :domain) || "www.example.com"}/inbox"
     headers = HttpSignature.sign_post(url, body, private_key, key_id)
 
-    Enum.reduce(headers, conn(:post, "/inbox", body), fn {k, v}, c -> put_req_header(c, k, v) end)
+    # Plug keeps the host on the conn, not in a header; `verify/3` sets it.
+    headers
+    |> Enum.reject(fn {k, _} -> String.downcase(k) == "host" end)
+    |> Enum.reduce(conn(:post, "/inbox", body), fn {k, v}, c -> put_req_header(c, k, v) end)
     |> assign(:raw_body, body)
   end
 end
