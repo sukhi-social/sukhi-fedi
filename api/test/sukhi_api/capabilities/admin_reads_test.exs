@@ -177,4 +177,26 @@ defmodule SukhiApi.Capabilities.AdminReadsTest do
       assert_received {:rpc, SukhiFedi.Addons.Moderation, :known_domains, [nil, [limit: 50]]}
     end
   end
+
+  describe "GET /api/admin/today" do
+    test "each kind of waiting work, with how many and since when" do
+      answer(%{
+        {SukhiFedi.Today, :waiting} => [
+          %{kind: "join_applications", count: 2, oldest_at: ~U[2026-12-11 09:00:00Z]},
+          %{kind: "reports", count: 1, oldest_at: ~U[2026-12-12 10:00:00Z]}
+        ]
+      })
+
+      assert {200,
+              [
+                %{"kind" => "join_applications", "count" => 2, "oldest_at" => "2026-12-11T09:00:00Z"},
+                %{"kind" => "reports", "count" => 1, "oldest_at" => "2026-12-12T10:00:00Z"}
+              ]} = get("/api/admin/today")
+    end
+
+    test "nothing waiting is an empty list" do
+      answer(%{{SukhiFedi.Today, :waiting} => []})
+      assert {200, []} = get("/api/admin/today")
+    end
+  end
 end
