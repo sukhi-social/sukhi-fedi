@@ -520,10 +520,15 @@ defmodule SukhiFedi.AP.Instructions.Follows do
             cw: n.cw,
             sensitive: n.sensitive,
             quote_of_ap_id: n.quote_of_ap_id,
-            in_reply_to_ap_id: n.in_reply_to_ap_id
+            in_reply_to_ap_id: n.in_reply_to_ap_id,
+            visibility: n.visibility,
+            local_only: n.local_only
           }
         )
         |> Repo.all()
+        # A note kept on this server is not sent to a new follower either. It is
+        # dropped after the limit, so a follower may get a few fewer notes.
+        |> Enum.filter(&SukhiFedi.Visibility.shown_to_peers?/1)
         |> Enum.each(fn n ->
           Outbox.enqueue(
             "sns.outbox.follow.backfill",

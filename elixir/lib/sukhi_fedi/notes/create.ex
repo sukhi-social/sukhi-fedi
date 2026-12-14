@@ -132,7 +132,9 @@ defmodule SukhiFedi.Notes.Create do
   defp insert_status(account_id, params, visibility, audience, audience_cc?) do
     # deco 発の「連合に出さない」指定。notes.visibility は変えず
     # (公開のまま local API/timeline から普通に読める)、出前だけを
-    # 止める ── outbox payload に載せるだけで、notes 側には持たせない。
+    # 止める。投稿にも保存する ── payload にだけ載せていたころは、
+    # 作るときだけ止まって、編集・削除・backfill では外へ出ていた
+    # (`Visibility.local_only?/1`)。
     local_only? = !!(params[:local_only] || params["local_only"])
 
     # 長い文章として出すか(AP の `Article`)。notes には持たせない ──
@@ -176,7 +178,8 @@ defmodule SukhiFedi.Notes.Create do
           cw: params[:spoiler_text] || params["spoiler_text"] || params[:cw] || params["cw"],
           sensitive: params[:sensitive] || params["sensitive"] || false,
           visibility: visibility,
-          audience: audience
+          audience: audience,
+          local_only: local_only?
         }
         |> resolve_in_reply_to(params)
         |> resolve_quote(params)
@@ -327,33 +330,37 @@ defmodule SukhiFedi.Notes.Create do
   def enqueue_update(note_id) do
     case Repo.get(Note, note_id) do
       %Note{} = note ->
-        note = Parts.load(note, [:media])
+        if SukhiFedi.Visibility.local_only?(note), do: :ok, else: do_enqueue_update(note)
 
-        Outbox.enqueue("sns.outbox.note.updated", "note", to_string(note.id), %{
-          note_id: note.id,
-          # a note imported from before UUIDv7 keeps its old address
-          ap_id: note.ap_id,
-          account_id: note.account_id,
-          # Without this the Update went to relays and to Public even for a
-          # followers-only note (`Fedi.Builders`, `Handlers.Notes.relays_for/1`).
-          visibility: note.visibility,
-          content: Note.html(note),
-          misskey_content: SukhiFedi.HTML.unescape(note.content),
-          cw: note.cw,
-          sensitive: note.sensitive,
-          published: DateTime.to_iso8601(note.published_at),
-          media: SukhiFedi.AP.MediaSerialize.descriptors(note.media),
-          quote_of_ap_id: note.quote_of_ap_id,
-          quote_authorization_ap_id: note.quote_authorization_ap_id,
-          in_reply_to_ap_id: note.in_reply_to_ap_id,
-          audience: note.audience,
-          audience_cc: group_audience?(note.audience),
-          emojis: note.emojis || []
-        })
-
-      _ ->
+      nil ->
         :ok
     end
+  end
+
+  defp do_enqueue_update(%Note{} = note) do
+    note = Parts.load(note, [:media])
+
+    Outbox.enqueue("sns.outbox.note.updated", "note", to_string(note.id), %{
+      note_id: note.id,
+      # a note imported from before UUIDv7 keeps its old address
+      ap_id: note.ap_id,
+      account_id: note.account_id,
+      # Without this the Update went to relays and to Public even for a
+      # followers-only note (`Fedi.Builders`, `Handlers.Notes.relays_for/1`).
+      visibility: note.visibility,
+      content: Note.html(note),
+      misskey_content: SukhiFedi.HTML.unescape(note.content),
+      cw: note.cw,
+      sensitive: note.sensitive,
+      published: DateTime.to_iso8601(note.published_at),
+      media: SukhiFedi.AP.MediaSerialize.descriptors(note.media),
+      quote_of_ap_id: note.quote_of_ap_id,
+      quote_authorization_ap_id: note.quote_authorization_ap_id,
+      in_reply_to_ap_id: note.in_reply_to_ap_id,
+      audience: note.audience,
+      audience_cc: group_audience?(note.audience),
+      emojis: note.emojis || []
+    })
   end
 
   # FEP-044f: when we quote a *remote* post, ask its author for approval
@@ -1002,7 +1009,15 @@ defmodule SukhiFedi.Notes.Create do
   # The delivery node's `handle_note_deleted` needs only account_id + ap_id;
   # it never re-reads the row, so a kept-but-archived row federates its
   # Delete identically.
+  # A note kept on this server never went out, so there is nothing for a
+  # peer to forget: no Delete is queued for it.
   defp enqueue_note_delete(multi, %Note{} = note) do
+    if SukhiFedi.Visibility.local_only?(note),
+      do: multi,
+      else: do_enqueue_note_delete(multi, note)
+  end
+
+  defp do_enqueue_note_delete(multi, %Note{} = note) do
     ap_id = note.ap_id
 
     Outbox.enqueue_multi(

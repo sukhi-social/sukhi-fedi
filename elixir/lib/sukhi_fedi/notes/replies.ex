@@ -20,9 +20,11 @@ defmodule SukhiFedi.Notes.Replies do
   def public_reply_uris(parent_ap_ids) when is_list(parent_ap_ids) do
     from(n in Note,
       where: n.in_reply_to_ap_id in ^parent_ap_ids and n.visibility == "public",
-      order_by: [asc: n.id],
-      select: n.ap_id
+      order_by: [asc: n.id]
     )
     |> Repo.all()
+    # a reply kept on this server is not listed to peers
+    |> Enum.filter(&SukhiFedi.Visibility.shown_to_peers?/1)
+    |> Enum.map(& &1.ap_id)
   end
 end
