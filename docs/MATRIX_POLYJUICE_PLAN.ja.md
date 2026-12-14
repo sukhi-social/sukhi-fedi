@@ -189,7 +189,14 @@ Matrix.Room ──► Matrix.Rules.check/3, resolve/3 ──► 主 (答えを�
 どれも持ち主はいない(ルームは作った人より長く残る)。読み書きは `SukhiFedi.Matrix.Store` だけ。イベントの束と状態の変化は一度の書き込み。
 並び(`/sync`、`/messages`)は記録の id(保存した時刻の順)。
 
-**まだのもの:** image の中での sara のコンパイル(Dockerfile)。2d、2e。
+**2d ルームのプロセス(済み):** `SukhiFedi.Matrix.Room`(ルームごとの GenServer、Registry と DynamicSupervisor はアドオンが持つ)。
+いまの状態と最新のイベントを持ち、次のイベントを一つずつ作る: auth_events を仕様のとおり選ぶ → 封をする → `Matrix.Rules` に聞く → store に書く。
+10 分なにもなければ止まり、次に頼まれたとき store から読みなおす。純粋な部分は `Matrix.Room.Events`。
+- 新しいルームの版は、頼まれなければ **12**(10 と 11 も作れる)。最初の状態: 作った人の参加、power_levels、join_rules(private_chat は招待制、public_chat は公開)、history_visibility は shared、名前・トピック・招待。
+- redaction は、送り手本人か redact の力がある人なら中身を消す(store と、いまの状態の両方)。規則は redaction 自体を通す(v3 から)ので、消すかどうかはここで決める。
+- 署名の鍵はメッセージに乗せない(関数で渡し、封をするところで取り出す)。プロセスが落ちたときの記録に、最後のメッセージが出るため。
+
+**まだのもの:** image の中での sara のコンパイル(Dockerfile)。2e。
 
 ## 5. テスト
 
