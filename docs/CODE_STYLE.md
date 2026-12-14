@@ -77,6 +77,8 @@ definition. The current set:
 | Which HTML may be stored | `HTML.sanitize/1` + `HTML.Scrubber` (`html.ex:20`) | every content/bio changeset |
 | Which inline AP data is trustworthy | `trusted_inline_origin?/2` (`ap/instructions.ex:180`) | every inbox instruction |
 | Which handlers an inbound activity reaches | `Instructions.Route` (`ap/instructions/route.ex`) — also the list of kinds `Fedi.Inbox` accepts as `save` | the inbox classifier and executor |
+| Which notes other servers may see | `Visibility.shown_to_peers?/1` (`visibility.ex`) — public and not local-only | AP note URL, outbox and replies collections, follow backfill, quote approval |
+| Whether a follow may happen | `RelationGate.decide/1` (`relation_gate.ex`) — pure; `RelationGate.facts/3` gathers what it weighs: a block either way, a domain block, a locked account | `Social.request_follow/2`, the inbound Follow (`ap/instructions/follows.ex`) |
 
 Rules for the set:
 
@@ -227,6 +229,10 @@ and don't copy their shape:
 - `inbox_controller.ex` intake mixes URL reconstruction, verify,
   archive and dispatch — acceptable for an intake handler because
   each step is a guarded, ordered gate, but it should not grow.
+- `Moderation.block/2` writes the block, then cuts follows
+  (`Social.sever/2`) outside that write: the block is a store record and
+  the `Undo(Follow)` goes through the PG outbox. Blocking again cuts
+  whatever is left.
 
 ## 10. Web client: the same rule, in CSS
 
