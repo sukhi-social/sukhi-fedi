@@ -7,8 +7,10 @@ defmodule SukhiDelivery.Outbox.Recipients do
   ones go through `Federation.ActorFetcher.inbox_for/1`.
   """
 
-  alias SukhiDelivery.Relays
-  alias SukhiDelivery.Schema.Account
+  import Ecto.Query, only: [from: 2]
+
+  alias SukhiDelivery.{QueueRepo, Relays}
+  alias SukhiDelivery.Schema.{Account, DeliveryReceipt}
 
   @doc false
   def local_actor_uri(%Account{username: u}) do
@@ -252,6 +254,29 @@ defmodule SukhiDelivery.Outbox.Recipients do
 
   @doc false
   def relay_inboxes, do: Relays.get_active_inbox_urls()
+
+  @doc """
+  The inboxes an earlier activity reached, from `delivery_receipts`.
+
+  An Update or a Delete has to reach whoever holds a copy, and the
+  followers today are not all of them: the Create also went to the
+  author of the note it answered, to the people it mentioned, to the
+  group it was posted to, and to followers who have left since. The
+  receipts name them all. A receipt that is pruned takes its inbox off
+  this list, so the oldest notes reach fewer of them.
+  """
+  @spec delivered_inboxes(String.t() | nil) :: [String.t()]
+  def delivered_inboxes(activity_id) when is_binary(activity_id) do
+    QueueRepo.all(
+      from(r in DeliveryReceipt,
+        where: r.activity_id == ^activity_id and r.status == "delivered",
+        distinct: true,
+        select: r.inbox_url
+      )
+    )
+  end
+
+  def delivered_inboxes(_), do: []
 
   @doc false
   def note_ap_id(actor_uri, note_id) when is_binary(actor_uri) and not is_nil(note_id) do

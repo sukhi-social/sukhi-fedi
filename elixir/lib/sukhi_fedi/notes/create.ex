@@ -1027,7 +1027,8 @@ defmodule SukhiFedi.Notes.Create do
       "note",
       fn _ -> note.id end,
       fn _ ->
-        %{note_id: note.id, ap_id: ap_id, account_id: note.account_id}
+        # `visibility` says whether relays had the note (`Handlers.Notes.relays_for/1`)
+        %{note_id: note.id, ap_id: ap_id, account_id: note.account_id, visibility: note.visibility}
       end
     )
   end
