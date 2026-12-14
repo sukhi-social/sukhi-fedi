@@ -31,6 +31,7 @@ defmodule SukhiFedi.Maintenance.RebuildFromArchive do
   require Logger
 
   alias SukhiFedi.AP.{Emojis, Instructions, MediaIngest, Published}
+  alias SukhiFedi.AP.Instructions.Extract
   alias SukhiFedi.Maintenance.Progress
   alias SukhiFedi.{Polls, Repo}
   alias SukhiFedi.Views.InboundEvent
@@ -320,38 +321,100 @@ defmodule SukhiFedi.Maintenance.RebuildFromArchive do
   defp object_ap_id(_), do: nil
 
   # Replay archived `Announce` activities through the live boost handler so
-  # past remote boosts surface as reblogs. `materialize_boost/1` is
-  # idempotent and only acts on followed boosters, so a re-run is safe. It
-  # writes, so :dry_run just counts the candidates.
-  defp backfill_boosts(:dry_run) do
-    %{archived: Repo.aggregate(announce_events_query(), :count, :id)}
+  # past remote boosts surface as reblogs.
+  #
+  # The archive keeps the bytes but not who delivered them: an archived
+  # Announce or Undo may be anyone's word about the booster. So no archived
+  # entry decides anything by itself. The booster's server does: each
+  # Announce is `:unproven`, and `materialize_boost/3` writes it only once
+  # that server serves it under its own id (`Boosts.confirmed_by?/2`). An
+  # Announce its booster undid is no longer served, so archived Undos are
+  # not read at all. Of one booster's Announces of one note, the newest the
+  # server still serves is written (`announce_groups/1`, newest first, the
+  # first confirmed wins), so a forged newer receipt cannot hide a genuine
+  # older one.
+  #
+  # A boost row already there was written by the live inbox, which knows
+  # more than the archive (a newer Announce whose archive job is still
+  # pending), so replay never replaces one (`keep_existing: true`). Both
+  # modes download and group; only :execute fetches from origins and writes.
+  defp backfill_boosts(mode) do
+    announces = announce_events_query() |> Repo.all()
+    groups = announces |> read_events() |> announce_groups()
+
+    case mode do
+      :dry_run ->
+        %{archived: length(announces), boosts: length(groups)}
+
+      :execute ->
+        groups
+        |> Enum.map(&replay_group/1)
+        |> tally()
+    end
   end
 
-  defp backfill_boosts(:execute) do
-    announce_events_query()
-    |> Repo.all()
-    |> Enum.map(fn ev ->
-      case fetch_activity(ev) do
-        {:ok, activity} ->
-          Instructions.materialize_boost(activity)
-
-        {:error, reason} ->
-          Logger.warning("  skip boost #{ev.object_key}: #{inspect(reason)}")
-          :error
+  # The newest receipt its booster's server still serves. Only a receipt
+  # that settles the boost (written, already there, or a booster nobody
+  # here follows) ends the group; any other gives way to the next older.
+  defp replay_group(receipts) do
+    Enum.reduce_while(receipts, :skip, fn announce, _ ->
+      case Instructions.materialize_boost(announce, :unproven, keep_existing: true) do
+        settled when settled in [:created, :exists, :not_followed] -> {:halt, settled}
+        other -> {:cont, other}
       end
     end)
-    |> tally()
   end
 
   defp announce_events_query do
     from(e in InboundEvent, where: e.activity_type == "Announce", order_by: e.received_at)
   end
 
-  # Whole activity (not the inner object) — `materialize_boost/1` reads the
-  # Announce's `actor` and `object`.
+  defp read_events(events) do
+    Enum.flat_map(events, fn ev ->
+      case fetch_activity(ev) do
+        {:ok, activity} ->
+          [{ev.received_at, activity}]
+
+        {:error, reason} ->
+          Logger.warning("  skip #{ev.object_key}: #{inspect(reason)}")
+          []
+      end
+    end)
+  end
+
+  @doc """
+  The archived `announces` (`{received_at, activity}`) grouped by booster
+  and boosted note: one list per boost, its receipts newest first, the
+  groups in the order of their newest receipt (oldest first). A receipt
+  with no actor or no note is dropped. Which receipt of a group stands is
+  the booster's server's to say, not the archive's (`backfill_boosts/1`).
+
+  Pure, for testing.
+  """
+  @spec announce_groups([{DateTime.t(), map()}]) :: [[map()]]
+  def announce_groups(announces) do
+    announces
+    |> Enum.filter(fn {_at, a} -> is_binary(boost_actor(a)) and is_binary(boost_object(a)) end)
+    |> Enum.group_by(fn {_at, a} -> {boost_actor(a), boost_object(a)} end)
+    |> Map.values()
+    |> Enum.map(&Enum.sort_by(&1, fn {at, _} -> at end, {:desc, DateTime}))
+    |> Enum.sort_by(fn [{newest, _} | _] -> newest end, DateTime)
+    |> Enum.map(fn receipts -> Enum.map(receipts, &elem(&1, 1)) end)
+  end
+
+  defp boost_actor(announce), do: Extract.extract_uri(announce["actor"])
+  # Read as `materialize_boost/3` reads it, so a receipt it would skip is
+  # not in a group at all.
+  defp boost_object(announce), do: Extract.extract_object_id(announce["object"])
+
+  # Whole activity (not the inner object) — `materialize_boost/3` reads the
+  # Announce's `actor` and `object`. The archive keeps the bytes as they
+  # came, so an embedded actor is read here the way the live executor reads
+  # it (`Extract.with_actor_id/1`) before the boost lookup sees it.
   defp fetch_activity(%InboundEvent{object_key: key}) do
-    with {:ok, body} <- download(key) do
-      JSON.decode(body)
+    with {:ok, body} <- download(key),
+         {:ok, json} <- JSON.decode(body) do
+      {:ok, Extract.with_actor_id(json)}
     end
   end
 

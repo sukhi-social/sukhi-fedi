@@ -226,8 +226,12 @@ defmodule SukhiFedi.Fedi.Oip do
     end
   end
 
+  # Read the way `AP.Instructions.Extract.extract_uri/1` reads it: the
+  # executor turns an embedded `@id` actor into that id, so the key must be
+  # bound to it here too, or a proof by any key would vouch for it.
   defp actor_uri(uri) when is_binary(uri) and uri != "", do: uri
   defp actor_uri(%{"id" => uri}) when is_binary(uri) and uri != "", do: uri
+  defp actor_uri(%{"@id" => uri}) when is_binary(uri) and uri != "", do: uri
   defp actor_uri(_), do: nil
 
   # ── Shared hashing ───────────────────────────────────────────────────────

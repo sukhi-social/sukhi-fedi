@@ -248,9 +248,10 @@ defmodule SukhiFedi.Federation.OutboxBackfill do
   # `visibility` に残り、`scope_profile_statuses` / home / public TL の
   # 既存の viewer 判定が引き受ける。direct（本当の DM）だけ除く。
   @spec mirrorable?(term()) :: boolean()
-  def mirrorable?(%{"type" => "Create", "object" => %{"type" => type} = note})
+  def mirrorable?(%{"type" => "Create", "object" => %{"type" => type} = note} = activity)
       when type in ["Note", "Article", "Question"] do
-    Extract.visibility_from(note) in SukhiFedi.Visibility.not_direct()
+    authors = Extract.authors(note) ++ Extract.authors(activity)
+    Extract.visibility_from(note, authors) in SukhiFedi.Visibility.not_direct()
   end
 
   def mirrorable?(_), do: false

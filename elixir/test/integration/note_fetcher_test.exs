@@ -42,6 +42,24 @@ defmodule SukhiFedi.Integration.NoteFetcherTest do
     assert {:error, :no_actor} = NoteFetcher.fetch_and_mirror(uri)
   end
 
+  test "a caller that takes only public notes gets nothing else, and nothing is written",
+       %{mock_remote: bypass, mock_remote_url: base} do
+    uri = base <> "/notes/private"
+
+    serve(bypass, "/notes/private", %{
+      "id" => uri,
+      "type" => "Note",
+      "content" => "<p>for followers</p>",
+      "attributedTo" => "#{base}/users/nobody",
+      "to" => ["#{base}/users/nobody/followers"]
+    })
+
+    assert {:error, :not_visible} = NoteFetcher.fetch_and_mirror(uri, visibility: ["public"])
+    assert Repo.get_by(Note, ap_id: uri) == nil
+    # Refused before the author was looked up: no shadow account either.
+    assert SukhiFedi.Accounts.by_actor_uri("#{base}/users/nobody") == nil
+  end
+
   test "a mirrored note comes back with the media it was given",
        %{mock_remote: bypass, mock_remote_url: base} do
     domain = URI.parse(base).host
