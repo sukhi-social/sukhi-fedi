@@ -162,7 +162,8 @@ defmodule SukhiFedi.Web.WebSurfaceTest do
     "match /oauth/*_",
 
     # ── Matrix (the :matrix addon; 404 unless instance.json turns it on)
-    "match /_matrix/*_"
+    "match /_matrix/*_",
+    "get /.well-known/matrix/*_"
   ]
 
   # Must not answer a stranger. Each one says why, and how it is held shut.

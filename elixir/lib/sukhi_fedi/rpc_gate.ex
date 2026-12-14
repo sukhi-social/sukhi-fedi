@@ -27,7 +27,8 @@ defmodule SukhiFedi.RpcGate do
     :password_hash,
     :totp_secret,
     :totp_last_used_step,
-    :translate_deepl_key
+    :translate_deepl_key,
+    :signing_seed
   ]
 
   @table :rpc_gate

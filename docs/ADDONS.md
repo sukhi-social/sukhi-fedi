@@ -31,7 +31,7 @@ them. The list is `@opt_in` in `SukhiFedi.Addon.Registry`:
 | id                  | why it waits for the operator                                   |
 | ------------------- | --------------------------------------------------------------- |
 | `:nodeinfo_monitor` | polls other servers on a schedule                               |
-| `:matrix`           | answers `/_matrix`; the ids it mints carry a server name for good (docs/MATRIX_POLYJUICE_PLAN.ja.md) |
+| `:matrix`           | answers `/_matrix` and `/.well-known/matrix/*`; the server name is `DOMAIN`, and the ids it mints carry it for good (docs/MATRIX_POLYJUICE_PLAN.ja.md) |
 
 ### API plugin-node side (`:sukhi_api`)
 

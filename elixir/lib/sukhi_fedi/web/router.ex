@@ -649,13 +649,17 @@ defmodule SukhiFedi.Web.Router do
   end
 
   # ── Matrix (the :matrix addon) ─────────────────────────────────────────
-  # One door for the Matrix APIs (client, federation, keys, media). Shut — the
-  # same 404 as any path nobody serves — unless instance.json turned the addon
-  # on; then SukhiFedi.Matrix.Plug answers. docs/MATRIX_POLYJUICE_PLAN.ja.md
+  # Two doors: the Matrix APIs (client, federation, keys, media) and the
+  # well-known files that tell other servers and clients where those are.
+  # Both shut — the same 404 as any path nobody serves — unless instance.json
+  # turned the addon on; then SukhiFedi.Matrix.Plug answers.
+  # docs/MATRIX_POLYJUICE_PLAN.ja.md
   match "/_matrix/*_" do
-    if SukhiFedi.Addon.Registry.enabled?(:matrix),
-      do: SukhiFedi.Matrix.Plug.call(conn, []),
-      else: send_resp(conn, 404, "not found")
+    matrix(conn)
+  end
+
+  get "/.well-known/matrix/*_" do
+    matrix(conn)
   end
 
   # Whatever no route above names: a page of a web front (WEB_UPSTREAMS), or
@@ -982,6 +986,13 @@ defmodule SukhiFedi.Web.Router do
 
   # Reads the addon config at request time — set via env vars in
   # config/runtime.exs (ENABLED_ADDONS, DISABLE_ADDONS, ADDON_PRESETS).
+  # The one check that the :matrix addon is on, for both of its doors.
+  defp matrix(conn) do
+    if SukhiFedi.Addon.Registry.enabled?(:matrix),
+      do: SukhiFedi.Matrix.Plug.call(conn, []),
+      else: send_resp(conn, 404, "not found")
+  end
+
   defp nodeinfo_monitor_enabled? do
     configured? = Application.get_env(:sukhi_fedi, :nodeinfo_monitor_configured, false)
     enabled = Application.get_env(:sukhi_fedi, :enabled_addons, :all)

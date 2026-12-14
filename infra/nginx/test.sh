@@ -144,6 +144,7 @@ check "flag: ActivityPub fetch gets JSON, not the page" 503 'unavailable' 'conte
 check "flag: Accept with json and html -> JSON"  503 'unavailable' 'application/json' -H 'Accept: text/html, application/ld+json' "$base/users/hina"
 check "flag: inbox POST"      503 'unavailable' 'content-type: application/json' -X POST -d '{}' "$base/inbox"
 check "flag: API even for a browser Accept"  503 'unavailable' 'application/json' -H "$B" "$base/api/v1/timelines/public"
+check "flag: Matrix even for a browser Accept"  503 'unavailable' 'application/json' -H "$B" "$base/_matrix/client/versions"
 check "flag: webfinger is an honest 503"     503 'unavailable' 'retry-after: 300' -H "$B" "$base/.well-known/webfinger?resource=acct:a@b"
 check "flag: nodeinfo is an honest 503, not a kept answer" 503 'unavailable' 'application/json' "$base/nodeinfo/2.0"
 check "flag: image request"   503 'unavailable' 'application/json' -H 'Accept: image/avif,image/*' "$base/uploads/a.png"

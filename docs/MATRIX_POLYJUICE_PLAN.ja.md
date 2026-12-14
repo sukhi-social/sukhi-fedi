@@ -146,6 +146,26 @@ Matrix.Room ──► Matrix.Rules.check/3, resolve/3 ──► 主 (答えを�
 - image の中での sara のコンパイル。使うのは第 2 段(影)からなので、そのときに Dockerfile(gateway と combined)に足す。
 - CI での `check-gen.sh`。cotta(OCaml)を CI で取ってこられるかが、まだ分からない。
 
+### 4.2 第 1 段でしたこと(2026-12-14)
+
+- **サーバー名は `sukhi.social`**(ひなたが決めた。TACCHAKA_PLAN の Q3)。コードでは、インスタンスの `DOMAIN` をそのままサーバー名にする(`SukhiFedi.Matrix.server_name/0`)。
+  別の設定は作らない。Matrix の ID が fediverse の名前と同じ形になる。
+- **サーバー鍵**: 表 `matrix_server_keys`(AccountRepo)。最初に使ったときに作り、`slot = "current"` の一つで署名する。`slot` は一意なので、二つのノードが同時に作っても一つになる。
+  鍵は消さない(古い鍵は `slot` を外し、`expired_at` を付けて old_verify_keys に残す。入れ替えの手順は、まだ作っていない)。
+  読み書きは `SukhiFedi.Matrix.ServerKeys` だけ。秘密の半分 `signing_seed` は `redact: true` で、`RpcGate` の秘密の一覧にも入れた。
+- **入口**(`SukhiFedi.Matrix.Plug`。どれも呼ぶ側の署名は要らない):
+  - `GET /_matrix/key/v2/server`(古い形 `/{keyId}` も同じ答え): 鍵の文書。今の鍵で署名、有効は 1 日(Synapse と同じ)。
+  - `GET /_matrix/federation/v1/version`: `sukhi-fedi` と版(nodeinfo と同じ VERSION)。
+  - `GET /.well-known/matrix/server`: `{"m.server": "sukhi.social:443"}`。8448 ではなく、サイトと同じ 443 で受ける。
+  - `GET /.well-known/matrix/client`: `{"m.homeserver": {"base_url": "https://sukhi.social"}}`。CORS を付ける。
+  - 知っている道に別のメソッドは 405 `M_UNRECOGNIZED`、知らない道は 404 `M_UNRECOGNIZED`。
+- router の戸は二つ(`/_matrix/*` と `/.well-known/matrix/*`)。アドオンが入っているかの確かめは router の一か所(`matrix/1`)。
+- nginx の休み中の振り分けで、`/_matrix` を「機械」の側に入れた(HTML の頁を返さない)。
+- `polyjuice_server` から写したものは、ない。鍵の文書は `Polyjuice.Server.Plug.Key` の形にならって書き直した(30 行ほどで、こちらの表に合わせるほうが短い)。
+  well-known と version も、Plug.Router ごと写すより短いので書いた。写すのは、第 3 段の X-Matrix の確かめから。
+
+**まだのもの:** 鍵の入れ替え。連合テスター(federationtester)で見るのは、sukhi.social で addon を入れてから。
+
 ## 5. テスト
 
 - **sara の試し**(`sara/matrix/tests/`、16 本)は、そのまま CI で走らせる。stage0(isara)と sara2c の実行ファイルの両方で同じ答えになることも見る。

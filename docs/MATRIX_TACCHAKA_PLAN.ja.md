@@ -168,6 +168,7 @@ tacchaka の Pull-federation は「**古いものを捨てて、要るときに�
   取り込んだ部分の変更は、できれば上流に返す。
 
 **Q3. Matrix のサーバー名。** `sukhi.social` にするか、`matrix.sukhi.social` などにするか。
+- **決まり(2026-12-14、ひなた): `sukhi.social`。** コードでは `DOMAIN` をそのままサーバー名にする([`MATRIX_POLYJUICE_PLAN.ja.md`](MATRIX_POLYJUICE_PLAN.ja.md) §4.2)。
 - **一度決めたら変えられない**(Matrix の ID に入るため)。推し: `sukhi.social`(ユーザー ID が fediverse の名前と同じになる。配信は well-known の委任で 443 に寄せられる)。
 
 **Q4. 保持窓と、捨てないもの。**
