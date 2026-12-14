@@ -209,8 +209,10 @@ defmodule SukhiApi.AdminGateTest do
 
   describe "an admin demoted while their token is cached" do
     # The cache is on here (it is off in other tests), so the second
-    # request would be answered from it if the gate trusted it.
+    # request would be answered from it if the gate trusted it. Tests
+    # run with --no-start, so the table's owner is started here.
     setup do
+      start_supervised!(TokenCache)
       Application.put_env(:sukhi_api, :token_cache, true)
       :ok
     end
