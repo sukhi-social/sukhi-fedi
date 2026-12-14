@@ -9,7 +9,7 @@ defmodule SukhiApi.AdminGateTest do
 
   use ExUnit.Case, async: false
 
-  alias SukhiApi.{AdminAuth, Registry, Router}
+  alias SukhiApi.{AdminAuth, Registry, Router, TokenCache}
 
   @every_scope ~w(read write push follow admin:read admin:write)
   @param "019a0000-0000-7000-8000-0000000000aa"
@@ -44,7 +44,7 @@ defmodule SukhiApi.AdminGateTest do
   end
 
   setup do
-    keys = [:gateway_rpc_impl, :enabled_addons, :fake_rpc, :fake_sessions]
+    keys = [:gateway_rpc_impl, :enabled_addons, :fake_rpc, :fake_sessions, :token_cache]
     prev = Map.new(keys, &{&1, Application.get_env(:sukhi_api, &1)})
 
     Application.put_env(:sukhi_api, :gateway_rpc_impl, FakeRpc)
@@ -204,6 +204,52 @@ defmodule SukhiApi.AdminGateTest do
       {_status, body} = call(:post, "/api/v1/deco", headers)
       refute match?(%{"error" => "admin_required"}, body)
       assert {SukhiFedi.Addons.Deco, :create_deco} in gateway_asked()
+    end
+  end
+
+  describe "an admin demoted while their token is cached" do
+    # The cache is on here (it is off in other tests), so the second
+    # request would be answered from it if the gate trusted it.
+    setup do
+      Application.put_env(:sukhi_api, :token_cache, true)
+      :ok
+    end
+
+    test "a bearer: the very next admin request is refused" do
+      token = "warm-#{System.unique_integer([:positive])}"
+      Application.put_env(:sukhi_api, :fake_rpc, %{token => {:ok, ctx(true)}})
+
+      {_status, body} = call(:get, "/api/admin/accounts", [{"authorization", "Bearer #{token}"}])
+      refute match?(%{"error" => "admin_required"}, body)
+      _ = gateway_asked()
+
+      Application.put_env(:sukhi_api, :fake_rpc, %{token => {:ok, ctx(false)}})
+
+      # The cache still says admin, without asking the gateway …
+      assert {:ok, %{account: %{is_admin: true}}} = TokenCache.verify(token)
+      assert gateway_asked() == []
+
+      # … but the gate asks afresh.
+      assert {403, %{"error" => "admin_required"}} =
+               call(:get, "/api/admin/accounts", [{"authorization", "Bearer #{token}"}])
+
+      assert gateway_asked() == [{SukhiFedi.OAuth, :verify_bearer}]
+    end
+
+    test "the site's cookie: the very next admin-only request is refused" do
+      cookie = "warm-cookie-#{System.unique_integer([:positive])}"
+      headers = [{"cookie", "session_token=#{cookie}"}, {"x-requested-with", "natadeco"}]
+      Application.put_env(:sukhi_api, :fake_sessions, %{cookie => account(true)})
+
+      {_status, body} = call(:post, "/api/v1/deco", headers)
+      refute match?(%{"error" => "admin_required"}, body)
+      _ = gateway_asked()
+
+      Application.put_env(:sukhi_api, :fake_sessions, %{cookie => account(false)})
+      assert {:ok, %{is_admin: true}} = TokenCache.session(cookie)
+
+      assert {403, %{"error" => "admin_required"}} = call(:post, "/api/v1/deco", headers)
+      assert gateway_asked() == [{SukhiFedi.Accounts, :get_account_by_session_token}]
     end
   end
 
