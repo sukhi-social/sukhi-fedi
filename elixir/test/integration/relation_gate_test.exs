@@ -55,6 +55,25 @@ defmodule SukhiFedi.Integration.RelationGateTest do
       assert [%{followed_by: false}] = Social.list_relationships(alice, [bob.id])
     end
 
+    test "authorizing a request a block has overtaken follows no one" do
+      alice = local!("rg_alice6", locked: true)
+      bob = local!("rg_bob6")
+      manual(fn -> Social.request_follow(bob, alice.id) end)
+
+      # the block lands between the request and the owner's yes, without
+      # the cut `Moderation.block/2` makes, as when its sever ran too early
+      {:ok, _} =
+        %SukhiFedi.Views.Block{}
+        |> SukhiFedi.Views.Block.changeset(%{account_id: alice.id, target_id: bob.id})
+        |> SukhiFedi.Views.Upsert.put([:account_id, :target_id], :nothing)
+        |> SukhiFedi.Views.Upsert.ok()
+
+      assert {:error, :blocked} = manual(fn -> Follows.authorize(alice.id, bob.id) end)
+
+      assert follows(alice.id) == []
+      assert requests(alice.id) == []
+    end
+
     test "unfollowing takes the request away too" do
       alice = local!("rg_alice5", locked: true)
       bob = local!("rg_bob5")

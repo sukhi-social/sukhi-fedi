@@ -295,7 +295,8 @@ defmodule SukhiFedi.AP.Instructions.Follows do
   def authorize(followee_id, follower_account_id) when is_uuid(followee_id) do
     with %Account{} = follower <- Accounts.get(follower_account_id),
          %FollowRequest{} = req <- get_request(followee_id, follower.id),
-         %Account{} = followee <- Accounts.get(followee_id) do
+         %Account{} = followee <- Accounts.get(followee_id),
+         :ok <- still_allowed(follower, followee) do
       actor_uri = ActorJson.actor_uri(followee.username)
       uri = follower_uri_of(follower)
       remote? = not is_nil(follower.domain)
@@ -319,14 +320,37 @@ defmodule SukhiFedi.AP.Instructions.Follows do
 
       Repo.delete(req)
 
-      if remote? do
-        maybe_enqueue_actor_update(actor_uri, follower.inbox_url)
-        maybe_backfill_recent_notes(actor_uri, follower.inbox_url)
-      end
+      # A block that landed after `still_allowed/2` ran `sever/2` before this
+      # follow existed. Asking once more after the write closes that gap, as
+      # the other follow paths do (`recheck_gate/3`).
+      if RelationGate.follow(follower, followee, true) == :refuse do
+        SukhiFedi.Social.sever(follower.id, followee.id)
+        {:error, :blocked}
+      else
+        if remote? do
+          maybe_enqueue_actor_update(actor_uri, follower.inbox_url)
+          maybe_backfill_recent_notes(actor_uri, follower.inbox_url)
+        end
 
-      {:ok, uri}
+        {:ok, uri}
+      end
     else
+      {:error, :blocked} = blocked -> blocked
       _ -> {:error, :not_found}
+    end
+  end
+
+  # The owner said yes, so a locked account no longer holds the follow back
+  # (`invited` true); a block either way still does. A request a block has
+  # overtaken goes, with the Reject a remote follower is owed.
+  defp still_allowed(follower, followee) do
+    case RelationGate.follow(follower, followee, true) do
+      :refuse ->
+        SukhiFedi.Social.sever(follower.id, followee.id)
+        {:error, :blocked}
+
+      _ ->
+        :ok
     end
   end
 
