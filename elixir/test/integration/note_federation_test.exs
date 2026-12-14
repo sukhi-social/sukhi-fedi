@@ -511,6 +511,47 @@ defmodule SukhiFedi.Integration.NoteFederationTest do
       assert [convo] = Conversations.list(bob.id)
       assert convo.last_status.id == reply.id
     end
+
+    test "a letter naming a conversation its sender is not in starts its own" do
+      bob = create_account!("bob_dm_taken")
+      carol = create_account!("carol_dm_taken")
+      alice = create_remote_account!("alice_taken", "remote.example")
+      mallory = create_remote_account!("mallory_taken", "other.example")
+
+      root_uri = "https://remote.example/notes/dm_taken_root"
+      stray_uri = "https://other.example/notes/dm_taken_stray"
+
+      :ok = Instructions.execute(dm(alice.actor_uri, alice.actor_uri, root_uri, [local_uri(bob)]))
+
+      # Mallory names Alice and Bob's conversation, by `context` and by
+      # replying into it, and writes to Carol.
+      :ok =
+        Instructions.execute(%{
+          "action" => "save",
+          "object" => %{
+            "type" => "Create",
+            "actor" => mallory.actor_uri,
+            "object" => %{
+              "type" => "Note",
+              "id" => stray_uri,
+              "attributedTo" => mallory.actor_uri,
+              "content" => "let me in",
+              "to" => [local_uri(carol)],
+              "inReplyTo" => root_uri,
+              "context" => root_uri
+            }
+          }
+        })
+
+      # The letter still arrives, in a thread of its own.
+      stray = Repo.get_by(Note, ap_id: stray_uri)
+      assert stray.conversation_ap_id == stray_uri
+      assert %{unread: true} = participant(stray_uri, carol.id)
+
+      # Alice and Bob's conversation has only Alice and Bob in it.
+      assert participants(root_uri) |> Enum.map(& &1.account_id) |> Enum.sort() ==
+               Enum.sort([alice.id, bob.id])
+    end
   end
 
   describe "inbound DMs that are not believed" do

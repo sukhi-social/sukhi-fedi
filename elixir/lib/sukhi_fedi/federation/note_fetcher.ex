@@ -39,16 +39,23 @@ defmodule SukhiFedi.Federation.NoteFetcher do
 
     case Repo.get_by(Note, ap_id: uri) do
       %Note{} = n ->
-        if visible?(n.visibility, allowed), do: {:ok, n}, else: {:error, :not_visible}
+        admit({:ok, n}, allowed)
 
       nil ->
         with {:ok, note_json} <- fetch_object(uri),
              :ok <- audience_gate(note_json, allowed),
              {:ok, %Account{id: account_id}} <- resolve_attributed_to(note_json) do
-          insert_note(note_json, account_id, uri)
+          note_json |> insert_note(account_id, uri) |> admit(allowed)
         end
     end
   end
+
+  # Every note this hands back passes `allowed`: the one held, the one written, and the one
+  # another writer stored first while this fetch was on its way.
+  defp admit({:ok, %Note{} = n}, allowed),
+    do: if(visible?(n.visibility, allowed), do: {:ok, n}, else: {:error, :not_visible})
+
+  defp admit(other, _allowed), do: other
 
   defp visible?(_visibility, nil), do: true
   defp visible?(visibility, allowed), do: visibility in allowed

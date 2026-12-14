@@ -57,5 +57,14 @@ defmodule SukhiFedi.Maintenance.RebuildDirectVisibilityTest do
 
       assert {:rewrite, "public"} = RebuildDirectVisibility.verdict(@ap_id, stored, article)
     end
+
+    test "a content that is not text keeps the row instead of failing the run" do
+      for content <- [%{"en" => @body}, 42, [@body]] do
+        article =
+          doc(%{"type" => "Article", "name" => "Title", "content" => content, "to" => [@public]})
+
+        assert :keep = RebuildDirectVisibility.verdict(@ap_id, @body, article)
+      end
+    end
   end
 end

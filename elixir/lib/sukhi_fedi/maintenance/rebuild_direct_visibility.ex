@@ -123,11 +123,19 @@ defmodule SukhiFedi.Maintenance.RebuildDirectVisibility do
   # The stored body is the document's `content` through the sanitizer —
   # with an Article's title in front when the fetch path stored it, bare
   # when the inbox path did — so either reading counts as the same text.
+  # A `content` that is not text (a language map, a stray number) is not a
+  # body this compares, so it is not the same revision.
   defp same_revision?(stored, json) when is_binary(stored) do
-    stored in [
-      SukhiFedi.HTML.sanitize(Extract.content_with_title(json)),
-      SukhiFedi.HTML.sanitize(json["content"] || "")
-    ]
+    case json["content"] do
+      content when is_binary(content) or is_nil(content) ->
+        stored in [
+          SukhiFedi.HTML.sanitize(Extract.content_with_title(json)),
+          SukhiFedi.HTML.sanitize(content || "")
+        ]
+
+      _ ->
+        false
+    end
   end
 
   defp same_revision?(_stored, _json), do: false

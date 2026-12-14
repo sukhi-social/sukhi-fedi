@@ -40,7 +40,7 @@ defmodule SukhiFedi.AP.Instructions.DMs do
          author_uri = Extract.extract_uri(object["attributedTo"]) || actor_uri,
          true <- Extract.same_host?(author_uri, actor_uri),
          %Account{} = sender <- resolve_dm_sender(author_uri) do
-      conversation_ap_id = conversation_of(object)
+      conversation_ap_id = conversation_of(object, sender)
 
       # The note belongs to the sender, not the recipient: the sender
       # authors the stored note and joins the conversation so the
@@ -67,9 +67,32 @@ defmodule SukhiFedi.AP.Instructions.DMs do
   # one conversation even when the origin omits a stable `context`
   # (Misskey-family servers do). Fall back to the AP thread id, then to
   # this note's own id as a brand-new thread's root.
-  defp conversation_of(object) do
-    dm_parent_conversation(Extract.extract_uri(object["inReplyTo"])) ||
-      object["context"] || object["conversation"] || object["id"]
+  #
+  # A letter only names a conversation; the name is the sender's word.
+  # So it joins one that already has people in it only when the sender
+  # is one of them, or any server could name someone else's conversation
+  # and put its addressee (and its own note) in there. A conversation is
+  # not bound to the sender's host instead: Mastodon names it with a
+  # host-less `tag:` URI. A refused name starts a thread of its own.
+  defp conversation_of(object, %Account{id: sender_id}) do
+    named =
+      dm_parent_conversation(Extract.extract_uri(object["inReplyTo"])) ||
+        object["context"] || object["conversation"]
+
+    if is_binary(named) and open_to?(named, sender_id), do: named, else: object["id"]
+  end
+
+  # Nobody in it yet (this letter starts it), or the sender is already in it.
+  defp open_to?(conversation_ap_id, sender_id) do
+    members =
+      Repo.all(
+        from(cp in ConversationParticipant,
+          where: cp.conversation_ap_id == ^conversation_ap_id,
+          select: cp.account_id
+        )
+      )
+
+    members == [] or sender_id in members
   end
 
   # Resolve the `conversation_ap_id` of the note an inbound DM replies to,
