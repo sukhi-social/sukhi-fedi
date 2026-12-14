@@ -47,7 +47,7 @@
 **Polyjuice に無いもの(自分たちで書く):**
 
 - **状態解決 v2**(room v12 の変更を含む)。`polyjuice_util` のコメントにも「範囲外」とある。
-  sara で書いた試作(v2 まで、v2.1 は未対応)が [sara/matrix/](../sara/matrix/README.md) にある。Elixir で書くときの下書きにする。
+  sara で書いた試作(v2 と v2.1)が [sara/matrix/](../sara/matrix/README.md) にある。どうつなぐかは [`MATRIX_POLYJUICE_PLAN.ja.md`](MATRIX_POLYJUICE_PLAN.ja.md)。
 - ルームの DAG の保存、forward extremities、soft-fail。
 - 連合のエンドポイント: `/send`(トランザクション)、`make_join` / `send_join`、`/backfill`、`/get_missing_events`、`/state_ids`、`/event`。
   (`polyjuice_server` の汎用 `call/3` に、エンドポイントの定義を足す形で書ける)
@@ -163,7 +163,8 @@ tacchaka の Pull-federation は「**古いものを捨てて、要るときに�
   アドオンなら、保存・配達・ログイン・間引きを sukhi の一か所に寄せられる。
 
 **Q2. Polyjuice の取り込み方。** `polyjuice_server` を git の固定コミットで依存にするか、使う部分を取り込む(vendor)か。
-- 推し: **`polyjuice_util` は hex で依存、`polyjuice_server` は使う部分だけ取り込み、HTTP を `Req` に置き換える。** hackney の版が衝突するため。
+- 推し: **`polyjuice_util` は依存、`polyjuice_server` は使う部分だけ取り込み、HTTP を `Req` に置き換える。** hackney の版が衝突するため。
+  (hex の 0.2.2 は 2021 年のもので room v12 がないので、git の固定コミットにする。詳しくは [`MATRIX_POLYJUICE_PLAN.ja.md`](MATRIX_POLYJUICE_PLAN.ja.md))
   取り込んだ部分の変更は、できれば上流に返す。
 
 **Q3. Matrix のサーバー名。** `sukhi.social` にするか、`matrix.sukhi.social` などにするか。

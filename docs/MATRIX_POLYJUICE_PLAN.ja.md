@@ -1,0 +1,174 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+# Polyjuice を sukhi に入れる順番(案)
+
+> **意図:** [`MATRIX_TACCHAKA_PLAN.ja.md`](MATRIX_TACCHAKA_PLAN.ja.md) で決めた「Matrix をアドオン `:matrix` として持つ」を、
+> Polyjuice のどの部品を、どの形で、どの順に入れるかまで下ろす。sara で書いた状態解決([`sara/matrix/`](../sara/matrix/README.md))と、
+> どこで手をつなぐかも決める。
+> **読む人の困りごと(仮説):** 「最初の PR に何を入れればいいのか。Polyjuice と sara と sukhi の決まりごと(CODE_STYLE)が、どこでぶつかるのか。」
+>
+> 状態: **案。コードはまだない。** 調べた日: 2026-12-14(Polyjuice は git の中身を読んで確かめた。動かしてはいない)。
+
+## 0. 先に答え
+
+- **`polyjuice_util` は、git の固定コミットで依存にする。** hex の 0.2.2 は 2021 年のもので、room version 12 がない。
+  git の `2029730`(2026-10-15)には v1〜v12 の認可規則、canonical JSON、ed25519、content hash と reference hash、redaction、ID の読み取りがある。
+- **`polyjuice_server` は依存にしない。** Plug の組み方と protocol の形だけを写し、HTTP の部分(サーバー探しと連合クライアント)は sukhi の道具で書き直す。
+  hackney の版がぶつかる(1.12 と 4.9)だけでなく、サーバー探しが**リダイレクトを追う**ので、sukhi の外向きの決まり(CODE_STYLE §6)に合わない。
+- **「このイベントはルームに入ってよいか」を決める場所は一つにする。** `SukhiFedi.Matrix.Rules` という入口を作り、
+  その後ろに **polyjuice_util の認可** と **sara の認可と状態解決** を、[`native-seams.md`](native-seams.md) と同じ「主と影」の形で並べる。
+  - 第 2 段(連合なし)は polyjuice_util が主、sara が影。
+  - 第 3 段(連合)で sara を主にする(状態解決は sara にしかないので、認可も同じ場所に寄せる)。polyjuice_util が影に回る。
+- **sara は、sara2c で作った実行ファイルを Port で動かす。** 1 行の JSON で頼み、1 行で答える形は、もうできている(`sara/matrix/runtime/`)。
+
+## 1. Polyjuice の中身(読んで確かめたこと)
+
+### 1.1 `polyjuice_util`(使う)
+
+| 部品 | 何をするか | sukhi での使い道 |
+| --- | --- | --- |
+| `Polyjuice.Util.JSON` | `canonical_json/1`、`sign/3`、`verify/3` | PDU とサーバー鍵の署名の確かめ。送り出す PDU への署名 |
+| `Polyjuice.Util.Ed25519` | 鍵の読み書き。中は OTP の `:crypto` | サーバー鍵。NIF は増えない |
+| `RoomVersion.compute_content_hash/2`、`compute_reference_hash/2`、`redact/2` | ハッシュと redaction(room version ごと) | 入口で content hash を確かめ、event_id を作る。redaction した形で署名を確かめる |
+| `RoomVersion.parse_event_id/2`、`parse_room_id/2`、`Identifiers.*` | ID の形の確かめ(v12 のルーム ID も) | 入口で、形の悪い ID を落とす |
+| `RoomVersion.authorized?/5` | 1 つのイベントを、状態に照らして認可する(v1〜v12、knock・restricted・第三者の招き・v12 の creators を含む) | 第 2 段の主。第 3 段からは影 |
+| `Api.ClientServer.*`(約 70)、`Api.Types.*` | クライアント API の型 | `polyjuice_server` を写すときに、そのまま使う |
+
+`authorized?/5` は、中で何が起きても `false` を返す(例外を全部つかまえる)。認可で落ちる側に倒れるので、主にしても危なくない。
+
+依存として付いてくるもの: `drops`(作者のフォーク、git 固定)、`uniq`、`jason`(sukhi にもう入っている)。
+**状態解決は入っていない**(V2 モジュールのコメントに「このモジュールの範囲外」とある)。
+
+### 1.2 `polyjuice_server`(写す)
+
+| 部品 | 中身 | どうするか |
+| --- | --- | --- |
+| `Plug.Matrix` と、その下の `Plug.Client`・`Plug.Federation`・`Plug.Key`・`Plug.WellKnown` | `server:` に渡したものが実装している protocol だけを答え、残りは Matrix のエラーで返す | **写す。** gateway の router から `/_matrix` と `/.well-known/matrix` を渡す |
+| `Protocols.*`(Room、BaseFederation、User、DeviceKey、SendToDevice、…) | サーバーが実装する約束(protocol) | **写す。** `SukhiFedi.Matrix.Server` が、要るものだけ実装する |
+| `Federation.Authentication` | X-Matrix の署名と確かめ | **確かめの部分を写す。** 鍵が手元にないとき、自分で取りに行く道は外す |
+| `Federation.Discover` | well-known と SRV でサーバーを探す。hackney で `follow_redirect: true` | **書き直す** |
+| `Federation.Client` | 連合への汎用の `call/3`。hackney と TLS | **書き直す** |
+| `SyncHelper`、`SyncToken`、`Room.strip_state/1` | `/sync` の組み立ての手伝い | 写して、第 2 段で使うかを決める |
+
+上流は「不安定、API はいつでも変わる」と書いている。最後のコミットは 2026-07-04(`a6b2b88`)。写したものは `elixir/lib/sukhi_fedi/matrix/polyjuice/` に置き、
+もとのライセンス(Apache-2.0)の見出しと、どのコミットから写したかを残す。直したところは、できれば上流に返す。
+
+## 2. CODE_STYLE の層に置くと
+
+外から来たイベントが通る順に並べる。どの確かめも、ここに書いた一か所でしかしない。
+
+| 層 | Matrix で何をするか | 置き場所 | 使う部品 |
+| --- | --- | --- | --- |
+| Transport | `/_matrix/*` を受ける。体の大きさの上限 | `Matrix.Plug`(写した `Plug.Matrix`) | polyjuice_server(写し) |
+| Verify(誰が話しているか) | X-Matrix の署名。クライアントは sukhi の OAuth トークン | `Matrix.Auth.verify_request/2` | `Polyjuice.Util.JSON.verify/3` |
+| Verify(イベントそのもの) | 送り手のサーバーの署名、content hash、event_id(reference hash)、第三者の招きの `signed` | `Matrix.Pdu.verify/2` | `compute_content_hash`、`compute_reference_hash`、`redact`、`JSON.verify` |
+| Normalize | PDU を一度だけ読んで、型のある `%Matrix.Pdu{}` にする。v10 からの「power_levels の値は整数だけ」もここで見る(状態によらない規則なので) | `Matrix.Pdu.parse/2` | `parse_event_id`、`Identifiers` |
+| Context(入ってよいか) | 認可と状態解決 | **`Matrix.Rules`(一か所)** | 主と影(§3) |
+| Context(保存) | DAG と現在の状態をルームのプロセスに持ち、store に書く | `Matrix.Room` | — |
+| Egress | サーバー探し、`/send` の送り出し、鍵の取りに行き、`/backfill` | `Matrix.Federation.Client`。delivery の Oban キュー | `UrlGuard.safe?/1`、`Fedi.HttpFetch` と同じ形 |
+| Render | クライアントイベント、`/sync` の形 | `Matrix.View` | `Room.strip_state/1`、`to_client_event`(写し) |
+
+- **sara に来るのは、Verify と Normalize を通ったイベントだけ。** これは、もう `sara/matrix/wire.sara` が決めている約束
+  (呼ぶ側が `event_id` と `verified_keys` を足す。署名とハッシュは呼ぶ側で確かめておく)と同じ。
+- 鍵を取りに行く道は、Polyjuice のものではなく、Egress の一か所(`UrlGuard` を通る)を使う。Polyjuice の `Authentication.verify` が自分で取りに行くところは外す。
+- 送り出しは、ActivityPub と同じく delivery の Oban に乗せる。送り出す PDU への署名は、送る直前に一か所で(`Matrix.Pdu.sign/2`)。
+
+## 3. 「入ってよいか」の一か所: `Matrix.Rules`
+
+```
+Matrix.Room ──► Matrix.Rules.check/3, resolve/3 ──► 主 (答えを返す)
+                                              └──► 影 (同じ入力で走らせ、食い違いを記録するだけ)
+```
+
+| 実装 | できること | 第 2 段 | 第 3 段から |
+| --- | --- | --- | --- |
+| `Rules.Polyjuice` | `check`(1 つのイベントの認可)だけ | 主 | 影(`check` だけ比べる) |
+| `Rules.Sara` | `check` と `resolve`(状態解決 v2・v2.1) | 影 | 主 |
+
+- [`native-seams.md`](native-seams.md) の `SukhiFedi.Backend` の形をそのまま使う(`:backends` で主、`:shadow_backends` で影)。
+  食い違いは、ルーム ID とイベントの種類と、どちらが何と答えたかだけを記録する(本文は残さない)。
+- **影は答えを変えない。** 第 2 段で sara が何を言っても、主の polyjuice_util の答えが使われる。
+- 第 3 段で主を替えるのは、**第 2 段の影で食い違いが出なくなってから**。食い違いが出たら、どちらが仕様に合っているかを確かめて直す。
+  ただし `resolve` は sara にしかないので、比べる相手は他の実装のテスト(§5)になる。
+- 一か所に寄せる理由: 状態解決は、中で何度も認可を回す(反復の認可)。認可を polyjuice_util、状態解決を sara に分けると、
+  「入ってよいか」が二か所で決まり、いつか食い違う。CODE_STYLE §0 の「一つの性質は一か所に」を守るため、第 3 段からは sara に寄せる。
+
+### 3.1 sara の側に足すもの
+
+- **`check` の頼み。** いまの `wire.sara` は `resolve` だけ。1 つのイベントを、渡した状態に照らして認可する頼みを足す。
+  `/send` の 3 つの確かめ(auth_events に照らして、イベントの前の状態に照らして、いまの状態に照らして = soft-fail)は、これを 3 回呼ぶ。
+- **状態でないイベントの認可。** いまは「入口の仕事」として外してある。`check` を足すなら、メッセージの送り手が join しているか、種類ごとの権限の値、も sara に入れる。
+- **状態解決 v1**(room version 1)。v1 のルームは少ないので、第 3 段では「v1 のルームには入らない」と答えるのでもよい(§6 Q4)。
+- **power_levels の「書いていない」と「既定の値」の区別。** polyjuice_util は区別している。第 2 段の影で食い違いが出るはずなので、そこで直す。
+
+### 3.2 Port のつなぎ方
+
+- sara2c の実行ファイルを、`Matrix.Rules.Sara` の下で、いくつかの常駐の Port として持つ。ルーム ID のハッシュで振り分け、**同じルームはいつも同じ Port**に行くようにする(順番が入れ替わらない)。
+- 1 行の JSON で頼み、1 行で受ける(`{:line, …}`)。2000 人の部屋の大きな頼み(930KB)で 0.31 秒。
+- 時間の上限を決め、超えたら Port を止めて起動しなおす。その頼みは**落ちる側**(イベントは入れない、状態は変えない)に倒す。
+- sara の側の実行時エラーは、標準エラーに書いて終了コード 1 で止まる。Port の終わりを見て起動しなおし、同じく落ちる側に倒す。
+- 頼みの大きさは、入口(Transport)の上限で抑える。JSON の深さは pn_io が 512 で止める。数は整数だけ(Matrix の canonical JSON も整数だけなので合う)。
+
+### 3.3 sara の実行ファイルを、どう作るか
+
+- sara2c は OCaml(cotta)。gateway の image は `elixir:1.20-alpine` で、OCaml はない。
+- 推し: **sara2c が出した C を、リポジトリに置く**(`sara/matrix/runtime/gen/serve.c`、生成物と書いておく)。image の build では C だけを cc でコンパイルする。
+  CI で sara2c をもう一度走らせ、置いてある C と同じかを確かめる(違えば落とす)。
+- もう一つの道: Dockerfile に OCaml の build 段を足して、そこで sara2c を走らせる。image の build が重くなり、cotta と saralib-std の版を image の側でも固定する手間が増える。
+
+## 4. 段階
+
+[`MATRIX_TACCHAKA_PLAN.ja.md`](MATRIX_TACCHAKA_PLAN.ja.md) §4 の段に、Polyjuice と sara の作業を当てたもの。
+
+| 段 | Polyjuice で入れるもの | sara で入れるもの | 終わりの目印 |
+| --- | --- | --- | --- |
+| **0. 下ごしらえ** | `polyjuice_util` を git 固定で依存に。Elixir 1.20 / OTP 28 で `--warnings-as-errors` が通るかを最初に確かめる。`polyjuice_server` の Plug と protocol を写す(HTTP なし) | sara2c の C を置き、image の中で cc でコンパイルする道を作る。CI で C が古くないかを見る | アドオン `:matrix` が空のまま起動し、`/_matrix/*` が全部「未実装」のエラーで答える |
+| **1. 名乗る** | サーバー鍵(ed25519、`Polyjuice.Util.Ed25519`)、`/_matrix/key/v2/server`、`/_matrix/federation/v1/version`、well-known | — | 連合テスター(federationtester)で鍵と版が見える |
+| **2. 連合なしのルーム** | `authorized?/5` を `Matrix.Rules` の主に。ハッシュ、redaction、`parse_*`。クライアント API(作成、参加、送信、`/sync`、`/messages`、redaction) | `check` の頼みを足し、`Rules.Sara` を**影**で動かす | sukhi の人どうしが Element で話せる。影の食い違いが、一定の期間ゼロ |
+| **3. 連合** | X-Matrix の確かめ(写し)、サーバー探しと連合クライアント(書き直し)、`Matrix.Pdu.verify/2` | `Rules.Sara` を**主**に、polyjuice_util を影に。`/send` の 3 つの確かめと soft-fail、`make_join`/`send_join` の後の状態解決 | 他のサーバーのルームに入れる。Complement の連合のテストのうち、決めた一組が通る |
+| **4. Pull-federation** | — | — | 保持窓の外を捨て、`/backfill` で取りに行く(Polyjuice には部品がない。`Matrix.Pdu.verify/2` を同じく通す) |
+| **5. 仕上げ** | `DeviceKey`・`SendToDevice`・`KeyBackup` の protocol(写し) | — | E2EE のルームで話せる |
+
+- 第 0 段は、**一つの PR に収まる大きさ**にする。中身は「依存を足す」「写したものを置く」「空のアドオン」「C のコンパイル」だけで、動くものは何も変わらない。
+- 第 2 段の終わりで、TACCHAKA_PLAN の Q5 のとおり一度止まり、第 3 段に進むかを決め直す。
+
+## 5. テスト
+
+- **sara の試し**(`sara/matrix/tests/`、16 本)は、そのまま CI で走らせる。stage0(isara)と sara2c の実行ファイルの両方で同じ答えになることも見る。
+- **同じ入力で、二つの実装を比べる試し。** sara の試しのイベント列を Elixir の試しにも流し、`Rules.Polyjuice.check` と `Rules.Sara.check` が同じ答えになるかを見る。
+  食い違いの一覧を、試しの中に「知っている違い」として書き、減らしていく。
+- **状態解決は、他の実装と突き合わせる。** Synapse と gomatrixserverlib の状態解決の試しの入力を、`resolve` の頼みの形に写して流す。どの試しを写したかを残す。
+- **Complement** は第 3 段から。全部ではなく、通すものを決めて一覧にし、増やしていく。
+- Port の試し: 起動しなおし、時間切れ、壊れた行、大きな頼み。どれも「落ちる側」に倒れることを見る。
+
+## 6. 決めたいこと
+
+**Q1. 「入ってよいか」の主を、最後にどちらにするか。**
+- 推し: **第 3 段から sara。** 状態解決が sara にあり、認可を同じ場所に寄せれば一か所になる。
+- もう一つの道: polyjuice_util を主のままにし、状態解決を Elixir で書きなおして、中の認可に `authorized?/5` を使う。sara はその影(答え合わせ)に回る。
+  polyjuice_util の認可は長く使われてきた分、細かいところ(値の型、「書いていない」と「既定」)が合っている。その代わり、sara で書いた状態解決を Elixir にもう一度書くことになる。
+
+**Q2. `polyjuice_util` のどのコミットに固定するか。**
+- 推し: いまの `2029730`。上げるときは、`authorized?/5` の影の食い違いが増えないことを確かめてから。
+
+**Q3. sara2c の C をリポジトリに置くか(§3.3)。**
+- 推し: 置く。image に OCaml を入れずに済み、何がコンパイルされたかが diff で見える。
+
+**Q4. room version 1 のルームをどうするか。**
+- 推し: 第 3 段では入らない(「対応していない room version」と答える)。状態解決 v1 は、要る声が出てから。
+
+**Q5. `drops`(作者のフォーク、git 固定)を受け入れるか。**
+- polyjuice_util が型の定義に使っている。外すと polyjuice_util を写すことになる。推し: 受け入れる。固定のコミットを mix.lock で見張る。
+
+## 7. 危ないところ
+
+- **二つの実装の食い違いは、権限の抜け穴になりうる。** 影の記録は、第 3 段で主を替えたあとも消さない。
+- **sara の実行ファイルが落ちると、そのルームの新しいイベントは入らない。** 落ちる側に倒すのは正しいが、続けば連合が止まる。起動しなおしの回数を Prometheus で見る。
+- **`polyjuice_server` の写しは、自分たちで持つことになる。** 上流が変わっても追いかけない。追いかけるなら、写したコミットと差分を見て、手で入れる。
+- **Elixir 1.20 / OTP 28 で polyjuice_util がそのまま通るかは、まだ確かめていない。** 第 0 段の最初の仕事にする。
+
+## 出典
+
+- polyjuice_util: https://gitlab.com/polyjuice/polyjuice_util (読んだのは `2029730`、2026-10-15)
+- polyjuice_server: https://gitlab.com/polyjuice/polyjuice_server (読んだのは `a6b2b88`、2026-07-04)
+- sara の状態解決と runtime: [`sara/matrix/README.md`](../sara/matrix/README.md)
+- 主と影の形: [`native-seams.md`](native-seams.md)
