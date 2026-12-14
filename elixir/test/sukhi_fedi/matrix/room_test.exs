@@ -18,7 +18,9 @@ defmodule SukhiFedi.Matrix.RoomTest do
     :ok
   end
 
-  defp signer, do: {"sukhi.social", SigningKey.from_base64("YJDBA9Xnr2sVqXD9Vj7XVUnmFZcZrlw8Md7kMW+3XA1", "1")}
+  defp signer do
+    fn -> {"sukhi.social", SigningKey.from_base64("YJDBA9Xnr2sVqXD9Vj7XVUnmFZcZrlw8Md7kMW+3XA1", "1")} end
+  end
 
   defp create!(opts) do
     {:ok, room_id} = Room.create(@alice, Keyword.put(opts, :signer, signer()))

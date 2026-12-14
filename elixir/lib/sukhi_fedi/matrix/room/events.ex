@@ -15,8 +15,12 @@ defmodule SukhiFedi.Matrix.Room.Events do
   alias Polyjuice.Util.RoomVersion
   alias SukhiFedi.Matrix.{Pdu, Rules}
 
-  @typedoc "The server name and the key its events are signed with."
-  @type signer :: {String.t(), Polyjuice.Util.SigningKey.t()}
+  @typedoc """
+  Gives the server name and the key its events are signed with. A function,
+  so the key is fetched where it is used and never travels in a message
+  (a crash report shows a process's last message).
+  """
+  @type signer :: (-> {String.t(), Polyjuice.Util.SigningKey.t()})
 
   @type state :: Rules.state()
 
@@ -39,7 +43,9 @@ defmodule SukhiFedi.Matrix.Room.Events do
   """
   @spec create(String.t(), String.t(), map(), signer(), integer(), String.t()) ::
           {:ok, String.t(), Pdu.event()} | {:error, :forbidden | :unsealable}
-  def create(version, creator, content, {server, _key} = signer, now, localpart) do
+  def create(version, creator, content, signer, now, localpart) do
+    {server, _key} = signer.()
+
     content = Map.put(content, "room_version", version)
     # before room version 11 the create event names its creator in its content
     content = if version in ~w(11 12), do: content, else: Map.put(content, "creator", creator)
@@ -149,7 +155,7 @@ defmodule SukhiFedi.Matrix.Room.Events do
 
   def may_redact?(version, sender, _target, state) do
     module = RoomVersion.safe_module_for_room_ver(version)
-    RoomVersion.has_power?(module, sender, "redact", false, state)
+    RoomVersion.Authorization.has_power?(module, sender, "redact", false, state)
   end
 
   @doc "What is kept of `pdu` once `redaction` took it out, under the room's version."
@@ -165,7 +171,9 @@ defmodule SukhiFedi.Matrix.Room.Events do
   def redacts(%{"redacts" => id}) when is_binary(id), do: id
   def redacts(_pdu), do: nil
 
-  defp seal(version, fields, {server, key}) do
+  defp seal(version, fields, signer) do
+    {server, key} = signer.()
+
     case Pdu.seal(version, fields, server, key) do
       {:ok, pdu} -> {:ok, pdu}
       :error -> {:error, :unsealable}

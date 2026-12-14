@@ -30,8 +30,8 @@ defmodule SukhiFedi.Matrix.Room do
     ]
   end
 
-  @doc "This server's name and signing key."
-  @spec signer() :: Events.signer()
+  @doc "This server's name and signing key (what signs unless a test gives another)."
+  @spec signer() :: {String.t(), Polyjuice.Util.SigningKey.t()}
   def signer, do: {Matrix.server_name(), ServerKeys.signing_key()}
 
   @doc """
@@ -43,7 +43,7 @@ defmodule SukhiFedi.Matrix.Room do
           {:ok, String.t()} | {:error, :unsupported_version | :forbidden | :unsealable | term()}
   def create(creator, opts \\ []) do
     version = Keyword.get(opts, :version, Events.default_version())
-    signer = Keyword.get_lazy(opts, :signer, &signer/0)
+    signer = Keyword.get(opts, :signer, &signer/0)
     now = System.system_time(:millisecond)
 
     with true <- version in Events.versions() || {:error, :unsupported_version},
@@ -134,10 +134,9 @@ defmodule SukhiFedi.Matrix.Room do
   `state_key` for state. A redaction (`m.room.redaction`, naming the event in
   `content.redacts`) also takes that event's content out, if its sender may.
   """
-  @spec submit(String.t(), map(), Events.signer() | nil) ::
+  @spec submit(String.t(), map(), Events.signer()) ::
           {:ok, String.t()} | {:error, :not_found | :forbidden | :unsealable | term()}
-  def submit(room_id, fields, signer \\ nil) do
-    signer = signer || signer()
+  def submit(room_id, fields, signer \\ &signer/0) do
     call(room_id, {:send, fields, signer, System.system_time(:millisecond)})
   end
 
