@@ -122,6 +122,18 @@ defmodule SukhiFedi.Accounts do
     )
   end
 
+  @doc "The live local accounts with one of these usernames, in one read."
+  @spec by_local_usernames([String.t()]) :: [Account.t()]
+  def by_local_usernames([]), do: []
+
+  def by_local_usernames(usernames) do
+    AccountRepo.all(
+      from(a in Account,
+        where: a.username in ^usernames and is_nil(a.domain) and is_nil(a.deleted_at)
+      )
+    )
+  end
+
   @doc """
   Whether `username` belonged to a local account its owner closed. The actor
   endpoint answers those with `410 Gone` instead of `404`, which is what a

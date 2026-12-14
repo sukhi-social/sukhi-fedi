@@ -39,14 +39,20 @@ defmodule SukhiFedi.AP.Instructions.DMs do
          true <- Extract.same_host?(object["id"], actor_uri),
          author_uri = Extract.extract_uri(object["attributedTo"]) || actor_uri,
          true <- Extract.same_host?(author_uri, actor_uri),
-         %Account{} = sender <- resolve_dm_sender(author_uri) do
+         %Account{} = sender <- resolve_actor(author_uri) do
       conversation_ap_id = conversation_of(object, sender)
 
       # The note belongs to the sender, not the recipient: the sender
       # authors the stored note and joins the conversation so the
       # recipient sees who the DM is from.
-      record_sender_participant(conversation_ap_id, sender)
-      Enum.each(local_recipients, &record_participant(conversation_ap_id, &1))
+      record_participant(conversation_ap_id, sender, false)
+      Enum.each(local_recipients, &record_participant(conversation_ap_id, &1, true))
+
+      # The remote people it is addressed to join too, so their answers
+      # can thread here later (`open_to?/2` lets in only participants).
+      object
+      |> addressed_remote(sender)
+      |> Enum.each(&record_participant(conversation_ap_id, &1, false))
 
       # Idempotent on the note's AP id, so re-delivery doesn't duplicate.
       save_inbound_dm_note(object, sender, conversation_ap_id)
@@ -57,10 +63,45 @@ defmodule SukhiFedi.AP.Instructions.DMs do
 
   def maybe_handle_dm(_), do: :ok
 
+  # The local accounts that exist among the addressees, read once. A
+  # local-looking address with no account behind it is no recipient, so
+  # a letter to nobody here is not a DM.
   defp local_recipients(object) do
     (object["to"] || [])
     |> Extract.normalize_collection()
     |> Enum.filter(&Extract.own_host?/1)
+    |> Enum.map(&Extract.actor_username/1)
+    |> Enum.reject(&is_nil/1)
+    |> Enum.uniq()
+    |> SukhiFedi.Accounts.by_local_usernames()
+  end
+
+  # At most this many remote addressees join with one letter, so a long
+  # `to` cannot make one delivery fetch without end.
+  @addressed_kept 16
+
+  # The remote actors in `to`, other than the sender: known ones in one
+  # read, the rest fetched like the sender was. Collections (Public,
+  # someone's followers) are not people and do not join.
+  defp addressed_remote(object, %Account{actor_uri: sender_uri}) do
+    uris =
+      (object["to"] || [])
+      |> Extract.normalize_collection()
+      |> Enum.reject(fn uri ->
+        Extract.public?(uri) or Extract.own_host?(uri) or uri == sender_uri or
+          String.ends_with?(uri, ["/followers", "/following"])
+      end)
+      |> Enum.uniq()
+      |> Enum.take(@addressed_kept)
+
+    known = SukhiFedi.Accounts.map_by_actor_uris(uris)
+
+    Enum.flat_map(uris, fn uri ->
+      case Map.fetch(known, uri) do
+        {:ok, account} -> [account]
+        :error -> List.wrap(resolve_actor(uri))
+      end
+    end)
   end
 
   # A reply joins its parent's conversation first, so a thread stays
@@ -104,55 +145,33 @@ defmodule SukhiFedi.AP.Instructions.DMs do
 
   defp dm_parent_conversation(_), do: nil
 
-  defp record_participant(conversation_ap_id, actor_uri) when is_binary(conversation_ap_id) do
-    username = Extract.actor_username(actor_uri)
-
-    account =
-      if Extract.own_host?(actor_uri),
-        do: SukhiFedi.Accounts.by_local_username(username),
-        else: nil
-
-    if account do
-      # A received DM marks the local participant unread. Only local
-      # accounts get a row (a remote sender has none); this path is the
-      # remote→local receive, so the row being written is the recipient's.
-      %ConversationParticipant{}
-      |> ConversationParticipant.changeset(%{
-        conversation_ap_id: conversation_ap_id,
-        account_id: account.id,
-        unread: true
-      })
-      |> SukhiFedi.Views.Upsert.put([:conversation_ap_id, :account_id], {:replace, [:unread]})
-    end
-  end
-
-  defp record_participant(_, _), do: :ok
-
-  # The sender authors the DM: `attributedTo`, or the Create's actor. nil
-  # when we can't resolve or ingest them — then nothing is recorded rather
-  # than mis-attributed to the recipient.
-  defp resolve_dm_sender(uri) do
-    case Resolve.resolve_or_ingest_actor(uri) do
-      {:ok, %Account{} = account} -> account
-      _ -> nil
-    end
-  end
-
-  # The sender joins the conversation so it shows in the recipient's
-  # `accounts` ("who is this from"). Their unread flag is irrelevant —
-  # they don't read here — so it stays false.
-  defp record_sender_participant(conversation_ap_id, %Account{id: account_id})
+  # One participant row. A local recipient of a received DM is unread; the
+  # sender and remote addressees just appear in `accounts` (they do not
+  # read here), so theirs stays false.
+  defp record_participant(conversation_ap_id, %Account{id: account_id}, unread)
        when is_binary(conversation_ap_id) do
     %ConversationParticipant{}
     |> ConversationParticipant.changeset(%{
       conversation_ap_id: conversation_ap_id,
       account_id: account_id,
-      unread: false
+      unread: unread
     })
     |> SukhiFedi.Views.Upsert.put([:conversation_ap_id, :account_id], {:replace, [:unread]})
   end
 
-  defp record_sender_participant(_, _), do: :ok
+  defp record_participant(_, _, _), do: :ok
+
+  # The account behind an actor URI, held or fetched. The sender (the
+  # DM's `attributedTo`, or the Create's actor) comes through here, so do
+  # remote addressees. nil when we can't resolve or ingest them — then a
+  # sender records nothing rather than being mis-attributed to the
+  # recipient, and an addressee simply does not join.
+  defp resolve_actor(uri) do
+    case Resolve.resolve_or_ingest_actor(uri) do
+      {:ok, %Account{} = account} -> account
+      _ -> nil
+    end
+  end
 
   # Mirror the inbound DM into `notes`, authored by the sender. Keyed on
   # the note's AP id so threading resolves and re-delivery is a no-op: a

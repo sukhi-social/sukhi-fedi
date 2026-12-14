@@ -512,6 +512,43 @@ defmodule SukhiFedi.Integration.NoteFederationTest do
       assert convo.last_status.id == reply.id
     end
 
+    test "a remote addressee of a group letter can answer in its conversation" do
+      bob = create_account!("bob_dm_group")
+      alice = create_remote_account!("alice_group", "remote.example")
+      carol = create_remote_account!("carol_group", "third.example")
+
+      root_uri = "https://remote.example/notes/dm_group_root"
+      answer_uri = "https://third.example/notes/dm_group_answer"
+
+      :ok =
+        Instructions.execute(
+          dm(alice.actor_uri, alice.actor_uri, root_uri, [local_uri(bob), carol.actor_uri])
+        )
+
+      # Carol was addressed, so she is in the conversation as well.
+      assert %{unread: false} = participant(root_uri, carol.id)
+
+      :ok =
+        Instructions.execute(%{
+          "action" => "save",
+          "object" => %{
+            "type" => "Create",
+            "actor" => carol.actor_uri,
+            "object" => %{
+              "type" => "Note",
+              "id" => answer_uri,
+              "attributedTo" => carol.actor_uri,
+              "content" => "count me in",
+              "to" => [alice.actor_uri, local_uri(bob)],
+              "inReplyTo" => root_uri
+            }
+          }
+        })
+
+      assert Repo.get_by(Note, ap_id: answer_uri).conversation_ap_id == root_uri
+      assert [_one] = Conversations.list(bob.id)
+    end
+
     test "a letter naming a conversation its sender is not in starts its own" do
       bob = create_account!("bob_dm_taken")
       carol = create_account!("carol_dm_taken")
@@ -586,6 +623,22 @@ defmodule SukhiFedi.Integration.NoteFederationTest do
       note_uri = "https://remote.example/notes/dm_spoof_author"
 
       assert :ok = Instructions.execute(dm(alice.actor_uri, carol.actor_uri, note_uri, [local_uri(bob)]))
+
+      assert participants(note_uri) == []
+      assert Repo.get_by(Note, ap_id: note_uri) == nil
+    end
+
+    test "a letter to a local name with no account records no one" do
+      alice = create_remote_account!("alice_noaccount", "remote.example")
+      note_uri = "https://remote.example/notes/dm_noaccount"
+
+      assert :ok =
+               Instructions.execute(
+                 dm(alice.actor_uri, alice.actor_uri, note_uri, [
+                   "https://#{Config.domain!()}/users/nobody_here",
+                   "https://elsewhere.example/users/carol/followers"
+                 ])
+               )
 
       assert participants(note_uri) == []
       assert Repo.get_by(Note, ap_id: note_uri) == nil
