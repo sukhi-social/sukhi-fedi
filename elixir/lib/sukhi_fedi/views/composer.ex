@@ -39,6 +39,10 @@ defmodule SukhiFedi.Views.Scheduled do
   @moduledoc """
   A status to publish later: the create params as they came, when, and the Oban job that will
   publish it. The note's own checks run when the job replays the params.
+
+  `note_id` is the id the note will take, fixed before the first try, so a try that runs again
+  finds the note the last one made instead of making a second. `failed` is why it could not be
+  published, kept so the author sees it (the job does not try again).
   """
   use Ecto.Schema
   use Ecto.Hosi.View
@@ -56,11 +60,13 @@ defmodule SukhiFedi.Views.Scheduled do
     field :params, :map, default: %{}, source: :"scheduled/params"
     field :scheduled_at, :utc_datetime, source: :"scheduled/at"
     field :oban_job_id, :integer, source: :"scheduled/oban-job"
+    field :note_id, Ecto.UUID, source: :"scheduled/note"
+    field :failed, :string, source: :"scheduled/failed"
   end
 
   def changeset(scheduled, attrs) do
     scheduled
-    |> cast(attrs, [:account_id, :params, :scheduled_at, :oban_job_id])
+    |> cast(attrs, [:account_id, :params, :scheduled_at, :oban_job_id, :note_id, :failed])
     |> validate_required([:account_id, :params, :scheduled_at])
     |> SukhiFedi.Views.Ids.put_new_id(:registered_at)
   end
