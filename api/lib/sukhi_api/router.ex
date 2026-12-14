@@ -25,6 +25,16 @@ defmodule SukhiApi.Router do
   (gateway unreachable). On success, the bound account, app, and
   granted scopes are placed on `req[:assigns]` for the handler.
 
+  ### Admin-only routes
+
+  Right after the scope check, `SukhiApi.AdminAuth.check/2` refuses a
+  non-admin account on any route whose scope is an admin scope or whose
+  opts carry `admin: true` (403 `admin_required`). It is the only
+  "is this an admin?" check on this surface; handlers do not repeat it.
+  On those routes the credential is verified afresh (`TokenCache`'s
+  `:fresh`), not taken from the 60-second cache, so an account that was
+  just demoted is refused on its very next admin request.
+
   ### The first-party cookie
 
   With no bearer, the `session_token` cookie (the login cookie the
@@ -47,7 +57,7 @@ defmodule SukhiApi.Router do
 
   require Logger
 
-  alias SukhiApi.{Registry, TokenCache, TokenRateLimit}
+  alias SukhiApi.{AdminAuth, Registry, TokenCache, TokenRateLimit}
 
   @spec handle(map()) :: {:ok, map()}
   def handle(%{} = req) do
@@ -55,27 +65,25 @@ defmodule SukhiApi.Router do
       {:ok, handler, pattern, params, opts} ->
         req = Map.put(req, :path_params, params)
 
-        case authenticate(req, opts) do
-          {:ok, req} ->
-            try do
-              req |> SukhiApi.ApiIds.to_uuids(pattern) |> handler.()
-            rescue
-              e ->
-                Logger.error(
-                  "capability handler crashed: " <>
-                    Exception.format(:error, e, __STACKTRACE__)
-                )
-
-                {:ok, json(500, %{error: Exception.message(e)})}
-            end
-
-          {:error, status, body} ->
-            {:ok, json(status, body)}
+        with {:ok, req} <- authenticate(req, opts),
+             :ok <- AdminAuth.check(req, opts) do
+          run(handler, req, pattern)
+        else
+          {:error, status, body} -> {:ok, json(status, body)}
         end
 
       :not_found ->
         {:ok, json(404, %{error: "not_found", path: Map.get(req, :path)})}
     end
+  end
+
+  # Handler crashes become a 500 so the gateway never sees a `:badrpc`.
+  defp run(handler, req, pattern) do
+    req |> SukhiApi.ApiIds.to_uuids(pattern) |> handler.()
+  rescue
+    e ->
+      Logger.error("capability handler crashed: " <> Exception.format(:error, e, __STACKTRACE__))
+      {:ok, json(500, %{error: Exception.message(e)})}
   end
 
   defp find_route(req) do
@@ -124,10 +132,10 @@ defmodule SukhiApi.Router do
         # token that is sent but does not verify is still a 401 —
         # silently downgrading a logged-in caller to anonymous would
         # 404 their own posts.
-        verify_and_attach(req, token, required_scope)
+        verify_and_attach(req, token, required_scope, freshness(opts))
 
       {:cookie, token} ->
-        cookie_attach(req, token, required_scope)
+        cookie_attach(req, token, required_scope, freshness(opts))
 
       :cookie_without_header when is_nil(required_scope) ->
         {:ok, req}
@@ -162,9 +170,14 @@ defmodule SukhiApi.Router do
     end
   end
 
-  defp cookie_attach(req, token, required_scope) do
+  # Admin-only routes never trust a cached is_admin (see the moduledoc).
+  defp freshness(opts) do
+    if AdminAuth.admin_only?(opts), do: :fresh, else: TokenCache.default_ttl_ms()
+  end
+
+  defp cookie_attach(req, token, required_scope, ttl) do
     with :ok <- charge_rate_limit(token),
-         {:ok, account} <- TokenCache.session(token),
+         {:ok, account} <- TokenCache.session(token, ttl),
          :ok <- check_scope(required_scope, @cookie_scopes) do
       assigns =
         req
@@ -234,9 +247,9 @@ defmodule SukhiApi.Router do
   # Verify the bearer token and put `current_account` / `current_app` /
   # `scopes` on assigns. `required_scope` is nil on public routes — a
   # valid token then carries no scope requirement (`check_scope/2`).
-  defp verify_and_attach(req, token, required_scope) do
+  defp verify_and_attach(req, token, required_scope, ttl) do
     with :ok <- charge_rate_limit(token),
-         {:ok, %{scopes: granted} = ctx} <- TokenCache.verify(token),
+         {:ok, %{scopes: granted} = ctx} <- TokenCache.verify(token, ttl),
          :ok <- check_scope(required_scope, granted) do
       assigns =
         req

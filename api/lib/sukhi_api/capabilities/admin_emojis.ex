@@ -3,7 +3,7 @@ defmodule SukhiApi.Capabilities.AdminEmojis do
   @moduledoc """
   Bulk custom-emoji import for admins — `/api/admin/emojis`, not
   Mastodon-compatible. Same gates as the rest of `/api/admin/*`: an OAuth
-  bearer with `admin:write` (router) and `is_admin` (`AdminAuth`).
+  bearer with `admin:write` and `is_admin`, both checked by the router.
 
       POST /api/admin/emojis
       {"emojis": [{"shortcode": "blobcat", "image_url": "https://…/blobcat.png",
@@ -29,7 +29,7 @@ defmodule SukhiApi.Capabilities.AdminEmojis do
 
   use SukhiApi.Capability, addon: :mastodon_api
 
-  alias SukhiApi.{AdminAuth, GatewayRpc}
+  alias SukhiApi.GatewayRpc
 
   # Mirrors SukhiFedi.CustomEmojis @max_import, for the error message only —
   # the gateway is what enforces it.
@@ -41,8 +41,9 @@ defmodule SukhiApi.Capabilities.AdminEmojis do
   end
 
   def import_emojis(req) do
-    with {:ok, admin} <- AdminAuth.require_admin(req),
-         {:ok, items, dry_run?} <- parse(req) do
+    admin = req.assigns.current_account
+
+    with {:ok, items, dry_run?} <- parse(req) do
       case GatewayRpc.run(SukhiFedi.CustomEmojis, :import_many, [items, admin.id, [dry_run: dry_run?]]) do
         {:ok, summary} -> ok(200, render(summary))
         {:error, :empty} -> ok(400, %{error: "emojis_empty"})
@@ -50,7 +51,6 @@ defmodule SukhiApi.Capabilities.AdminEmojis do
         other -> rpc_error(other)
       end
     else
-      {:error, :forbidden} -> ok(403, %{error: "admin_required"})
       {:error, :emojis_required} -> ok(400, %{error: "emojis_required"})
     end
   end

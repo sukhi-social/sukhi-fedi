@@ -159,6 +159,10 @@ defmodule SukhiFedi.Addons.Moderation do
     end
   end
 
+  @doc "Reports no admin has resolved yet, as a query (`SukhiFedi.Today`)."
+  @spec open_reports_query() :: Ecto.Query.t()
+  def open_reports_query, do: from(r in Report, where: r.status == "open")
+
   @doc """
   List reports filtered by status with offset pagination. Returns
   `{:ok, {reports, total}}`. Each report comes with `account`

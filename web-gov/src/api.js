@@ -2,8 +2,10 @@
 // gateway の口(/api/v1/join/info と /api/admin/join_applications*)への、ちいさな道具。
 // トークンは、このタブの sessionStorage にだけ置く(閉じれば消える。localStorage には置かない)。
 
+import { config } from './config.js';
+
 const KEY = 'gov.token';
-const base = () => (import.meta.env?.VITE_API_BASE ?? '').replace(/\/$/, '');
+const base = () => config().apiBase;
 
 export const token = {
   get() {
