@@ -166,6 +166,23 @@ Matrix.Room ──► Matrix.Rules.check/3, resolve/3 ──► 主 (答えを�
 
 **まだのもの:** 鍵の入れ替え。連合テスター(federationtester)で見るのは、sukhi.social で addon を入れてから。
 
+### 4.3 第 2 段で進めていること(2026-12-14 から)
+
+区切りごとに積む。2a(判断の入口)、2b(イベントの組み立て: ハッシュ、event_id、署名)、2c(ルームとイベントの保存)、2d(ルームごとのプロセス)、2e(クライアント API とログイン)。
+
+**2a 判断の入口(済み):**
+
+- `SukhiFedi.Matrix.Rules.check(event, state)` が「入ってよいか」の一か所。`SukhiFedi.Backend` の seam `:matrix_rules` を通す。
+  主は `Rules.Polyjuice`(`authorized?/5`)。room version は create イベントから読み、1 と知らない版は規則の前に断る(§6 Q4)。
+- `auth_events` は両方とも渡さない(`nil`)。イベントが正しい auth_events を挙げているかは入口の仕事で、sara の `wire.sara` と同じ分け方にした。
+- sara に `check` の頼みを足した(`{"check": PDU, "auth": [PDU…]}` → `{"allowed":true,"event_id":…}` か `{"rejected":理由}`)。
+- `Rules.Sara` は sara の実行ファイルを Port で持つ GenServer。頼みは一つずつで、答えを待ってから次を読む。2 秒を超えたら Port を止め、次の頼みで起動しなおす。どちらも「入れない」側。
+  `MATRIX_SARA_BIN` があるときだけ動き、そのときは影になる(食い違いをログに書き、答えは使わない)。
+- §3.2 の「ルームで振り分ける、いくつかの Port」は、まだ一つ。第 2 段の送り手はこのサーバーの人だけなので足りる。影は主と同じ流れで呼ばれるので、遅いと最大 2 秒イベントが遅れる。
+- 試し: room version 11 と 12 で、create、参加者のメッセージ、参加していない人のメッセージ、公開と招待制への参加、力の足りない状態イベント、作った人の状態イベント。polyjuice_util と sara が同じ答えになるかを、C コンパイラがあるところで(CI も)確かめる。
+
+**まだのもの:** image の中での sara のコンパイル(Dockerfile)。2b から 2e。
+
 ## 5. テスト
 
 - **sara の試し**(`sara/matrix/tests/`、16 本)は、そのまま CI で走らせる。stage0(isara)と sara2c の実行ファイルの両方で同じ答えになることも見る。

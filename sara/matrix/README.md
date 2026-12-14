@@ -85,7 +85,14 @@ COTTA=../cotta SARALIB_STD=../saralib-std sh sara/matrix/runtime/check-gen.sh   
 → {"events": [PDU, …], "states": [[["m.room.member", "@bob", "$ev"], …], …]}
 ← {"state": [[type, state_key, event_id], …], "rejected": [[event_id, 理由], …]}
 ← {"error": "理由"}   (JSON として読めない、PDU に event_id・type・sender がない、など)
+
+→ {"check": PDU, "auth": [PDU, …]}      一つのイベントを、auth に並べた状態に照らして確かめる
+← {"allowed": true, "event_id": "$ev"}  か  {"rejected": "理由"}
 ```
+
+- `check` は、状態解決と同じ規則(`matrix.auth` の `tryAuthorize`)を通します。`auth` には、照らす状態のイベント
+  (create、power_levels、join_rules、送り手の membership など)を並べます。room version 12 でも create を入れます。
+  Elixir の側では、`polyjuice_util` の答えと突き合わせる「影」に使います(docs/MATRIX_POLYJUICE_PLAN.ja.md §3)
 
 - PDU には、呼ぶ側が `event_id` を足します(room version 3 からは参照ハッシュから作る)。第三者の招きの membership には、
   `signed` の署名を確かめられた公開鍵を `verified_keys` として足します。署名とハッシュは、呼ぶ側で確かめておきます

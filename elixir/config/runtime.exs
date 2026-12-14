@@ -20,6 +20,20 @@ config :sukhi_fedi,
        :matrix_configured,
        SukhiShared.InstanceConfig.addon_enabled?(instance_config, "matrix")
 
+# The Matrix room rules written in sara (sara/matrix/runtime, built with cc.sh).
+# Set, the binary runs as a shadow of polyjuice_util's rules: asked the same
+# question, its disagreements logged, its answer not used (Matrix.Rules).
+# Only where the matrix addon is on: nothing else asks the rules.
+case {SukhiShared.InstanceConfig.addon_enabled?(instance_config, "matrix"),
+      System.get_env("MATRIX_SARA_BIN")} do
+  {true, bin} when is_binary(bin) and bin != "" ->
+    config :sukhi_fedi, :matrix_sara_bin, bin
+    config :sukhi_fedi, :shadow_backends, matrix_rules: SukhiFedi.Matrix.Rules.Sara
+
+  _ ->
+    :ok
+end
+
 config :sukhi_fedi,
        :unauthenticated_redirect,
        SukhiShared.InstanceConfig.unauthenticated_redirect(instance_config)

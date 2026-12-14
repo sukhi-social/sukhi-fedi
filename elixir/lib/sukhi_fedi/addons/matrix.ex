@@ -5,14 +5,19 @@ defmodule SukhiFedi.Addons.Matrix do
   parts with the room rules written in sara (docs/MATRIX_TACCHAKA_PLAN.ja.md for
   what and why, docs/MATRIX_POLYJUICE_PLAN.ja.md for how and in which order).
 
-  Stage 0 — nothing is served yet. What exists:
+  What is served, stage by stage (`SukhiFedi.Matrix.Plug` lists the paths):
 
-    * the door: every `/_matrix/*` request reaches `SukhiFedi.Matrix.Plug`,
-      which answers what the spec says for an endpoint a server does not
-      implement (404 `M_UNRECOGNIZED`);
-    * the parts: `polyjuice_util` (canonical JSON, ed25519, hashes, redaction,
-      the auth rules of room versions 1–12) is a dependency;
-    * the rules: sara/matrix, compiled to C (sara/matrix/runtime/gen/serve.c).
+    * stage 1 — being known to other servers: the server's signing keys
+      (`SukhiFedi.Matrix.ServerKeys`), the federation version, and the
+      well-known files. The server name is `DOMAIN` (`SukhiFedi.Matrix`).
+    * stage 2 (under way) — rooms among this server's own users. "May this
+      event enter?" is answered in one place, `SukhiFedi.Matrix.Rules`.
+
+  Every other `/_matrix/*` path gets what the spec says for an endpoint a
+  server does not implement (404 `M_UNRECOGNIZED`).
+
+  Runs the sara rules as a shadow (`SukhiFedi.Matrix.Rules.Sara`) when
+  `MATRIX_SARA_BIN` names the binary.
 
   Off unless `/etc/sukhi/instance.json` says `"addons": {"matrix": true}`
   (`SukhiFedi.Addon.Registry`): `ENABLED_ADDONS=all` does not turn it on, because
@@ -20,4 +25,9 @@ defmodule SukhiFedi.Addons.Matrix do
   """
 
   use SukhiFedi.Addon, id: :matrix
+
+  @impl true
+  def supervision_children do
+    if SukhiFedi.Matrix.Rules.Sara.bin(), do: [SukhiFedi.Matrix.Rules.Sara], else: []
+  end
 end

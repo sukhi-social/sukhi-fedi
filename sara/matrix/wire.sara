@@ -1,7 +1,10 @@
 (* SPDX-License-Identifier: AGPL-3.0-or-later *)
-(* matrix.wire: Matrix の JSON と、状態解決の値のあいだ。
-   頼み: {"events": [PDU, …], "states": [[[type, state_key, event_id], …], …]}
-   答え: {"state": [[type, state_key, event_id], …], "rejected": [[event_id, 理由], …]}。読めなければ {"error": 理由}
+(* matrix.wire: Matrix の JSON と、状態解決の値のあいだ。頼みは 2 種類。
+   状態解決 — 頼み: {"events": [PDU, …], "states": [[[type, state_key, event_id], …], …]}
+              答え: {"state": [[type, state_key, event_id], …], "rejected": [[event_id, 理由], …]}
+   一つの確かめ — 頼み: {"check": PDU, "auth": [PDU, …]}(auth は、照らす状態のイベント。v12 では create も入れる)
+              答え: {"allowed": true, "event_id": ID} か {"rejected": 理由}
+   読めなければ {"error": 理由}
    PDU には、呼ぶ側が 2 つ足す: "event_id"(room version 3 からは参照ハッシュから作る)と、
    第三者の招きなら "verified_keys"(signed の署名を確かめられた公開鍵)。署名とハッシュは、呼ぶ側が確かめておく *)
 use std.str;
@@ -119,12 +122,38 @@ failJson := _ -> r |-> <("error" | r -> jstr)> -> Json.JObj;
 listOf : Str => Json => Json*;
 listOf k := _ -> field k? -> { Up(v) |-> v -> items ; Down |-> <> };
 
-(* 頼みを読んで、状態を解く。room version は create の content から *)
-respond : Json => Json;
-respond := _ -> q |-> q -> listOf "events" -> throughAll (evOf?)? -> {
+(* 状態を解く。room version は create の content から *)
+resolveJson : Json => Json;
+resolveJson := _ -> q |-> q -> listOf "events" -> throughAll (evOf?)? -> {
   Down(r) |-> r -> failJson ;
   Up(store) |-> q -> listOf "states" -> throughAll (stateOf?)? -> {
     Down(r) |-> r -> failJson ;
     Up(states) |-> states -> resolve store tryAuthorize -> outcomeJson
   }
+};
+
+(* 一つのイベントを、auth に並べた状態に照らして確かめる。状態解決と同じ tryAuthorize を通す *)
+verdictJson : (u'Ev +| d'Str) => Json;
+verdictJson := _ -> {
+  Up(e) |-> <("allowed" | () -> Json.JTrue), ("event_id" | e.1 -> jstr)> -> Json.JObj ;
+  Down(r) |-> <("rejected" | r -> jstr)> -> Json.JObj
+};
+
+checkAgainst : Ev => Ev* => Json;
+checkAgainst e := _ -> auth |-> e -> tryAuthorize (auth -> map authEntry) -> verdictJson;
+
+checkJson : Json => Json => Json;
+checkJson q := _ -> p |-> p -> evOf? -> {
+  Down(r) |-> r -> failJson ;
+  Up(e) |-> q -> listOf "auth" -> throughAll (evOf?)? -> {
+    Down(r) |-> r -> failJson ;
+    Up(auth) |-> auth -> checkAgainst e
+  }
+};
+
+(* 頼みを読んで答える。"check" があれば一つの確かめ、なければ状態解決 *)
+respond : Json => Json;
+respond := _ -> q |-> q -> field "check"? -> {
+  Up(p) |-> p -> checkJson q ;
+  Down |-> q -> resolveJson
 };

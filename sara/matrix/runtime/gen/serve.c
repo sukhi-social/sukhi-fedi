@@ -885,6 +885,9 @@ static pn_val k6000;
 static pn_val k6010;
 static pn_val k6025;
 static pn_val k6064;
+static pn_val k6095;
+static pn_val k6141;
+static pn_val k6167;
 static pn_val g0; /* map */
 static pn_val g1; /* std'append */
 static pn_val g2; /* fold_left */
@@ -1092,8 +1095,12 @@ static pn_val g203; /* pairJson */
 static pn_val g204; /* outcomeJson */
 static pn_val g205; /* failJson */
 static pn_val g206; /* listOf */
-static pn_val g207; /* respond */
-static pn_val g208; /* main */
+static pn_val g207; /* resolveJson */
+static pn_val g208; /* verdictJson */
+static pn_val g209; /* checkAgainst */
+static pn_val g210; /* checkJson */
+static pn_val g211; /* respond */
+static pn_val g212; /* main */
 
 /* ---- 宣言した和の構成子の番号 ---- */
 enum PN_AUTOGEN_TREE_TIP_TREE_NODE : uint32_t { PN_TREE_TIP = 1, PN_TREE_NODE = 2 };
@@ -1504,6 +1511,12 @@ static pn_val fn6023([[maybe_unused]] pn_obj *clo, pn_val a6024);
 static pn_val fn6035([[maybe_unused]] pn_obj *clo, pn_val a6036);
 static pn_val fn6033([[maybe_unused]] pn_obj *clo, pn_val a6034);
 static pn_val fn6050([[maybe_unused]] pn_obj *clo, pn_val a6051);
+static pn_val fn6090([[maybe_unused]] pn_obj *clo, pn_val a6091);
+static pn_val fn6115([[maybe_unused]] pn_obj *clo, pn_val a6116);
+static pn_val fn6113([[maybe_unused]] pn_obj *clo, pn_val a6114);
+static pn_val fn6132([[maybe_unused]] pn_obj *clo, pn_val a6133);
+static pn_val fn6130([[maybe_unused]] pn_obj *clo, pn_val a6131);
+static pn_val fn6164([[maybe_unused]] pn_obj *clo, pn_val a6165);
 
 static pn_val fn3([[maybe_unused]] pn_obj *clo, pn_val a4) {
   pn_val c5 = pn_take(clo, 0);
@@ -13364,6 +13377,172 @@ static pn_val fn6050([[maybe_unused]] pn_obj *clo, pn_val a6051) {
   unreachable();
 }
 
+static pn_val fn6090([[maybe_unused]] pn_obj *clo, pn_val a6091) {
+  pn_val t6092 = a6091;
+  a6091 = pn_unit;
+  pn_check_sum(t6092, 1);
+  if (上 == pn_tag(t6092)) {
+    pn_val b6094 = pn_dup(pn_payload(t6092));
+    pn_drop(t6092);
+    pn_val t6096 = pn_inject(5, 3, pn_unit);
+    pn_val t6097 = pn_tuple(2, (pn_val[]){ k6095, t6096 });
+    pn_val t6098 = pn_dup(g35);
+    pn_val t6099 = b6094;
+    b6094 = pn_unit;
+    pn_val t6100 = pn_proj(t6099, 1);
+    pn_val t6101 = pn_apply(t6098, t6100);
+    pn_val t6102 = pn_tuple(2, (pn_val[]){ k5883, t6101 });
+    pn_val t6103 = pn_list(2, (pn_val[]){ t6097, t6102 });
+    pn_val t6104 = pn_inject(5, 7, t6103);
+    pn_drop(b6094);
+    pn_drop(a6091);
+    return t6104;
+  } else {
+    pn_val b6105 = pn_dup(pn_payload(t6092));
+    pn_drop(t6092);
+    pn_val t6106 = pn_dup(g35);
+    pn_val t6107 = b6105;
+    b6105 = pn_unit;
+    pn_val t6108 = pn_apply(t6106, t6107);
+    pn_val t6109 = pn_tuple(2, (pn_val[]){ k6010, t6108 });
+    pn_val t6110 = pn_list(1, (pn_val[]){ t6109 });
+    pn_val t6111 = pn_inject(5, 7, t6110);
+    pn_drop(b6105);
+    pn_drop(a6091);
+    return t6111;
+  }
+  unreachable();
+}
+
+static pn_val fn6115([[maybe_unused]] pn_obj *clo, pn_val a6116) {
+  pn_val c6117 = pn_take(clo, 0);
+  pn_val t6118 = pn_dup(g208);
+  pn_val t6119 = pn_dup(g135);
+  pn_val t6120 = pn_dup(g0);
+  pn_val t6121 = pn_dup(g67);
+  pn_val t6122 = pn_apply(t6120, t6121);
+  pn_val t6123 = a6116;
+  a6116 = pn_unit;
+  pn_val t6124 = pn_apply(t6122, t6123);
+  pn_val t6125 = pn_apply(t6119, t6124);
+  pn_val t6126 = c6117;
+  c6117 = pn_unit;
+  pn_val t6127 = pn_apply(t6125, t6126);
+  pn_drop(a6116);
+  pn_drop(c6117);
+  return pn_tailcall(t6118, t6127);
+}
+
+static pn_val fn6113([[maybe_unused]] pn_obj *clo, pn_val a6114) {
+  pn_val t6128 = pn_closure(fn6115, 1, (pn_val[]){ a6114 });
+  a6114 = pn_unit;
+  pn_drop(a6114);
+  return t6128;
+}
+
+static pn_val fn6132([[maybe_unused]] pn_obj *clo, pn_val a6133) {
+  pn_val c6134 = pn_take(clo, 0);
+  pn_val t6135 = pn_dup(g199);
+  pn_val t6136 = a6133;
+  a6133 = pn_unit;
+  pn_val t6137 = pn_apply(t6135, t6136);
+  pn_check_sum(t6137, 1);
+  if (上 == pn_tag(t6137)) {
+    pn_val b6139 = pn_dup(pn_payload(t6137));
+    pn_drop(t6137);
+    pn_val t6140 = pn_dup(g206);
+    pn_val t6142 = pn_apply(t6140, k6141);
+    pn_val t6143 = c6134;
+    c6134 = pn_unit;
+    pn_val t6144 = pn_apply(t6142, t6143);
+    pn_val t6145 = pn_dup(g7);
+    pn_val t6146 = pn_dup(g199);
+    pn_val t6147 = pn_apply(t6145, t6146);
+    pn_val t6148 = t6144;
+    t6144 = pn_unit;
+    pn_val t6149 = pn_apply(t6147, t6148);
+    pn_check_sum(t6149, 1);
+    if (上 == pn_tag(t6149)) {
+      pn_val b6151 = pn_dup(pn_payload(t6149));
+      pn_drop(t6149);
+      pn_val t6152 = pn_dup(g209);
+      pn_val t6153 = b6139;
+      b6139 = pn_unit;
+      pn_val t6154 = pn_apply(t6152, t6153);
+      pn_val t6155 = b6151;
+      b6151 = pn_unit;
+      pn_drop(b6151);
+      pn_drop(t6144);
+      pn_drop(b6139);
+      pn_drop(a6133);
+      pn_drop(c6134);
+      return pn_tailcall(t6154, t6155);
+    } else {
+      pn_val b6156 = pn_dup(pn_payload(t6149));
+      pn_drop(t6149);
+      pn_val t6157 = pn_dup(g205);
+      pn_val t6158 = b6156;
+      b6156 = pn_unit;
+      pn_drop(b6156);
+      pn_drop(t6144);
+      pn_drop(b6139);
+      pn_drop(a6133);
+      pn_drop(c6134);
+      return pn_tailcall(t6157, t6158);
+    }
+    unreachable();
+  } else {
+    pn_val b6159 = pn_dup(pn_payload(t6137));
+    pn_drop(t6137);
+    pn_val t6160 = pn_dup(g205);
+    pn_val t6161 = b6159;
+    b6159 = pn_unit;
+    pn_drop(b6159);
+    pn_drop(a6133);
+    pn_drop(c6134);
+    return pn_tailcall(t6160, t6161);
+  }
+  unreachable();
+}
+
+static pn_val fn6130([[maybe_unused]] pn_obj *clo, pn_val a6131) {
+  pn_val t6162 = pn_closure(fn6132, 1, (pn_val[]){ a6131 });
+  a6131 = pn_unit;
+  pn_drop(a6131);
+  return t6162;
+}
+
+static pn_val fn6164([[maybe_unused]] pn_obj *clo, pn_val a6165) {
+  pn_val t6166 = pn_dup(g21);
+  pn_val t6168 = pn_apply(t6166, k6167);
+  pn_val t6169 = pn_dup(a6165);
+  pn_val t6170 = pn_apply(t6168, t6169);
+  pn_check_sum(t6170, 1);
+  if (上 == pn_tag(t6170)) {
+    pn_val b6172 = pn_dup(pn_payload(t6170));
+    pn_drop(t6170);
+    pn_val t6173 = pn_dup(g210);
+    pn_val t6174 = a6165;
+    a6165 = pn_unit;
+    pn_val t6175 = pn_apply(t6173, t6174);
+    pn_val t6176 = b6172;
+    b6172 = pn_unit;
+    pn_drop(b6172);
+    pn_drop(a6165);
+    return pn_tailcall(t6175, t6176);
+  } else {
+    pn_val b6177 = pn_dup(pn_payload(t6170));
+    pn_drop(t6170);
+    pn_val t6178 = pn_dup(g207);
+    pn_val t6179 = a6165;
+    a6165 = pn_unit;
+    pn_drop(b6177);
+    pn_drop(a6165);
+    return pn_tailcall(t6178, t6179);
+  }
+  unreachable();
+}
+
 static void sara_consts(void) {
   k258 = pn_const_int(INT64_C(1));
   k260 = pn_const_int(INT64_C(0));
@@ -13490,6 +13669,9 @@ static void sara_consts(void) {
   k6010 = pn_const_str("rejected", 8);
   k6025 = pn_const_str("error", 5);
   k6064 = pn_const_str("states", 6);
+  k6095 = pn_const_str("allowed", 7);
+  k6141 = pn_const_str("auth", 4);
+  k6167 = pn_const_str("check", 5);
 }
 
 static void sara_init(void) {
@@ -13908,8 +14090,16 @@ static void sara_init(void) {
   g206 = t6049;
   pn_val t6089 = pn_closure(fn6050, 0, nullptr);
   g207 = t6089;
-  pn_val t6090 = pn_dup(g207);
-  g208 = t6090;
+  pn_val t6112 = pn_closure(fn6090, 0, nullptr);
+  g208 = t6112;
+  pn_val t6129 = pn_closure(fn6113, 0, nullptr);
+  g209 = t6129;
+  pn_val t6163 = pn_closure(fn6130, 0, nullptr);
+  g210 = t6163;
+  pn_val t6180 = pn_closure(fn6164, 0, nullptr);
+  g211 = t6180;
+  pn_val t6181 = pn_dup(g211);
+  g212 = t6181;
 }
 
 static void sara_cleanup(void) {
@@ -14122,6 +14312,10 @@ static void sara_cleanup(void) {
   pn_drop(g206);
   pn_drop(g207);
   pn_drop(g208);
+  pn_drop(g209);
+  pn_drop(g210);
+  pn_drop(g211);
+  pn_drop(g212);
 }
 
 /* ---- 構成子の名前の表(和ごと。0 番目は使わない) ---- */
@@ -14151,7 +14345,7 @@ int main(void) {
   pn_init();
   sara_consts();
   sara_init();
-  pn_io_serve(g208);
+  pn_io_serve(g212);
   sara_cleanup();
   return pn_finish();
 }
