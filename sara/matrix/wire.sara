@@ -1,0 +1,130 @@
+(* SPDX-License-Identifier: AGPL-3.0-or-later *)
+(* matrix.wire: Matrix の JSON と、状態解決の値のあいだ。
+   頼み: {"events": [PDU, …], "states": [[[type, state_key, event_id], …], …]}
+   答え: {"state": [[type, state_key, event_id], …], "rejected": [[event_id, 理由], …]}。読めなければ {"error": 理由}
+   PDU には、呼ぶ側が 2 つ足す: "event_id"(room version 3 からは参照ハッシュから作る)と、
+   第三者の招きなら "verified_keys"(signed の署名を確かめられた公開鍵)。署名とハッシュは、呼ぶ側が確かめておく *)
+use std.str;
+use matrix.json;
+use matrix.event;
+use matrix.auth;
+use matrix.stateres;
+
+(* auth_events と prev_events。v1、v2 は [ID, ハッシュ] の組なので、先頭の ID を取る *)
+idOf? : Json => u'Str +| d'();
+idOf? := _ -> {
+  JStr(s) |-> s -> inU ;
+  JArr(xs) |-> xs -> (:)? -> { Up(h | t) |-> h -> strOf? ; Down |-> () -> inD } ;
+  else |-> () -> inD
+};
+
+idsOf : Str => Json => Str*;
+idsOf k := _ -> field k? -> { Up(v) |-> v -> items -> keep (idOf?) ; Down |-> <> };
+
+mapOr : (u'Json +| d'()) => (Str | Int)*;
+mapOr := _ -> { Up(j) |-> j -> intMap ; Down |-> <> };
+
+(* power_levels。書いていない値は仕様の既定の値 *)
+plOf : Json => Pl;
+plOf := _ -> c |-> ( c -> field "users"? -> mapOr | c -> intOr "users_default" 0 | c -> field "events"? -> mapOr
+                   | c -> intOr "state_default" 50 | c -> intOr "ban" 50 | c -> intOr "kick" 50 | c -> intOr "invite" 0
+                   | c -> intOr "events_default" 0 | c -> intOr "redact" 50 | c -> field "notifications"? -> mapOr );
+
+fedOf : Json => Fed;
+fedOf := _ -> field "m.federate"? -> { Up(v) |-> v -> { JFalse |-> () -> Fed.LocalOnly ; else |-> () -> Fed.Federated } ; Down |-> () -> Fed.Federated };
+
+makeOfJson : Json => Make;
+makeOfJson := _ -> c |-> ( c -> strOr "room_version" "1" | c -> strOr "creator" "" | c -> field "additional_creators"? -> { Up(v) |-> v -> strs ; Down |-> <> } | c -> fedOf );
+
+keyOf? : Json => u'Str +| d'();
+keyOf? := _ -> str "public_key"?;
+
+(* m.room.third_party_invite の公開鍵: public_key と public_keys[].public_key *)
+pubKeys : Json => Str*;
+pubKeys := _ -> c |-> (c -> field "public_keys"? -> { Up(v) |-> v -> items -> keep (keyOf?) ; Down |-> <> }) -> more |->
+  c -> str "public_key"? -> { Up(k) |-> (k | more) -> (:) ; Down |-> more };
+
+signedOf : Json => Json => Signed;
+signedOf pdu := _ -> t |-> t -> field "signed"? -> {
+  Up(s) |-> (s -> strOr "mxid" "" | s -> strOr "token" "" | pdu -> field "verified_keys"? -> { Up(v) |-> v -> strs ; Down |-> <> }) ;
+  Down |-> ("" | "" | <>)
+};
+
+memberOf : Json => Json => Body;
+memberOf pdu := _ -> c |-> (c -> strOr "membership" "") -> m |-> c -> field "third_party_invite"? -> {
+  Up(t) |-> (m | t -> signedOf pdu) -> Body.Member3p ;
+  Down |-> c -> str "join_authorised_via_users_server"? -> {
+    Up(v) |-> (m | v) -> Body.MemberVia ;
+    Down |-> m -> Body.Member
+  }
+};
+
+bodyOf : Str => Json => Json => Body;
+bodyOf kind pdu := _ -> c |-> {
+  (kind = "m.room.create")? -> c -> makeOfJson -> Body.Create ;
+  (kind = "m.room.member")? -> c -> memberOf pdu ;
+  (kind = "m.room.third_party_invite")? -> c -> pubKeys -> Body.Invite3p ;
+  (kind = "m.room.power_levels")? -> c -> plOf -> Body.Power ;
+  (kind = "m.room.join_rules")? -> c -> strOr "join_rule" "" -> Body.Rules ;
+  else -> () -> Body.Plain
+};
+
+content : Json => Json;
+content := _ -> field "content"? -> { Up(c) |-> c ; Down |-> <> -> Json.JObj };
+
+evFrom : Str => Str => Str => Json => Ev;
+evFrom id kind sender := _ -> p |->
+  (id | kind | p -> strOr "state_key" "" | sender | p -> intOr "origin_server_ts" 0 | p -> idsOf "auth_events" | p -> content -> bodyOf kind p | p -> idsOf "prev_events");
+
+(* PDU を Ev に。event_id、type、sender がなければ、理由を返す *)
+evOf? : Json => u'Ev +| d'Str;
+evOf? := _ -> p |-> p -> str "event_id"? -> {
+  Down |-> "event_id のない PDU がある" -> inD ;
+  Up(id) |-> p -> str "type"? -> {
+    Down |-> <"type がない: ", id> -> concat -> inD ;
+    Up(kind) |-> p -> str "sender"? -> {
+      Down |-> <"sender がない: ", id> -> concat -> inD ;
+      Up(sender) |-> p -> evFrom id kind sender -> inU
+    }
+  }
+};
+
+rowOf? : Json => u'(Slot | Str) +| d'Str;
+rowOf? := _ -> r |-> r -> strs -> xs |-> {
+  ((xs -> length) = 3)? -> xs -> (:)? -> {
+    Up(t | r1) |-> r1 -> (:)? -> {
+      Up(k | r2) |-> r2 -> (:)? -> { Up(i | r3) |-> ((t | k) | i) -> inU ; Down |-> "状態の行は [type, state_key, event_id]" -> inD } ;
+      Down |-> "状態の行は [type, state_key, event_id]" -> inD
+    } ;
+    Down |-> "状態の行は [type, state_key, event_id]" -> inD
+  } ;
+  else -> "状態の行は [type, state_key, event_id]" -> inD
+};
+
+stateOf? : Json => u'StateMap +| d'Str;
+stateOf? := _ -> items -> throughAll (rowOf?)?;
+
+rowJson : (Slot | Str) => Json;
+rowJson := _ -> p |-> <(p.1).1, (p.1).2, p.2> -> jstrs;
+
+pairJson : (Str | Str) => Json;
+pairJson := _ -> p |-> <p.1, p.2> -> jstrs;
+
+outcomeJson : Outcome => Json;
+outcomeJson := _ -> o |-> <("state" | o.1 -> map rowJson -> Json.JArr), ("rejected" | o.2 -> map pairJson -> Json.JArr)> -> Json.JObj;
+
+failJson : Str => Json;
+failJson := _ -> r |-> <("error" | r -> jstr)> -> Json.JObj;
+
+listOf : Str => Json => Json*;
+listOf k := _ -> field k? -> { Up(v) |-> v -> items ; Down |-> <> };
+
+(* 頼みを読んで、状態を解く。room version は create の content から *)
+respond : Json => Json;
+respond := _ -> q |-> q -> listOf "events" -> throughAll (evOf?)? -> {
+  Down(r) |-> r -> failJson ;
+  Up(store) |-> q -> listOf "states" -> throughAll (stateOf?)? -> {
+    Down(r) |-> r -> failJson ;
+    Up(states) |-> states -> resolve store tryAuthorize -> outcomeJson
+  }
+};

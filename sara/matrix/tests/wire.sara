@@ -1,0 +1,34 @@
+(* 出力: main = (Up ("I3" | "m.room.member" | "@dan" | "@alice" | 0 | <"C", "TPI"> | Member3p ("invite" | ("@dan" | "tok" | <"k2">)) | <>) | Up ("J" | "m.room.member" | "@dan" | "@dan" | 7 | <> | MemberVia ("join" | "@alice") | <>) | Up ("P" | "m.room.power_levels" | "" | "@alice" | 0 | <> | Power (<("@alice" | 100), ("@bob" | 50)> | 0 | <> | 50 | -1 | 50 | 0 | 0 | 50 | <>) | <>) | Up ("TPI" | "m.room.third_party_invite" | "tok" | "@alice" | 0 | <> | Invite3p <"k1", "k2"> | <>) | Down "sender がない: Z" | Down "event_id のない PDU がある") *)
+(* SPDX-License-Identifier: AGPL-3.0-or-later *)
+(* matrix.wire: PDU の JSON を Ev に読む。v1・v2 の [ID, ハッシュ] の auth_events、文字列の power_levels、
+   第三者の招き(verified_keys は呼ぶ側が足す)、restricted の join、読めない PDU *)
+use matrix.json;
+use matrix.event;
+use matrix.wire;
+
+o : (Str | Json)* => Json;
+o := _ -> ps |-> ps -> Json.JObj;
+
+s : Str => Json;
+s := jstr;
+
+n : Int => Json;
+n := _ -> k |-> k -> Json.JNum;
+
+invite := o <("event_id" | s "I3"), ("type" | s "m.room.member"), ("state_key" | s "@dan"), ("sender" | s "@alice"),
+              ("auth_events" | <<s "C", o <("sha256" | s "x")>> -> Json.JArr, s "TPI"> -> Json.JArr),
+              ("verified_keys" | <"k2"> -> jstrs),
+              ("content" | o <("membership" | s "invite"), ("third_party_invite" | o <("signed" | o <("mxid" | s "@dan"), ("token" | s "tok")>)>)>)>;
+
+via := o <("event_id" | s "J"), ("type" | s "m.room.member"), ("state_key" | s "@dan"), ("sender" | s "@dan"), ("origin_server_ts" | n 7),
+           ("content" | o <("membership" | s "join"), ("join_authorised_via_users_server" | s "@alice")>)>;
+
+pl := o <("event_id" | s "P"), ("type" | s "m.room.power_levels"), ("state_key" | s ""), ("sender" | s "@alice"),
+          ("content" | o <("users" | o <("@alice" | s "100"), ("@bob" | n 50), ("@x" | () -> Json.JNull)>), ("ban" | s "-1")>)>;
+
+pending := o <("event_id" | s "TPI"), ("type" | s "m.room.third_party_invite"), ("state_key" | s "tok"), ("sender" | s "@alice"),
+               ("content" | o <("public_key" | s "k1"), ("public_keys" | <o <("public_key" | s "k2")>> -> Json.JArr)>)>;
+
+bad := o <("event_id" | s "Z"), ("type" | s "m.room.topic")>;
+
+main := (invite -> evOf? | via -> evOf? | pl -> evOf? | pending -> evOf? | bad -> evOf? | <("error" | s "x")> -> o -> evOf?);

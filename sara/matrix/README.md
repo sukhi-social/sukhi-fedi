@@ -12,6 +12,9 @@ Polyjuice には状態解決がないので、Elixir で書く前に、手順を
 | `auth.sara` | 認可の規則 `tryAuthorize`(room version 2〜12 の、状態のイベントにかかわる部分) |
 | `stateres.sara` | 状態解決 v2 / v2.1 の本体 `resolve` |
 | `build.sara` | 例と試しのための、イベントを作る道具と、始まりの部屋 |
+| `json.sara` | JSON の値 `Json` と、読む・作る小道具 |
+| `wire.sara` | Matrix の JSON(PDU と状態)と、状態解決の値のあいだ。`respond : Json => Json` |
+| `runtime/` | sara2c の出力に標準入出力をつなぐ runtime(`pn_io.h`)と、作る `build.sh`・試す `test.sh` |
 | `tests/*.sara` | 1 行目に期待する出力。下の表 |
 
 | 試し | 確かめること |
@@ -26,6 +29,7 @@ Polyjuice には状態解決がないので、Elixir で書く前に、手順を
 | `v12_auth` | v12 の創設者(作った人と `additional_creators`)は力が無限で、power_levels に書けない |
 | `v21` | v2 と v2.1 で答えが変わる例と、conflicted state subgraph |
 | `big_room` | 2000 人の部屋で 1000 人ぶん食い違うときの速さ |
+| `wire` | PDU の JSON を読む(v1・v2 の auth_events、文字列の power_levels、第三者の招き、restricted の join) |
 
 ## 走らせ方
 
@@ -63,6 +67,33 @@ v12 では create が auth_events に入らない(room_id が create を指す)�
 (create、m.federate、v1〜v5 の aliases、membership の join・invite・第三者の招き・leave・ban・knock、power_levels の変え方、
 v12 の創設者、`@` で始まる state_key)。本番で polyjuice_util の規則に差しかえることもできます。状態解決の手順は、規則の中身を知りません。
 
+## 標準入出力で使う(sara2c と runtime)
+
+`runtime/build.sh` は、`runtime/serve.sara`(`main := respond;`)を sara2c で C にし、`pn_io.h` をつないで実行ファイルにします。
+1 行に 1 つの JSON を読み、1 行で答えます。Elixir からは Port で起動して、行ごとにやりとりする想定です。
+
+```sh
+COTTA=../cotta SARALIB_STD=../saralib-std sh sara/matrix/runtime/build.sh   # → runtime/_build/matrix-stateres
+COTTA=../cotta SARALIB_STD=../saralib-std sh sara/matrix/runtime/test.sh    # 試し
+```
+
+頼みと答え:
+
+```
+→ {"events": [PDU, …], "states": [[["m.room.member", "@bob", "$ev"], …], …]}
+← {"state": [[type, state_key, event_id], …], "rejected": [[event_id, 理由], …]}
+← {"error": "理由"}   (JSON として読めない、PDU に event_id・type・sender がない、など)
+```
+
+- PDU には、呼ぶ側が `event_id` を足します(room version 3 からは参照ハッシュから作る)。第三者の招きの membership には、
+  `signed` の署名を確かめられた公開鍵を `verified_keys` として足します。署名とハッシュは、呼ぶ側で確かめておきます
+- 数は整数だけです。room version は create の `content.room_version` で、11 までは v2、12 からは v2.1 で解きます
+- 読めない行には `{"error": …}` を返して、次の行に進みます。sara の側の実行時エラーでは、標準エラーに書いて終了コード 1 で止まるので、呼ぶ側は起動しなおします
+- `pn_io.h` は sara2c の出力の `main` で、値を表示する 3 行を `pn_io_serve(main の値)` に差しかえてつなぎます(`build.sh` の awk)。
+  Json の和は、構成子の名前(`JNull JFalse JTrue JNum JStr JArr JObj`)で探します。`main` は `Json => Json` なら何でもよく、Matrix のことは知りません
+
+2000 人の部屋で 1000 人ぶん食い違う頼み(930KB の JSON)に、読むところから書くところまで 0.31 秒で答えます。
+
 ## 速さ
 
 表と集合を木(`table.sara`)にし、Kahn の並べ方を山に、並べ替えを併合にしました。`big_room` と同じ筋書きを、食い違う人数を変えて測ると:
@@ -74,7 +105,7 @@ v12 の創設者、`@` で始まる state_key)。本番で polyjuice_util の規
 | 1000(2000) | (測れないほど長い) | 2.0 秒 |
 | 2000(4000) | | 4.4 秒 |
 
-stage0(isara、木をたどる解釈系)での値です。人数にほぼ比例して伸びます。
+stage0(isara、木をたどる解釈系)での値です。人数にほぼ比例して伸びます。sara2c で C にすると、1000 人ぶんが 0.24 秒です。
 
 ## 入っていないもの
 
