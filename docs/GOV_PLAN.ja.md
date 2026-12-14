@@ -133,7 +133,7 @@
 | メンテナンスの進み具合 | 走っているものがあるときだけ「◯◯を直しています(6 割)」。終わったら一度だけ「終わりました」 |
 | 人数・停止中・ブロック数 | 「きょうのこと」には出さない。それぞれの棚の頭に、小さく |
 
-生の数字が要る人(運用する人)には、いまの `GET /api/metrics` と、`sukhi` シェルの `status` がある。gov はそれを言い直す所で、並べる所ではない。
+生の数字が要る人(運用する人)には、`GET /api/metrics` がある。ただし `/api/metrics` には WT リレーの数字(`WtRelayTelemetry.snapshot/0`)も pull 連合の統計(`PullFederation.Stats`)も入っておらず、`sukhi` シェルの `status` はまだ無い(`SERVER_SHELL.md`)。いまこの二つを読めるのは `/admin` の頁だけなので、段 2 で `/api/admin/*` に取り出し口を足し、それがそろうまで段 5(`/admin` を閉じる)には進まない。gov はそれを言い直す所で、並べる所ではない。
 
 ## 4. 段階と順番
 
@@ -147,7 +147,8 @@
 
 ### 段 1. 確かめを一か所に(gov を増やす前に)
 
-- `SukhiApi.Router` で、`admin:*` の scope を要る口は、scope と一緒に `is_admin` を確かめる。`current_account` の `is_admin` は `verify_bearer` がもう読んでいるので、追加の DB 読みは無い。
+- `SukhiApi.Router` で、`admin:*` の scope を要る口は、scope と一緒に `is_admin` を確かめる。`current_account` の `is_admin` は `verify_bearer` がもう読んでいる。
+- ただし api ノードは検証の結果を 60 秒キャッシュする(`SukhiApi.TokenCache`)。管理者専用の口ではキャッシュを使わず、毎回 gateway に問い合わせ直す(管理の口は数が少ないので、一往復ぶんの重さは問題にならない)。古い `/admin` も毎回確かめ直している。テストは、管理者として温めたトークンと cookie が、降格の後の次の管理の口で 403 になること。
 - 各ハンドラの `AdminAuth.require_admin/1` を外す。`403 admin_required` の形は同じに保つ(gov の `sayError` がそのまま使える)。
 - 先にテストを書く: admin でない人の `admin:*` トークン(作れないはずだが、DB で is_admin を落とした後に残っているもの)で、すべての `/api/admin/*` が 403 になること。口を一覧から機械的に回す(一つ足し忘れても落ちるように)。
 - 板とボット(write scope + admin)は、この段では触らない。
@@ -159,6 +160,7 @@
 1. 読むだけ: `GET /api/admin/invite_codes`、`relays`、`bubble_instances`、`map_peers`(と、足す候補の `known_hosts` / `known_domains`)、`emojis`。
    様子の口は、`/admin` の数字をそのまま出さず、§3b の形にまとめたものを返す: `GET /api/admin/today`(待っていることの列。件数といちばん古い日時)、`GET /api/admin/reach`(届いていない相手ごとのまとめ)、`GET /api/admin/work`(走っている作業)。言い直し(「いつもと違う」の判定)はサーバー側の一か所に置き、gov は描くだけにする。
    決める画面の文脈: `GET /api/admin/domain_blocks/:domain/impact`(こちらとのつながりの数、その相手についての通報の数)、通報の詳細に過去の通報と処置。
+   生の数字の取り出し口(§3b の最後): `GET /api/admin/pull_federation`(`/admin/pull_federation.json` と同じ `PullFederation.Stats` の JSON。スクリプトの移り先)と、`GET /api/admin/wt_relay`(`WtRelayTelemetry.snapshot/0`)。gov の画面には出さず、運用する人とスクリプトのために置く。
 2. 変える: invite_codes の発行、relays の購読・解除、bubble と map_peers の追加・削除。
 3. `/api/v1/admin/feedback` を `/api/admin/feedback` にも出す(古い道は段 5 で消す)。
 4. お知らせに admin の id を渡し、`admin_audits` に書く(§2 の 5)。`/admin` 側も同じ関数を通るので、両方が一度に直る。
@@ -185,10 +187,12 @@
 
 ### 段 5. `/admin` を閉じる
 
-- 一つのリリースのあいだ、`/admin/*` は gov の同じ画面への 302 にする。
+- 前提: 段 2 の生の数字の取り出し口(`/api/admin/pull_federation`、`/api/admin/wt_relay`)がそろっていること。そろうまで、この段には進まない。
+- 一つのリリースのあいだ、`/admin/*` は gov の同じ画面への 302 にする。ただし `/admin/pull_federation.json` はスクリプトが読む JSON なので、gov への 302 にはしない。このリリースでは今までどおり JSON を返し続け、`/api/admin/pull_federation` へ移るように `docs/PULL_FEDERATION.md` とリリースノートで知らせる(返す JSON は同じ形)。
 - 次のリリースで、`Web.Admin.*`、`priv/admin_templates/`、`forward "/admin"` を消す。`_layout.html.eex` が unpkg から読んでいる htmx も、これで要らなくなる(管理の頁が外のスクリプトを読まなくなる)。
 - `SECRET_KEY_BASE` は消さない(メール認証、二段階認証、翻訳の鍵でも使っている)。`:admin_session_secure` は `Web.Auth.SessionCookie` も読んでいるので、名前だけ `:session_secure` に替える。
 - `/api/v1/admin/feedback` の古い道を消す。
+- `/admin/pull_federation.json` は、次のリリースで `/admin` と一緒に消す(移り先は一つ前のリリースから知らせてある)。
 
 ## 5. 危ないところ
 
