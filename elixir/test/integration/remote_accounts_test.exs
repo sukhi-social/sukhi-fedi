@@ -114,6 +114,20 @@ defmodule SukhiFedi.Integration.RemoteAccountsTest do
     assert a.birthday == nil
   end
 
+  test "a shared inbox the actor stopped declaring is cleared; a degraded doc keeps it" do
+    shared = Map.put(full_actor(), "endpoints", %{"sharedInbox" => "https://remote.example/inbox"})
+
+    {:ok, a} = RemoteAccounts.upsert_from_actor_json(shared)
+    assert a.shared_inbox_url == "https://remote.example/inbox"
+
+    {:ok, a} = RemoteAccounts.upsert_from_actor_json(%{"id" => @uri, "preferredUsername" => "bob"})
+    assert a.shared_inbox_url == "https://remote.example/inbox"
+
+    {:ok, a} = RemoteAccounts.upsert_from_actor_json(full_actor())
+    assert a.shared_inbox_url == nil
+    assert a.inbox_url == "https://remote.example/users/bob/inbox"
+  end
+
   test "a refetch still applies a genuinely-changed field" do
     {:ok, _} = RemoteAccounts.upsert_from_actor_json(full_actor())
 

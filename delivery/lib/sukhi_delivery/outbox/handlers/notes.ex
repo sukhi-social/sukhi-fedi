@@ -51,10 +51,7 @@ defmodule SukhiDelivery.Outbox.Handlers.Notes do
         # 返信は親の書いた人に、本文の @メンションはその人自身に届くように
         # ── これまではフォロワー+リレーだけで、フォローし合っていない
         # 相手には(返信もメンションも)何も届いていなかった。
-        # 親の書いた人は案内人が名指す(`in_reply_to_author_id`)。URL から
-        # の推測は、書いた人がわからないとき(その鍵の無い古い行、写しの
-        # 無い親)だけに残す。
-        reply_inbox = note_author_inbox(p["in_reply_to_ap_id"], p["in_reply_to_author_id"])
+        reply_inbox = reply_inbox_for(p)
 
         mention_inboxes = inboxes_for_actor_uris(p["mention_actor_uris"] || [])
 
@@ -173,6 +170,17 @@ defmodule SukhiDelivery.Outbox.Handlers.Notes do
   @doc false
   def relays_for(%{"visibility" => v}) when v not in [nil, "public"], do: []
   def relays_for(_), do: relay_inboxes()
+
+  # 返信を親の書いた人に届けるのは、宛先に公開が入るときだけ。フォロワー
+  # 限定の返信は `to` がフォロワーだけなので、親の書いた人には @ で名指し
+  # たときにだけ届く(Mastodon と同じ)。親の書いた人は案内人が名指す
+  # (`in_reply_to_author_id`)。URL からの推測は、書いた人がわからない
+  # とき(その鍵の無い古い行、写しの無い親)だけに残す。
+  @doc false
+  def reply_inbox_for(%{"visibility" => v}) when v not in [nil, "public", "unlisted"], do: []
+
+  def reply_inbox_for(p),
+    do: note_author_inbox(p["in_reply_to_ap_id"], p["in_reply_to_author_id"])
 
   defp group_update_inboxes(true, audience), do: List.wrap(inbox_for_actor_uri(audience))
   defp group_update_inboxes(_, _), do: []

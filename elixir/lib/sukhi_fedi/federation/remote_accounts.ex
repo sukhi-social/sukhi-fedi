@@ -76,6 +76,8 @@ defmodule SukhiFedi.Federation.RemoteAccounts do
       # Location and birthday are the person's to take back, so on a complete
       # Person (one that carries its inbox) absence means "cleared" and the
       # mirror drops them; a degraded doc leaves them alone, like the rest.
+      # The shared inbox goes the same way: delivery prefers it to the inbox,
+      # so one the actor stopped declaring must not outlive its document.
       identity = Map.merge(identity, entries(actor_json))
 
       case Accounts.by_actor_uri(actor_uri) do
@@ -258,7 +260,8 @@ defmodule SukhiFedi.Federation.RemoteAccounts do
   defp entries(%{"inbox" => inbox} = actor_json) when is_binary(inbox) do
     %{
       location: text_or_nil(actor_json["vcard:Address"]),
-      birthday: birthday(actor_json["vcard:bday"])
+      birthday: birthday(actor_json["vcard:bday"]),
+      shared_inbox_url: shared_inbox(actor_json)
     }
   end
 
