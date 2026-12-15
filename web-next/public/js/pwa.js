@@ -71,10 +71,14 @@ document.addEventListener(
   async (event) => {
     const form = event.target;
     if (!(form instanceof HTMLFormElement)) return;
-    if (!form.getAttribute("action")?.startsWith("/logout")) return;
+    const action = form.getAttribute("action") ?? "";
+    // アカウントの切り替えも、読んだ頁を持ち越さない(頁の中身は、アカウントごと)。
+    const switching = action.startsWith("/account/switch");
+    if (!action.startsWith("/logout") && !switching) return;
     event.preventDefault();
     try {
-      await tidy();
+      if (switching) await dropPages();
+      else await tidy(new FormData(form).get("all") === "1");
     } catch {
       // 片づけきれなくても、出るのは止めない。
     }
@@ -83,23 +87,61 @@ document.addEventListener(
   true,
 );
 
-async function tidy() {
-  if ("caches" in window) {
-    await Promise.all(
-      ["sukhi-pages", "sukhi-media"].map((name) => caches.delete(name)),
-    );
-  }
+async function dropPages() {
+  if (!("caches" in window)) return;
+  await Promise.all(
+    ["sukhi-pages", "sukhi-media"].map((name) => caches.delete(name)),
+  );
+}
+
+async function tidy(all) {
+  await dropPages();
   if (!("serviceWorker" in navigator)) return;
   const reg = await navigator.serviceWorker.getRegistration();
   const sub = await reg?.pushManager.getSubscription();
   if (!sub) return;
   // 先に郵便局へ(まだ入っているうちに)。この端末の購読のときだけ、gateway から外れる。
-  await fetch("/push/unsubscribe", {
+  // 購読が、残るほかのアカウントのものなら、ブラウザの購読はそのまま(keep)。
+  const res = await fetch("/push/unsubscribe", {
     method: "POST",
-    body: new URLSearchParams({ endpoint: sub.endpoint }),
-  }).catch(() => {});
-  await sub.unsubscribe();
+    body: new URLSearchParams({ endpoint: sub.endpoint, all: all ? "1" : "" }),
+  }).catch(() => null);
+  const answer = res?.ok ? await res.json().catch(() => null) : null;
+  // 答えが分からないときは、ひとりだけ出るなら残す(残る人の知らせを、黙って止めない)。ぜんぶから出るなら外す。
+  if (all || (answer && !answer.keep)) await sub.unsubscribe();
 }
+
+// ── いまの人が替わったとき ──────────────────────────────────────
+// 頁の中身はアカウントごと。ログインが切れて、控えの人に替わったとき(サーバが替える)も、置いた頁を持ち越さない。
+// <main data-me> がその頁の人、ナビの data-me が、この窓が読みこんだときの人。
+const ME_KEY = "sukhi.me";
+function meOf(el) {
+  return el?.getAttribute("data-me") || "";
+}
+{
+  const now = meOf(document.querySelector("main[data-me]"));
+  const last = localStorage.getItem(ME_KEY);
+  if (now && last && now !== last) dropPages().catch(() => {});
+  if (now) localStorage.setItem(ME_KEY, now);
+}
+document.addEventListener("up:fragment:inserted", (event) => {
+  const main = event.target;
+  if (!(main instanceof HTMLElement) || main.tagName !== "MAIN") return;
+  const now = meOf(main);
+  const shown = meOf(document.querySelector(".app-nav"));
+  // Unpoly は <main> だけを差し替えるので、ナビは前の人のまま。頁ごと読みなおす。
+  if (now && shown && now !== shown) dropPages().finally(() => location.reload());
+});
+// <main> の無い断片(「もっと読む」など)の返事も、サーバが X-Sukhi-Me で、いまの人を言う。
+// この窓の人と違えば、差し込まずに、置いた頁を捨てて読みなおす。
+up.on("up:fragment:loaded", (event) => {
+  const now = event.response?.header?.("X-Sukhi-Me");
+  if (now == null) return;
+  const shown = meOf(document.querySelector(".app-nav"));
+  if (!shown || now === shown) return;
+  event.preventDefault();
+  dropPages().finally(() => location.reload());
+});
 
 // ── 知らせ(push)────────────────────────────────────────────────
 // 押しつけない ── 起動時に許可を訊かない。設定で、その人が入れたときだけブラウザに訊く

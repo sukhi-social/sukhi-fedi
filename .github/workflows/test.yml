@@ -10,6 +10,8 @@
 # `push` trigger on main keeps main honest after a merge.
 #
 #   web-next       pnpm test (node --test, a mock gateway; no build step)
+#   web-gov        pnpm test (vitest) and pnpm build: the admin page, one build
+#                  for every server (it reads /config.json when it starts)
 #   maintenance-page  the nginx rules on a real nginx, and the switch script
 #                  (docs/OPS_MAINTENANCE_PAGE.ja.md); web-next's own part is in `web-next`
 #   elixir-unit    make test-shared / -elixir / -api / -delivery (no DB)
@@ -23,6 +25,7 @@ on:
   pull_request:
     paths:
       - "web-next/**"
+      - "web-gov/**"
       - "elixir/**"
       - "api/**"
       - "shared/**"
@@ -40,6 +43,7 @@ on:
       - main
     paths:
       - "web-next/**"
+      - "web-gov/**"
       - "elixir/**"
       - "api/**"
       - "shared/**"
@@ -85,6 +89,33 @@ jobs:
       - run: pnpm install --frozen-lockfile
 
       - run: pnpm test
+
+  # gov.sukhi.social's page. The build is checked too: it is what gets copied to
+  # the box, and a Svelte error shows only there.
+  web-gov:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: web-gov
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: web-gov/pnpm-lock.yaml
+
+      - run: pnpm install --frozen-lockfile
+
+      - run: pnpm test
+
+      - run: pnpm build
 
   # The page nginx answers with while the app is down. Reads web-next/server as it
   # is (Node 24 strips the types), so no install; nginx comes from apt.

@@ -20,20 +20,26 @@ defmodule SukhiFedi.InviteCodes do
 
   import Ecto.Query
 
-  alias SukhiFedi.AccountRepo
+  alias Ecto.Multi
+  alias SukhiFedi.{AccountRepo, Audit}
   alias SukhiFedi.Schema.{Account, InviteCode, InviteCodeUse}
 
   @code_bytes 9
 
   @doc """
-  Mint a code. Options:
+  Mint a code, and write its audit row (`invite_issued`) in the same
+  transaction. Options:
 
     * `:on_behalf_of_id` — attribute the invite to this account (nil = the
       issuer's own name)
     * `:max_uses` — how many people may join on it (>= 1, default 1)
     * `:note`, `:expires_at`
+
+  The audit row names the invite by id, never by its code: the code is what
+  lets someone in, and the audit trail is read by every admin.
   """
-  @spec issue(Account.t() | integer(), keyword()) :: {:ok, InviteCode.t()}
+  @spec issue(Account.t() | String.t(), keyword()) ::
+          {:ok, InviteCode.t()} | {:error, Ecto.Changeset.t()}
   def issue(issued_by, opts \\ [])
   def issue(%Account{id: id}, opts), do: issue(id, opts)
 
@@ -50,18 +56,34 @@ defmodule SukhiFedi.InviteCodes do
       expires_at: opts[:expires_at]
     }
 
-    %InviteCode{}
-    |> Ecto.Changeset.cast(attrs, [
-      :code,
-      :issued_by_id,
-      :on_behalf_of_id,
-      :max_uses,
-      :uses_count,
-      :note,
-      :expires_at
-    ])
-    |> Ecto.Changeset.validate_required([:code, :max_uses])
-    |> AccountRepo.insert()
+    changeset =
+      %InviteCode{}
+      |> Ecto.Changeset.cast(attrs, [
+        :code,
+        :issued_by_id,
+        :on_behalf_of_id,
+        :max_uses,
+        :uses_count,
+        :note,
+        :expires_at
+      ])
+      |> Ecto.Changeset.validate_required([:code, :max_uses])
+
+    Multi.new()
+    |> Multi.insert(:invite, changeset)
+    |> Audit.add_multi(fn %{invite: ic} ->
+      %{
+        action: "invite_issued",
+        admin_account_id: issued_by_id,
+        target_account_id: ic.on_behalf_of_id,
+        metadata: %{invite_id: ic.id, max_uses: ic.max_uses}
+      }
+    end)
+    |> AccountRepo.transaction()
+    |> case do
+      {:ok, %{invite: ic}} -> {:ok, ic}
+      {:error, _step, reason, _so_far} -> {:error, reason}
+    end
   end
 
   @spec list(keyword()) :: [InviteCode.t()]

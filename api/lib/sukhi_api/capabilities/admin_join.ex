@@ -11,14 +11,14 @@ defmodule SukhiApi.Capabilities.AdminJoin do
     * `POST /api/admin/join_applications/:receipt/decline`   — `{reason}`: the gentle answer goes out
 
   Every route needs an `admin:read` / `admin:write` token (the router) and
-  an admin account (`AdminAuth`, per handler), like the rest of
+  an admin account (`SukhiApi.AdminAuth`, in the router), like the rest of
   `/api/admin/*`. The receipt number is the handle: it is what the person
   was given and what the greeter reads aloud.
   """
 
   use SukhiApi.Capability
 
-  alias SukhiApi.{AdminAuth, GatewayRpc}
+  alias SukhiApi.GatewayRpc
   alias SukhiApi.Views.AdminJoin
 
   # A mail goes out inside the answering calls.
@@ -34,32 +34,29 @@ defmodule SukhiApi.Capabilities.AdminJoin do
     ]
   end
 
-  def list(req) do
-    with {:ok, _admin} <- AdminAuth.require_admin(req),
-         {:ok, apps} <- GatewayRpc.run(SukhiFedi.JoinApplications, :list_waiting, []),
+  def list(_req) do
+    with {:ok, apps} <- GatewayRpc.run(SukhiFedi.JoinApplications, :list_waiting, []),
          {:ok, info} <- GatewayRpc.run(SukhiFedi.JoinApplications, :info, []) do
       ok(200, AdminJoin.render_list(apps, info))
     else
-      {:error, :forbidden} -> ok(403, %{error: "admin_required"})
       {:unavailable, why} -> ok(503, GatewayRpc.unavailable_body(why))
       _ -> ok(500, %{error: "internal_error"})
     end
   end
 
   def show(req) do
-    with {:ok, _admin} <- AdminAuth.require_admin(req),
-         {:ok, app} <-
+    with {:ok, app} <-
            GatewayRpc.run(SukhiFedi.JoinApplications, :fetch_waiting, [receipt(req)]) do
       ok(200, AdminJoin.render(app))
     else
-      {:error, :forbidden} -> ok(403, %{error: "admin_required"})
       other -> failure(other)
     end
   end
 
   def welcome(req) do
-    with {:ok, admin} <- AdminAuth.require_admin(req),
-         {:ok, app} <-
+    admin = req.assigns.current_account
+
+    with {:ok, app} <-
            GatewayRpc.run(
              SukhiFedi.JoinApplications,
              :welcome,
@@ -68,14 +65,14 @@ defmodule SukhiApi.Capabilities.AdminJoin do
            ) do
       ok(200, %{receipt: app.receipt, state: "welcomed", entry_valid_days: 14})
     else
-      {:error, :forbidden} -> ok(403, %{error: "admin_required"})
       other -> failure(other)
     end
   end
 
   def decline(req) do
-    with {:ok, admin} <- AdminAuth.require_admin(req),
-         {:ok, :ok} <-
+    admin = req.assigns.current_account
+
+    with {:ok, :ok} <-
            GatewayRpc.run(
              SukhiFedi.JoinApplications,
              :decline,
@@ -84,7 +81,6 @@ defmodule SukhiApi.Capabilities.AdminJoin do
            ) do
       ok(200, %{receipt: receipt(req), state: "declined"})
     else
-      {:error, :forbidden} -> ok(403, %{error: "admin_required"})
       other -> failure(other)
     end
   end

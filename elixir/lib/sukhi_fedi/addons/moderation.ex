@@ -45,11 +45,23 @@ defmodule SukhiFedi.Addons.Moderation do
     )
   end
 
+  @doc """
+  `account_id` blocks `target_id`. Follows between the two go too, both
+  ways (`SukhiFedi.Social.sever/2`); no `Block` activity is sent.
+  Idempotent.
+  """
   def block(account_id, target_id) do
-    %Block{}
-    |> Block.changeset(%{account_id: account_id, target_id: target_id})
-    |> SukhiFedi.Views.Upsert.put([:account_id, :target_id], :nothing)
-    |> SukhiFedi.Views.Upsert.ok()
+    with {:ok, block} <-
+           %Block{}
+           |> Block.changeset(%{account_id: account_id, target_id: target_id})
+           |> SukhiFedi.Views.Upsert.put([:account_id, :target_id], :nothing)
+           |> SukhiFedi.Views.Upsert.ok() do
+      # Not in one transaction with the block: the block is a store record and
+      # an Undo(Follow) goes through the PG outbox (docs/CODE_STYLE.md §9).
+      # Blocking again cuts whatever is left.
+      SukhiFedi.Social.sever(account_id, target_id)
+      {:ok, block}
+    end
   end
 
   def unblock(account_id, target_id) do
@@ -158,6 +170,72 @@ defmodule SukhiFedi.Addons.Moderation do
       %Report{} = report -> {:ok, report |> List.wrap() |> with_names() |> hd()}
     end
   end
+
+  @context_limit 20
+
+  @doc """
+  What an admin wants beside a report before acting on it
+  (`docs/GOV_PLAN.ja.md` §3b, 2): the other reports about the same
+  account, and what admins already did to that account or its server.
+
+      %{
+        reports: %{open: n, total: n, recent: [%{id, status, comment, registered_at}]},
+        actions: [%{action, reason, metadata, created_at, admin_account_id, target_domain}]
+      }
+
+  `recent` and `actions` are the newest #{@context_limit}, newest first. A
+  report whose account is gone has nothing to add: both are empty.
+  """
+  @spec report_context(binary()) :: {:ok, map()} | {:error, :not_found}
+  def report_context(report_id) do
+    case coerce_id(report_id) && Repo.get(Report, coerce_id(report_id)) do
+      nil -> {:error, :not_found}
+      %Report{target_id: nil} -> {:ok, %{reports: %{open: 0, total: 0, recent: []}, actions: []}}
+      %Report{} = report -> {:ok, %{reports: other_reports(report), actions: past_actions(report.target_id)}}
+    end
+  end
+
+  defp other_reports(%Report{id: id, target_id: target_id}) do
+    base = from r in Report, where: r.target_id == ^target_id and r.id != ^id
+
+    recent =
+      base
+      |> order_by([r], desc: r.id)
+      |> limit(@context_limit)
+      |> Repo.all()
+      |> Enum.map(&Map.take(&1, [:id, :status, :comment, :registered_at]))
+
+    %{
+      open: Repo.aggregate(where(base, [r], r.status == "open"), :count, :id),
+      total: Repo.aggregate(base, :count, :id),
+      recent: recent
+    }
+  end
+
+  # What was done to the account, and to its server when it is a remote one
+  # (a block, a silence).
+  defp past_actions(target_id) do
+    domain =
+      case Accounts.map_by_ids([target_id]) do
+        %{^target_id => %{domain: d}} when is_binary(d) -> String.downcase(d)
+        _ -> nil
+      end
+
+    query =
+      if domain,
+        do: from(a in AdminAudit, where: a.target_account_id == ^target_id or a.target_domain == ^domain),
+        else: from(a in AdminAudit, where: a.target_account_id == ^target_id)
+
+    query
+    |> order_by([a], desc: a.created_at, desc: a.id)
+    |> limit(@context_limit)
+    |> AccountRepo.all()
+    |> Enum.map(&Map.take(&1, [:action, :reason, :metadata, :created_at, :admin_account_id, :target_domain]))
+  end
+
+  @doc "Reports no admin has resolved yet, as a query (`SukhiFedi.Today`)."
+  @spec open_reports_query() :: Ecto.Query.t()
+  def open_reports_query, do: from(r in Report, where: r.status == "open")
 
   @doc """
   List reports filtered by status with offset pagination. Returns
@@ -293,6 +371,25 @@ defmodule SukhiFedi.Addons.Moderation do
         {:ok, n}
     end
   end
+
+  @doc """
+  Has `account_id` blocked `domain` for themselves? The one question
+  `SukhiFedi.RelationGate` asks of a user's own domain blocks.
+  """
+  @spec domain_blocked_by?(String.t(), String.t()) :: boolean()
+  def domain_blocked_by?(account_id, domain) when is_uuid(account_id) and is_binary(domain) do
+    case normalize_user_domain(domain) do
+      nil ->
+        false
+
+      d ->
+        Repo.exists?(
+          from u in UserDomainBlock, where: u.account_id == ^account_id and u.domain == ^d
+        )
+    end
+  end
+
+  def domain_blocked_by?(_, _), do: false
 
   @doc "The domains `account_id` has blocked for themselves, newest first."
   @spec list_domain_blocks(String.t()) :: {:ok, [String.t()]}

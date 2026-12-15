@@ -6,7 +6,8 @@ defmodule SukhiFedi.Web.Admin.PullFederationController do
   point of it) how many POSTs became notifications. All the reading is in
   `SukhiFedi.PullFederation.Stats`; this only lays it out.
 
-  `/admin/pull_federation.json` returns the same numbers for scripts.
+  `/admin/pull_federation.json` returns the same numbers for scripts
+  (`Stats.report/1`, also served as `GET /api/admin/pull_federation`).
   """
 
   import Plug.Conn
@@ -30,23 +31,8 @@ defmodule SukhiFedi.Web.Admin.PullFederationController do
   end
 
   def json(conn) do
-    totals = Stats.totals(@hours)
-
-    body = %{
-      window_hours: @hours,
-      derived: Stats.derive(totals),
-      totals: totals,
-      gauges: Stats.gauges(),
-      hourly:
-        Enum.map(
-          Stats.hourly(@hours),
-          &%{hour: NaiveDateTime.to_iso8601(&1.hour), kinds: &1.kinds}
-        ),
-      kinds: SukhiShared.PullStats.kinds()
-    }
-
     conn
     |> put_resp_content_type("application/json")
-    |> send_resp(200, JSON.encode!(body))
+    |> send_resp(200, JSON.encode!(Stats.report(@hours)))
   end
 end
