@@ -5,7 +5,8 @@
 //   GATEWAY_URL       Elixir gateway のもと(既定 http://localhost:4000)
 //   PUBLIC_ORIGIN     ブラウザから見えるこのサイトの origin。OAuth の戻り先に使う
 //   COOKIE_SECURE     1 のとき、cookie に Secure を付ける(https の裏に置くとき)
-//   POST_DELAY_MIN    投稿が上がるまでの「見直しの余白」(分、既定 15 = 約四半刻)
+//   POST_DELAY_MIN    投稿が上がるまでの「見直しの余白」(分、既定 15 = 約四半刻)。0 ならすぐ上がる。
+//                     1〜5 は 6 に上げる(postDelay。gateway は 5 分より近い予約を断る)
 //   NOTIFY_HOLD_MIN   通知をポツポツ届けるまでの間(分、既定 60 = 一刻のうち)
 //   ABOUT_URL         はじめての人の行き先(既定 https://about.sukhi.social)。空にすると、ここの入口を見せる
 //   SITE_NAME         ナビ・入口の帯・<title> に出すサイトの名前(既定 sukhi-fedi)
@@ -20,6 +21,18 @@ import { fileURLToPath } from 'node:url';
 import { parseTheme } from './theme.ts';
 
 const port = Number(process.env.PORT ?? 5174);
+
+// gateway は、5 分より近い scheduled_at を断る(`ScheduledStatuses` の @min_lead_seconds)。
+// 預かりの時刻は「いま + この分」で、gateway に着くまでに少し減るので、5 ちょうどでも断られうる。
+// だから、預かるなら 6 分から。0(預からない)はそのまま。数でないものは既定の 15。
+export const MIN_POST_DELAY = 6;
+
+export function postDelay(raw: string | undefined): number {
+  const n = Number(raw ?? 15);
+  if (!Number.isFinite(n) || n < 0) return 15;
+  if (n === 0) return 0;
+  return Math.max(n, MIN_POST_DELAY);
+}
 // URL.pathname は、日本語・韓国語のフォルダー名を %XX にしてしまう。ディスクのパスには fileURLToPath。
 const here = (rel: string) => fileURLToPath(new URL(rel, import.meta.url));
 
@@ -35,7 +48,7 @@ export const config = {
   theme: parseTheme(process.env.SITE_THEME),
   aboutUrl: (process.env.ABOUT_URL ?? 'https://about.sukhi.social').replace(/\/$/, ''),
   secureCookie: process.env.COOKIE_SECURE === '1',
-  postDelayMin: Number(process.env.POST_DELAY_MIN ?? 15),
+  postDelayMin: postDelay(process.env.POST_DELAY_MIN),
   notifyHoldMin: Number(process.env.NOTIFY_HOLD_MIN ?? 60),
   meTtlMs: Number(process.env.ME_TTL_MS ?? 15_000),
   devToken: process.env.NODE_ENV === 'production' ? undefined : process.env.SUKHI_DEV_TOKEN,

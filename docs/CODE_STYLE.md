@@ -236,6 +236,12 @@ and don't copy their shape:
   `RelationGate` again after their own write and sever if it now refuses,
   so whichever commits last sees the other. Blocking again cuts whatever
   is left.
+- `Outbox.enqueue_multi/6` writes the PG `outbox` row as the last step of a
+  store write (§4's "one `Ecto.Multi`" is step by step here, not one
+  transaction across the two):
+  a node that stops between them leaves the store row with no event, and
+  nothing picks those up yet. Keep the outbox step last, so a later step
+  cannot fail after the event is out (docs/ARCHITECTURE.md §5.2).
 
 ## 10. Web client: the same rule, in CSS
 

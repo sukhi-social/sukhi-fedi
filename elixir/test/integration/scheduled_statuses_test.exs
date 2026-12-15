@@ -78,6 +78,59 @@ defmodule SukhiFedi.Integration.ScheduledStatusesTest do
       assert is_nil(Repo.get(ScheduledStatus, scheduled.id))
     end
 
+    test "a try that runs again after the note was made posts nothing more" do
+      a = create_account!("frank_sched")
+      at = DateTime.add(DateTime.utc_now(), 3600, :second)
+      params = %{"status" => "once", "visibility" => "public"}
+
+      scheduled =
+        Oban.Testing.with_testing_mode(:manual, fn ->
+          {:ok, scheduled} = ScheduledStatuses.create(a, params, at)
+          scheduled
+        end)
+
+      # The first try fixed the note's id, made the note and stopped before
+      # the row went (the node stopped, the delete raised).
+      note_id = SukhiFedi.Notes.Ids.new_id()
+
+      scheduled
+      |> ScheduledStatus.changeset(%{note_id: note_id})
+      |> Repo.update!()
+
+      assert {:ok, _} = SukhiFedi.Notes.create_status(a.id, params, note_id: note_id)
+
+      # Oban runs the job again.
+      assert :ok = PublishWorker.perform(%Oban.Job{args: %{"scheduled_status_id" => scheduled.id}})
+
+      assert [%Note{id: ^note_id}] = published_notes(a.id)
+      assert is_nil(Repo.get(ScheduledStatus, scheduled.id))
+    end
+
+    test "params the note refuses are not tried again, and the author still sees the schedule" do
+      a = create_account!("gina_sched")
+      at = DateTime.add(DateTime.utc_now(), 3600, :second)
+      # a group that does not exist: the note's own check refuses it, every time
+      params = %{"status" => "to a group", "visibility" => "public", "group_id" => Ecto.UUID.generate()}
+
+      scheduled =
+        Oban.Testing.with_testing_mode(:manual, fn ->
+          {:ok, scheduled} = ScheduledStatuses.create(a, params, at)
+          scheduled
+        end)
+
+      job = %Oban.Job{args: %{"scheduled_status_id" => scheduled.id}}
+
+      assert {:cancel, :group_not_found} = PublishWorker.perform(job)
+      assert [] == published_notes(a.id)
+
+      assert %ScheduledStatus{failed: "group_not_found"} = Repo.get(ScheduledStatus, scheduled.id)
+      assert [%ScheduledStatus{failed: "group_not_found"}] = ScheduledStatuses.list(a)
+
+      # Run again (by hand, or an old job): still nothing is posted.
+      assert :ok = PublishWorker.perform(job)
+      assert [] == published_notes(a.id)
+    end
+
     test "rejects a time less than 5 minutes ahead" do
       a = create_account!("bob_sched")
       soon = DateTime.add(DateTime.utc_now(), 60, :second)
