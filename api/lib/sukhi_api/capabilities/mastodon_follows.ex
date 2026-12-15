@@ -40,6 +40,11 @@ defmodule SukhiApi.Capabilities.MastodonFollows do
       {:error, :self_follow} ->
         ok(422, %{error: "you can't follow yourself"})
 
+      # A block either way, or a domain block (`SukhiFedi.RelationGate`).
+      # Mastodon answers this with 403 too.
+      {:error, :blocked} ->
+        ok(403, %{error: "This action is not allowed"})
+
       {:error, reason} ->
         ok(422, %{error: inspect(reason)})
 

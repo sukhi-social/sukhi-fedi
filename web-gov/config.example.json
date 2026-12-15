@@ -1,0 +1,4 @@
+{
+  "api_base": "https://sukhi.social",
+  "client_id": "<the client_id from SukhiFedi.OAuth.register_app>"
+}

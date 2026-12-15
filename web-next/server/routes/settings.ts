@@ -7,11 +7,10 @@
 // 仕事で、ここは、フォームの形を gateway の形に写すだけ。ことばの切り替えだけは cookie なので /lang へ。
 
 import { config } from '../config.ts';
-import { GatewayError, gwJson } from '../gateway.ts';
+import { GatewayError, gwJson, updateMe } from '../gateway.ts';
 import { html, type SafeHtml } from '../html.ts';
 import { ok, redirect, route, type Ctx, type Reply } from '../http.ts';
 import { LOCALES, LOCALE_NAMES, type TranslationKey } from '../i18n.ts';
-import { setMe } from '../session.ts';
 import { delayWords } from '../time.ts';
 import { isAdmin, type Account } from '../types.ts';
 import { layout } from '../views/layout.ts';
@@ -89,11 +88,11 @@ async function settingsPage(ctx: Ctx, me: Account, v: Values, error?: string, st
         </ul>
       </nav>
       ${isAdmin(me.role?.name)
-        ? html`<form method="post" action="/settings/admin" class="stack-tight">
+        ? html`<section class="stack-tight">
             <h2 class="text-base">${t('settings.admin')}</h2>
             <p class="muted text-sm">${t('settings.adminDesc')}</p>
-            <button type="submit" class="chip">${t('settings.adminEnter')}</button>
-          </form>`
+            <p><a class="chip" href="${config.govUrl}/" rel="noopener">${t('settings.adminEnter')}</a></p>
+          </section>`
         : ''}
       <form class="settings-form" method="post" action="/settings" enctype="multipart/form-data">
         <p class="muted">@${me.acct}</p>
@@ -281,42 +280,11 @@ route('POST', '/settings', async (ctx) => {
   if (headerFile) fd.set('header', headerFile);
 
   try {
-    const updated = await gwJson<Account>(ctx, 'PATCH', '/api/v1/accounts/update_credentials', { form: fd });
-    // 返ってきた自分を手元にひかえ直す(ナビのアイコンも、これを読む)。
-    setMe(ctx.sess(), updated);
+    await updateMe(ctx, fd);
     ctx.flash('notice', t('settings.saved'));
     return redirect('/settings');
   } catch (e) {
     if (e instanceof GatewayError || e instanceof TypeError) return settingsPage(ctx, me, v, failText(ctx, e), e instanceof GatewayError && e.status === 422 ? 422 : 502);
     throw e;
   }
-});
-
-// ── 管理ページへ ──
-// 管理ページ(gateway の /admin)は、自分の cookie で入る。トークンはブラウザに渡さないので、
-// ここ(サーバ)が代わりに /admin/login へ置き、返ってきた cookie をブラウザへ渡す。
-// 入れるかどうかの判定は gateway(is_admin を毎回確かめる)の仕事。ここは、案内だけ。
-route('POST', '/settings/admin', async (ctx) => {
-  const me = await needMe(ctx);
-  const token = ctx.session?.token?.access_token;
-  if (!isAdmin(me.role?.name) || !token) return redirect('/settings');
-  let res: Response;
-  try {
-    res = await fetch(`${config.gateway}/admin/login`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({ token }),
-      redirect: 'manual'
-    });
-  } catch {
-    ctx.flash('error', ctx.t('check.err.internal_error'));
-    return redirect('/settings');
-  }
-  const cookies = res.headers.getSetCookie();
-  if (res.headers.get('location') !== '/admin' || cookies.length === 0) {
-    ctx.flash('error', ctx.t('check.err.internal_error'));
-    return redirect('/settings');
-  }
-  for (const c of cookies) ctx.cookies.push(c);
-  return redirect('/admin');
 });

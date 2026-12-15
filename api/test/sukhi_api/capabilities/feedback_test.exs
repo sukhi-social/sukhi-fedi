@@ -174,4 +174,29 @@ defmodule SukhiApi.Capabilities.FeedbackTest do
       assert resp.status == 403
     end
   end
+  describe "/api/admin/feedback (where gov reads it)" do
+    test "lists and marks handled like the older /api/v1 paths" do
+      Application.put_env(:sukhi_api, :fake_feedback, %{
+        list: {[item(%{id: 6})], 1},
+        mark_handled: {:ok, item(%{handled_at: ~U[2026-10-19 01:00:00Z], handled_by_id: 1})}
+      })
+
+      headers = as(account(1, true), ["admin:read", "admin:write"])
+
+      {:ok, resp} = Router.handle(%{method: "GET", path: "/api/admin/feedback", headers: headers, query: ""})
+      assert resp.status == 200
+      assert [%{"id" => "6"}] = JSON.decode!(resp.body)["items"]
+      assert_received {:rpc, :list, [%{limit: 20, offset: 0}, nil]}
+
+      {:ok, resp} = Router.handle(%{method: "POST", path: "/api/admin/feedback/5/handled", headers: headers, body: ""})
+      assert resp.status == 200
+      assert_received {:rpc, :mark_handled, ["5", 1]}
+    end
+
+    test "a non-admin is turned away there too" do
+      headers = as(account(2, false), ["admin:read"])
+      {:ok, resp} = Router.handle(%{method: "GET", path: "/api/admin/feedback", headers: headers, query: ""})
+      assert resp.status == 403
+    end
+  end
 end

@@ -134,4 +134,21 @@ defmodule SukhiFedi.Integration.PullFederationStatsTest do
     assert Render.render_template("pull_federation/index.html.eex", assigns.()) =~
              "No peer has exchanged anything yet."
   end
+
+  test "report/1 is the JSON scripts read: it encodes, and its numbers are derive's" do
+    PullStats.bump("pull_routed", n: 9)
+    PullStats.bump("push_routed", n: 1)
+    PullStats.flush(AccountRepo)
+
+    report = Stats.report(24)
+
+    assert report.window_hours == 24
+    assert report.derived.saved_pct == 90
+    assert length(report.hourly) == 25
+    assert Enum.all?(report.hourly, &is_binary(&1.hour))
+
+    decoded = report |> JSON.encode!() |> JSON.decode!()
+    assert decoded["totals"]["pull_routed"]["n"] == 9
+    assert is_map(decoded["gauges"])
+  end
 end

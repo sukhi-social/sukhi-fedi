@@ -10,9 +10,17 @@ defmodule SukhiFedi.AP.Ingest do
     * a pull (`PullFederation.Puller`) — the activity came over TLS from the
       host we asked, which is the signer host.
 
-  Past the door the order is fixed (CODE_STYLE §2): instance policy first
-  (a suspended host never gets to make us fetch its key document), then the
-  FEP-8b32 Object Integrity Proof, then classify (`fedify.inbox.v1`), then
+  The inbox door has already checked the HTTP signature, so a key document
+  may have been fetched before this runs. What keeps a suspended host from
+  making us fetch its key is at that door: `Web.SignedRequest.verify/3`
+  turns away a request whose `keyId` names a suspended host before any
+  fetch.
+
+  Past the door the order is fixed (CODE_STYLE §2): instance policy first,
+  on both the activity's actor host and the signer host (a suspended host
+  cannot get in by signing for an actor elsewhere, nor by having its actor
+  forwarded by another host), then the FEP-8b32 Object Integrity Proof (which
+  may fetch the author's key), then classify (`fedify.inbox.v1`), then
   execute with the signer host so `Instructions.trusted_inline_origin?/2`
   can bind the claimed actor to the sender.
 
@@ -42,7 +50,7 @@ defmodule SukhiFedi.AP.Ingest do
   """
   @spec run(map(), String.t() | nil, keyword()) :: result()
   def run(raw_json, signer_host, opts \\ []) when is_map(raw_json) do
-    if policy(raw_json) == :reject do
+    if policy(raw_json) == :reject or host_policy(signer_host) == :reject do
       # Accept-and-drop so the blocked peer cannot tell it is being filtered:
       # no handlers, no archive. A `:silence`d host falls through and is kept
       # off the home/public surfaces downstream.
@@ -151,11 +159,14 @@ defmodule SukhiFedi.AP.Ingest do
   # handlers act for, whether it came bare, as `id`, or as `@id`.
   @spec policy(map()) :: :reject | :silence | :pass
   def policy(raw_json) when is_map(raw_json) do
-    case raw_json |> Map.get("actor") |> Extract.extract_uri() |> uri_host() do
-      host when is_binary(host) -> SukhiFedi.Addons.Moderation.instance_policy(host)
-      _ -> :pass
-    end
+    raw_json |> Map.get("actor") |> Extract.extract_uri() |> uri_host() |> host_policy()
   end
+
+  # The same decision for a host already known (the signer's).
+  defp host_policy(host) when is_binary(host),
+    do: SukhiFedi.Addons.Moderation.instance_policy(String.downcase(host))
+
+  defp host_policy(_), do: :pass
 
   defp uri_host(uri) when is_binary(uri) do
     case URI.parse(uri) do

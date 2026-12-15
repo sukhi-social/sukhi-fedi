@@ -43,7 +43,7 @@ remote account のスキャンは部分インデックス
 | 道具 | 直すもの | 一言 |
 |---|---|---|
 | `Maintenance.RebuildFromArchive` | remote note の取りこぼし列（cw / 公開時刻 / emoji） | 受信原本から replay、ネット不要。**まず試す**外科的訂正 |
-| `Maintenance.RefetchActors` | remote actor の影（名前 / bio / avatar / emoji） | origin から再取得して in-place 更新。follow edge は保持 |
+| `Maintenance.RefetchActors` | remote actor の影（名前 / bio / avatar / emoji） | origin から再取得して in-place 更新。follow edge は保持。`Update(Person)` を受けて取り直しに失敗した actor は `Federation.ActorRefreshWorker` が 4 時間ほど自動で取り直すので、これはその後も古いままのときに使う |
 | `Maintenance.WipeRemote` | 壊れた remote note を丸ごと | ミラーを捨てる。`RebuildFromArchive` と組で「作り直し」 |
 
 ## 走っているあいだの進み具合
@@ -51,7 +51,7 @@ remote account のスキャンは部分インデックス
 `:execute` で走らせると、`RebuildFromArchive` / `RefetchActors` /
 `RebuildDirectVisibility` / `WipeRemote` は、
 `maintenance_runs` に進み（対象件数・済んだ件数・うまくいかなかった件数・段階・開始時刻）を
-約1秒に1回だけ書く（`Maintenance.Progress`）。`/admin` のトップが数秒おきに読んで見せる。
+約1秒に1回だけ書く（`Maintenance.Progress`）。gov の「様子」を開いたときに「走っている作業」として読んで見せる（`GET /api/admin/work`）。進みを見直すには、頁を開き直す。
 `:dry_run` は読むだけなので載らない（`RebuildDirectVisibility` は origin を引くので載る）。
 進みの報告が途絶えた run は「止まったかもしれない」と表示し、断定はしない。
 新しいスクリプトを足すときは `Progress.track/5`（または `start` / `map` / `finish`）で包む。
