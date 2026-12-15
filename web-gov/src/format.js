@@ -41,6 +41,8 @@ export function parse(hash) {
   if (h === '/today') return { name: 'today' };
   if (h === '/reports') return { name: 'reports', status: 'open' };
   if (h === '/reports/resolved') return { name: 'reports', status: 'resolved' };
+  if (h === '/feedback') return { name: 'feedback', handled: false };
+  if (h === '/feedback/handled') return { name: 'feedback', handled: true };
   const r = h.match(/^\/reports\/([^/]+)$/);
   if (r) return { name: 'report', id: decodeURIComponent(r[1]) };
   return { name: 'public' };
@@ -51,7 +53,7 @@ export function parse(hash) {
 const KINDS = {
   join_applications: { label: '申し込み', href: '#/applications' },
   reports: { label: '未処理の通報', href: '#/reports' },
-  feedback: { label: '読んでいないフィードバック' }
+  feedback: { label: '読んでいないフィードバック', href: '#/feedback' }
 };
 
 export function todayItem(item, apiBase = '', now = new Date()) {

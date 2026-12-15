@@ -10,6 +10,7 @@
   import Today from './Today.svelte';
   import Reports from './Reports.svelte';
   import Report from './Report.svelte';
+  import Feedback from './Feedback.svelte';
 
   let hash = $state(location.hash);
   let auth = $state(token.get());
@@ -64,6 +65,7 @@
       </a>
       <span class="label">見守る</span>
       <a href="#/reports" aria-current={route.name === 'reports' || route.name === 'report' ? 'page' : undefined}>通報</a>
+      <a href="#/feedback" aria-current={route.name === 'feedback' ? 'page' : undefined}>フィードバック</a>
       <span class="label">守る</span>
       <a href="#/suspensions" aria-current={route.name === 'suspensions' ? 'page' : undefined}>配送のお休み</a>
     </nav>
@@ -77,6 +79,8 @@
       <Reports status={route.status} onexpired={() => close('ログインが、切れました。もう一度、ひらいてください。')} />
     {:else if route.name === 'report'}
       <Report id={route.id} onexpired={() => close('ログインが、切れました。もう一度、ひらいてください。')} />
+    {:else if route.name === 'feedback'}
+      <Feedback handled={route.handled} onexpired={() => close('ログインが、切れました。もう一度、ひらいてください。')} />
     {:else if route.name === 'suspensions'}
       <Suspensions onexpired={() => close('ログインが、切れました。もう一度、ひらいてください。')} />
     {:else if route.name === 'list'}
