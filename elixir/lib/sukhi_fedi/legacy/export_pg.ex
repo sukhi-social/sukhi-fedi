@@ -164,7 +164,7 @@ defmodule SukhiFedi.Legacy.ExportPg do
   end
 
   defp check_pending!(%{"outbox" => outbox, "jobs_due" => due}, opts) do
-    if (outbox > 0 or due > 0) and not opts[:allow_pending] do
+    if (outbox > 0 or due > 0) and !opts[:allow_pending] do
       raise "the old server still has unfinished work (#{outbox} activities in outbox, " <>
               "#{due} jobs due). The import moves neither: let the old server deliver it, " <>
               "with its inbox closed, and export again. allow_pending: true drops it knowingly."
@@ -180,7 +180,7 @@ defmodule SukhiFedi.Legacy.ExportPg do
         table in @never or String.starts_with?(table, "oban_") ->
           {write, Map.put(skipped, table, "not business data")}
 
-        Map.has_key?(@logs, table) and not opts[:all] ->
+        Map.has_key?(@logs, table) and !opts[:all] ->
           {write, Map.put(skipped, table, @logs[table])}
 
         true ->
