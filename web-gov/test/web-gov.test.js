@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { afterEach, expect, test, vi } from 'vitest';
+import * as formatModule from '../src/format.js';
 import { ago, evidenceText, parse, receiptText, until } from '../src/format.js';
 import { ApiError, applications, sayError, suspensions } from '../src/api.js';
 
@@ -114,4 +115,40 @@ test('お休みがもう無いときは、そっと言う', async () => {
   vi.stubGlobal('fetch', async () => new Response(JSON.stringify({ error: 'suspension_not_found' }), { status: 404 }));
   const e = await suspensions.list().catch((x) => x);
   expect(sayError(e)).toMatch(/記録にありません/);
+});
+
+test('きょうのこと: hash から。一行は、何が何件、いちばん古いのはいつ、どこで開くか', () => {
+  expect(parse('#/today')).toEqual({ name: 'today' });
+  const now = new Date('2026-12-15T12:00:00Z');
+  const { todayItem } = formatModule;
+  expect(todayItem({ kind: 'join_applications', count: 2, oldest_at: '2026-12-12T09:00:00Z' }, '', now)).toEqual({
+    kind: 'join_applications',
+    label: '申し込み',
+    count: 2,
+    oldest: '3日前',
+    href: '#/applications',
+    external: false
+  });
+  // gov に画面がまだ無い通報は、/admin の頁へ
+  expect(todayItem({ kind: 'reports', count: 1, oldest_at: null }, 'https://sukhi.social', now)).toMatchObject({
+    href: 'https://sukhi.social/admin/reports',
+    external: true,
+    oldest: ''
+  });
+  // どこにも画面が無いものは、開く先なし
+  expect(todayItem({ kind: 'feedback', count: 4, oldest_at: '2026-12-15T01:00:00Z' }, '', now)).toMatchObject({
+    href: null,
+    oldest: 'きょう'
+  });
+});
+
+test('きょうのことの口には Bearer を付ける', async () => {
+  const f = vi.fn(async () => new Response(JSON.stringify([]), { status: 200 }));
+  vi.stubGlobal('fetch', f);
+  vi.stubGlobal('sessionStorage', { getItem: () => 'tok', setItem() {}, removeItem() {} });
+  const { today } = await import('../src/api.js');
+  expect(await today()).toEqual([]);
+  const [url, init] = f.mock.calls[0];
+  expect(url).toBe('/api/admin/today');
+  expect(init.headers.authorization).toBe('Bearer tok');
 });
