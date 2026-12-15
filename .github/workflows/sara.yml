@@ -12,6 +12,8 @@ on:
   pull_request:
     paths:
       - "sara/**"
+      - "elixir/Dockerfile"
+      - "combined/Dockerfile"
       - ".github/workflows/sara.yml"
   push:
     branches:
@@ -35,3 +37,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: sh sara/matrix/runtime/test.sh
+
+  # The same runtime as the images build it: on Alpine (musl), in the
+  # Dockerfiles' own stage, which runs test.sh before keeping the binary.
+  matrix-runtime-image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build --target sara-matrix -f elixir/Dockerfile .
+      - run: docker build --target sara-matrix -f combined/Dockerfile .

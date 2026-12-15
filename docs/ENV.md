@@ -179,7 +179,7 @@ endpoints, web push, moderation, etc.). See [`docs/ADDONS.md`](ADDONS.md).
 | `OJAK_SHADOW` | no | unset | `1` → verifiers also ask ojak-ex and log disagreements (their own answer is still used). See README, "Native signature library". |
 | `OJAK_LD_BACKEND` | no | `native` | `ojak` → RsaSignature2017 sign/verify through ojak-ex. |
 | `OJAK_NIF_BUILD` | no | unset | Build time only: `1` builds ojak-ex's native library with Rust instead of downloading the prebuilt one. |
-| `MATRIX_SARA_BIN` | no | unset | Only with the `matrix` addon. Path of the sara rules program (`sara/matrix/runtime`). Set → Matrix auth checks also ask it and log disagreements; polyjuice_util's answer is still used. See [`MATRIX_POLYJUICE_PLAN.ja.md`](MATRIX_POLYJUICE_PLAN.ja.md). |
+| `MATRIX_SARA_BIN` | no | `/opt/sukhi/bin/matrix-stateres` in the gateway and combined images; unset elsewhere | Only with the `matrix` addon. Path of the sara rules program (`sara/matrix/runtime`, built and tested in the image). Set → Matrix auth checks also ask it and log disagreements; polyjuice_util's answer is still used. Empty → off. See [`MATRIX_POLYJUICE_PLAN.ja.md`](MATRIX_POLYJUICE_PLAN.ja.md). |
 | `ENABLED_CAPABILITIES` | no | all | API node only. Restrict which capability modules under `api/lib/sukhi_api/capabilities/` are mounted. Use to run specialised API nodes (e.g. admin-only). |
 
 `nodeinfo_monitor` is intentionally different from the other addons: it is
