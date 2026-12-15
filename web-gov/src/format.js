@@ -51,6 +51,8 @@ export function parse(hash) {
   const c = h.match(/^\/connect(?:\/(blocks|bubble|relays|map))?$/);
   if (c) return { name: 'connect', tab: c[1] ?? 'blocks' };
   if (h === '/invites') return { name: 'invites' };
+  if (h === '/announcements') return { name: 'announcements' };
+  if (h === '/emojis') return { name: 'emojis' };
   const r = h.match(/^\/reports\/([^/]+)$/);
   if (r) return { name: 'report', id: decodeURIComponent(r[1]) };
   return { name: 'public' };
@@ -160,3 +162,56 @@ export function endOfDay(date) {
   const [y, m, d] = date.split('-').map(Number);
   return new Date(y, m - 1, d, 23, 59, 59).toISOString();
 }
+
+// datetime-local の値(手元の時刻)と ISO を行き来する。空は null。
+export function localToIso(v) {
+  if (!v) return null;
+  const d = new Date(v);
+  return Number.isNaN(d.getTime()) ? null : d.toISOString();
+}
+export function isoToLocal(iso) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
+// お知らせが、いま読む人に見えているか。
+export function announcementState(a, now = new Date()) {
+  if (!a.published) return '下書き';
+  if (a.starts_at && new Date(a.starts_at) > now) return 'まだ始まっていません';
+  if (a.ends_at && new Date(a.ends_at) < now) return '終わりました';
+  return '出ています';
+}
+
+// 絵文字を、カテゴリーごとに。カテゴリーなしは最後に。
+export function byCategory(items) {
+  const groups = new Map();
+  for (const e of items) {
+    const k = e.category || '';
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k).push(e);
+  }
+  return [...groups.entries()]
+    .sort(([a], [b]) => (a === '' ? 1 : b === '' ? -1 : a.localeCompare(b)))
+    .map(([category, emojis]) => ({ category, emojis }));
+}
+
+// 取り込む絵文字の JSON(配列か、{emojis: [...]})を読む。読めなければ null。
+export function parseEmojiPack(text) {
+  let data;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  const list = Array.isArray(data) ? data : Array.isArray(data?.emojis) ? data.emojis : null;
+  if (!list || list.some((e) => !e || typeof e !== 'object')) return null;
+  return list;
+}
+
+const EMOJI_ERRORS = {
+  invalid_emoji_attributes: '名前か画像のアドレスが、正しくありません'
+};
+export const emojiErrorText = (e) => EMOJI_ERRORS[e] ?? e;
