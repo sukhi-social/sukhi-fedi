@@ -12,32 +12,23 @@
 
 import { alignBrowser } from '../gateway.ts';
 import { redirect, route } from '../http.ts';
-import { seatKey, switchTo } from '../session.ts';
-
-// 同じ札(session)の切り替えは、一本ずつ。二つのタブで同時に押しても、ブラウザの cookie の先頭と、いまの人が食い違わない
-// (あとから押したほうが、あとから答える)。
-const turns = new Map<string, Promise<unknown>>();
-function oneAtATime<T>(id: string, job: () => Promise<T>): Promise<T> {
-  const prev = turns.get(id) ?? Promise.resolve();
-  const next = prev.then(job, job);
-  const done = next.catch(() => {});
-  turns.set(id, done);
-  void done.then(() => turns.get(id) === done && turns.delete(id));
-  return next;
-}
+import { inTurn, seatKey, switchTo } from '../session.ts';
 
 route('POST', '/account/switch', async (ctx) => {
   const s = ctx.session;
   if (!s?.token) return redirect('/login');
   const id = String((await ctx.form()).get('id') ?? '');
-  return oneAtATime(s.id, async () => {
+  return inTurn(s.id, async () => {
+    // 合わせられなかったときに戻る先は、押したときのいまの人(トークンで見分ける)。
+    // その人が、待つあいだに出ていたら、戻らない(戻る先は、控えの先頭ではない)。
+    const prevToken = s.token;
     if (!switchTo(s, id)) return redirect('/');
     // ブラウザの cookie が、この人に合わせられなかったら、切り替えない ── cookie で聞く設定(合言葉・ログインの要素)が、
     // 前の人に効いてしまうから。このブラウザに、その人のログインが残っていなければ、足しなおしてもらう。
     // 「自分」をまだ読めていない控えなら、ここで読む(読めなければ、合わせる名前も無い)。
     const me = await ctx.me().catch(() => null);
     if (!me || !(await alignBrowser(ctx, { primary: me.username }))) {
-      const back = s.others?.[0];
+      const back = prevToken ? s.others?.find((o) => o.token === prevToken) : undefined;
       if (back) switchTo(s, seatKey(s, back));
       ctx.flash('error', ctx.t('accounts.switchFailed'));
       return redirect('/');

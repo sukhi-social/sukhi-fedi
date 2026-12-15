@@ -174,3 +174,58 @@ test('返事は、作り終えたときのいまの人を X-Sukhi-Me で言う(�
   const out = (await b.go('/')).headers.get('x-sukhi-me');
   assert.ok(out === null || out === '', '出たあとは、だれも言わない');
 });
+
+test('切り替えの途中に出ても、出るのは押したときのいまの人。切り替えが戻すのも、押したときの人', async () => {
+  const b = browser();
+  await b.signIn('c');
+  await b.signIn('nabi-8');
+  // 並べかえが遅く、しかも合わせられない(切り替えは、あとで nabi に戻す)。
+  await fetch(`${MOCK}/__mock/sessions?down=1&delay=300`, { method: 'POST' });
+  try {
+    const switching = b.form('/account/switch', { id: '1' });
+    await new Promise((r) => setTimeout(r, 50));
+    const leaving = b.form('/logout', {});
+    await Promise.all([switching, leaving]);
+  } finally {
+    await fetch(`${MOCK}/__mock/sessions?down=0`, { method: 'POST' });
+  }
+  // 切り替えは nabi に戻り、そのあとで出たのは nabi。kuro で続く。
+  const fragment = { headers: { 'x-up-version': '3.15.0', 'x-up-target': 'main' } };
+  assert.equal((await b.go('/', fragment)).headers.get('x-sukhi-me'), '1');
+  assert.ok(!nav(await b.page('/')).includes('action="/account/switch"'), '控えは、もういない');
+});
+
+test('開いたままの頁の形は、見ていた人(?as=)でなければ送らない', async () => {
+  const b = browser();
+  await b.signIn('c');
+  await b.signIn('nabi-9');
+  // kuro に切り替えて、kuro の安全の頁を開く(cookie は kuro のもの)。
+  await b.form('/account/switch', { id: '1' });
+  b.gatewayCookie('session_token=mock');
+  const page = await b.page('/settings/security');
+  assert.match(page, /action="\/settings\/security\/totp\/setup\?as=1"/, '形の行き先に、見ている人');
+
+  // 別のタブで nabi に切り替えた。kuro の頁から送られた形は、断って安全の頁へ。
+  await b.form('/account/switch', { id: '2' });
+  const stale = await b.form('/settings/security/totp/setup?as=1', {});
+  assert.equal(stale.status, 303);
+  assert.equal(stale.headers.get('location'), '/settings/security');
+  const json = { method: 'POST', body: '{}', headers: { 'content-type': 'application/json' } };
+  const passkey = await b.go('/settings/security/passkeys/options?as=1', json);
+  assert.equal(passkey.status, 409);
+  assert.equal(((await passkey.json()) as { error: string }).error, 'account_changed');
+  // いまの人(nabi)の頁からなら、ここでは断らない(この先は、cookie の持ち主を確かめる)。
+  const fresh = await b.go('/settings/security/passkeys/options?as=2', json);
+  assert.notEqual(((await fresh.json()) as { error?: string }).error, 'account_changed');
+});
+
+test('ブラウザの cookie の持ち主が、いまの人と別なら、ログインと安全の変更は gateway に送らない', async () => {
+  const b = browser();
+  await b.signIn('c');
+  await b.signIn('nabi-10');
+  // cookie は kuro のもの(モックの /auth/state は kuro と答える)。いまの人は nabi。
+  b.gatewayCookie('session_token=mock');
+  const res = await b.go('/settings/security/passkeys/options?as=2', { method: 'POST', body: '{}', headers: { 'content-type': 'application/json' } });
+  assert.equal(res.status, 409);
+  assert.equal(((await res.json()) as { error: string }).error, 'account_mismatch');
+});

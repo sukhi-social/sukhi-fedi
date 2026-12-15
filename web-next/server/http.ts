@@ -37,6 +37,29 @@ export function ok(body: SafeHtml | string, status = 200, headers: Record<string
   };
 }
 
+// ── 見ていたアカウント ──────────────────────────────────────────
+// アカウントを入れ替えて使うので、開いたままの頁の形(<form>)が、別の人のときに送られることがある
+// (別のタブで切り替えた)。ログインと安全のように、変えるのが「その人」でなければならない形は、
+// 行き先に ?as=<見ていた人の id> を付ける。いまの人と違えば、送らずに戻す(下の dispatch で一か所)。
+export function asQuery(me: { id: string }): string {
+  return `?as=${encodeURIComponent(me.id)}`;
+}
+
+// いまの人の id。入っていない・読めないときは ''(どの ?as= とも合わない)。
+async function nowShown(ctx: Ctx): Promise<string> {
+  if (!ctx.session?.token) return '';
+  return (await ctx.me().catch(() => null))?.id ?? '';
+}
+
+function shownElsewhere(ctx: Ctx): Reply {
+  const message = ctx.t('accounts.changedElsewhere');
+  if (/json/.test(ctx.req.headers['content-type'] ?? '')) {
+    return { status: 409, headers: { 'content-type': 'application/json; charset=utf-8' }, body: JSON.stringify({ error: 'account_changed', message }) };
+  }
+  ctx.flash('error', message);
+  return redirect(ctx.url.pathname.startsWith('/settings/password') ? '/settings/password' : '/settings/security');
+}
+
 export function redirect(to: string, status = 303): Reply {
   return { status, headers: { location: to }, body: '' };
 }
@@ -469,6 +492,8 @@ export function serve(port: number): ReturnType<typeof createServer> {
         reply = errorPage(ctx, pathKnown ? 405 : 404);
       } else if (req.method === 'POST' && !sameOrigin(req)) {
         reply = errorPage(ctx, 403);
+      } else if (req.method === 'POST' && ctx.url.searchParams.has('as') && (await nowShown(ctx)) !== ctx.url.searchParams.get('as')) {
+        reply = shownElsewhere(ctx);
       } else {
         try {
           reply = await matched.route.handler(ctx);

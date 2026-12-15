@@ -115,13 +115,13 @@ test('二段階認証: QR が出て、コードが違えば同じ QR のまま�
 
   const on = await go('/settings/security/totp/enable', { form: { ...form, code: '123456' } });
   assert.equal(on.status, 303);
-  assert.match(await text('/settings/security'), /action="\/settings\/security\/totp\/disable"/);
+  assert.match(await text('/settings/security'), /action="\/settings\/security\/totp\/disable(\?as=[^"]*)?"/);
 
   const refused = await go('/settings/security/totp/disable', { form: { reauth_code: '000000' } });
   assert.equal(refused.status, 422);
   const off = await go('/settings/security/totp/disable', { form: { reauth_code: '123456' } });
   assert.equal(off.status, 303);
-  assert.match(await text('/settings/security'), /action="\/settings\/security\/totp\/setup"/);
+  assert.match(await text('/settings/security'), /action="\/settings\/security\/totp\/setup(\?as=[^"]*)?"/);
 });
 
 test('パスキー: 登録の二つの口は JSON、消すのは本人確認つき', async () => {

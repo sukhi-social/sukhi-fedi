@@ -212,6 +212,16 @@ export async function gwCookie<T = Record<string, unknown>>(
   if (cookie) headers.cookie = `session_token=${cookie}`;
   const token = ctx.session?.token;
   if (token) headers.authorization = `Bearer ${token.access_token}`;
+  // 変える呼び出しは、cookie の持ち主が、いま見せている人と同じときだけ送る。
+  // アカウントを入れ替えて使うので、別のタブの切り替えで cookie の先頭が別の人になっていることがある
+  // ── そのまま送ると、その人のログインの要素や合言葉を変えてしまう。
+  const me = token ? ctx.session?.me : undefined;
+  if (method === 'POST' && me) {
+    const owner = await callCookie<{ acct?: string }>('GET', '/auth/state', headers);
+    if (owner.status === 200 && owner.body.acct && owner.body.acct !== me.username) {
+      return { status: 409, body: { error: 'account_mismatch' } as T & { error?: string }, setCookies: [] };
+    }
+  }
   return callCookie<T>(method, path, headers, json);
 }
 

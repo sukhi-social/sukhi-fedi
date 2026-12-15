@@ -55,6 +55,8 @@ export async function startApiServer({ port = Number(process.env.PORT ?? 4000), 
   const requestLog = [];
   // マルチアカウント: ブラウザの cookie の並べかえを、断るか(test/accounts.test.ts)。
   let sessionsDown = false;
+  // 並べかえ(primary)の返事を、この ms だけ遅らせる(切り替えの途中に、ほかの操作をはさむ試しのため)。
+  let sessionsDelay = 0;
 
   // 通知。新しい順・limit・max_id・types[]/exclude_types[] が効く。POST /__mock/notify?type=mention で新着を足し、
   // 開いている流れ(SSE)にも流す(?stream=0 なら流さない ── 切れていたあいだに来た、を試すため)。
@@ -292,13 +294,16 @@ export async function startApiServer({ port = Number(process.env.PORT ?? 4000), 
     }
     // POST /__mock/sessions?down=1 で、ブラウザの cookie の並べかえが 404(そのアカウントのログインが、ブラウザに無い)に。
     if (pathname === '/__mock/sessions' && method === 'POST') {
-      sessionsDown = new URL(req.url ?? '/', 'http://localhost').searchParams.get('down') === '1';
+      const q = new URL(req.url ?? '/', 'http://localhost').searchParams;
+      sessionsDown = q.get('down') === '1';
+      sessionsDelay = Number(q.get('delay') ?? 0) || 0;
       res.writeHead(204);
       res.end();
       return;
     }
     if ((pathname === '/auth/sessions/primary' || pathname === '/auth/sessions/remove') && method === 'POST') {
       requestLog.push(`accounts ${pathname.split('/').at(-1)} ${JSON.stringify(json)}`);
+      if (sessionsDelay && pathname.endsWith('/primary')) await new Promise((r) => setTimeout(r, sessionsDelay));
       res.writeHead(sessionsDown ? 404 : 200, { 'content-type': 'application/json' });
       res.end(sessionsDown ? '{"error":"not_signed_in"}' : '{"ok":true}');
       return;

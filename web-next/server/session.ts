@@ -157,6 +157,18 @@ export function seatKey(s: Session, seat: Seat): string {
   return seat.me?.id ?? `seat:${(s.others ?? []).indexOf(seat)}`;
 }
 
+// 同じ札(session)の入れ替え(切り替え・出る)は、一本ずつ。二つのタブで同時に押しても、
+// ブラウザの cookie の先頭と、いまの人と、控えの並びが食い違わない(あとから押したほうが、あとから答える)。
+const turns = new Map<string, Promise<unknown>>();
+export function inTurn<T>(id: string, job: () => Promise<T>): Promise<T> {
+  const prev = turns.get(id) ?? Promise.resolve();
+  const next = prev.then(job, job);
+  const done = next.catch(() => {});
+  turns.set(id, done);
+  void done.then(() => turns.get(id) === done && turns.delete(id));
+  return next;
+}
+
 // 控えの人(seatKey)に切り替える。いまの人は、控えの先頭へ。見つからなければ何もしない(false)。
 export function switchTo(s: Session, id: string): boolean {
   const i = (s.others ?? []).findIndex((o) => seatKey(s, o) === id);

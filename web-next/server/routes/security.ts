@@ -14,7 +14,7 @@
 import { renderSVG } from 'uqr';
 import { alignBrowser, endSession, gwCookie, type CookieReply } from '../gateway.ts';
 import { html, raw, type SafeHtml } from '../html.ts';
-import { ok, redirect, route, type Ctx, type Reply } from '../http.ts';
+import { asQuery, ok, redirect, route, type Ctx, type Reply } from '../http.ts';
 import type { TranslationKey } from '../i18n.ts';
 import type { Account } from '../types.ts';
 import { deviceLabel, placeLabel } from '../device.ts';
@@ -55,7 +55,8 @@ const ERRORS: Record<string, TranslationKey> = {
   rate_limited: 'login.rateLimited',
   too_many_attempts: 'login.rateLimited',
   send_failed: 'security.sendFailed',
-  already_registered: 'security.passkeyDup'
+  already_registered: 'security.passkeyDup',
+  account_mismatch: 'accounts.changedElsewhere'
 };
 
 export function explain(ctx: Ctx, code: string | undefined, hasPassword: boolean): string {
@@ -116,6 +117,7 @@ type Opts = {
 async function securityPage(ctx: Ctx, o: Opts = {}): Promise<Reply> {
   const t = ctx.t;
   const me = await needMe(ctx);
+  const shownAs = asQuery(me);
   const state = await gwCookie<Auth>(ctx, 'GET', '/auth/state');
   const a = state.status === 200 ? (state.body as Auth) : null;
   const head = html`<header class="timeline page-head"><h1>${t('security.title')}</h1></header>`;
@@ -150,7 +152,7 @@ async function securityPage(ctx: Ctx, o: Opts = {}): Promise<Reply> {
 
   // ── メール ──
   const emailLabel = a.email ? (a.email_verified ? t('security.emailChange') : t('security.emailVerify')) : t('security.emailSet');
-  const emailForm = html`<form class="stack" method="post" action="/settings/security/email">
+  const emailForm = html`<form class="stack" method="post" action="/settings/security/email${shownAs}">
     <label class="stack-tight">
       <span>${t('security.emailTitle')}</span>
       <input type="email" name="email" value="${o.emailTo ?? a.email ?? ''}" autocomplete="email" required />
@@ -158,7 +160,7 @@ async function securityPage(ctx: Ctx, o: Opts = {}): Promise<Reply> {
     ${a.email_verified ? reauthField(ctx, a, 'email') : ''}
     <div><button type="submit" class="btn px-6 py-2">${t('login.sendCode')}</button></div>
   </form>`;
-  const emailCodeForm = html`<form class="stack" method="post" action="/settings/security/email/confirm">
+  const emailCodeForm = html`<form class="stack" method="post" action="/settings/security/email/confirm${shownAs}">
     <p class="muted text-sm">${t('security.codeSent')}</p>
     <label class="stack-tight">
       <span>${t('login.code')}</span>
@@ -185,7 +187,7 @@ async function securityPage(ctx: Ctx, o: Opts = {}): Promise<Reply> {
       ${fold(
         'totp',
         t('security.totpDisable'),
-        html`<form class="stack" method="post" action="/settings/security/totp/disable">
+        html`<form class="stack" method="post" action="/settings/security/totp/disable${shownAs}">
           ${reauthField(ctx, a, 'totp')}
           <div><button type="submit" class="btn px-6 py-2">${t('security.totpDisable')}</button></div>
         </form>`
@@ -194,7 +196,7 @@ async function securityPage(ctx: Ctx, o: Opts = {}): Promise<Reply> {
     totpBody = html`<p class="prose-small">${t('security.totpScan')}</p>
       <div class="qr" role="img" aria-label="QR">${raw(renderSVG(o.totp.otpauth))}</div>
       <p class="prose-small">${t('security.totpSecret')}: <code>${o.totp.secret}</code></p>
-      <form class="stack" method="post" action="/settings/security/totp/enable">
+      <form class="stack" method="post" action="/settings/security/totp/enable${shownAs}">
         <input type="hidden" name="secret" value="${o.totp.secret}" />
         <input type="hidden" name="otpauth" value="${o.totp.otpauth}" />
         <label class="stack-tight">
@@ -205,7 +207,7 @@ async function securityPage(ctx: Ctx, o: Opts = {}): Promise<Reply> {
       </form>`;
   } else {
     totpBody = html`<p class="muted">${t('security.totpOff')}</p>
-      <form method="post" action="/settings/security/totp/setup"><button type="submit" class="chip">${t('security.totpStart')}</button></form>`;
+      <form method="post" action="/settings/security/totp/setup${shownAs}"><button type="submit" class="chip">${t('security.totpStart')}</button></form>`;
   }
   const totpSection = html`<section class="stack"><h2 class="text-base">${t('security.totpTitle')}</h2>${totpBody}${err('totp')}</section>`;
 
@@ -222,7 +224,7 @@ async function securityPage(ctx: Ctx, o: Opts = {}): Promise<Reply> {
               ${fold(
                 `pk-${pk.id}`,
                 t('security.passkeyDelete'),
-                html`<form class="stack" method="post" action="/settings/security/passkeys/${pk.id}/delete">
+                html`<form class="stack" method="post" action="/settings/security/passkeys/${pk.id}/delete${shownAs}">
                   ${reauthField(ctx, a, `pk-${pk.id}`)}
                   <div><button type="submit" class="btn px-6 py-2">${t('security.passkeyDelete')}</button></div>
                 </form>`
@@ -230,7 +232,7 @@ async function securityPage(ctx: Ctx, o: Opts = {}): Promise<Reply> {
             </li>`
           )}
         </ul>`}
-    <form class="stack" data-passkey-add hidden up-submit="false" method="post" action="/settings/security">
+    <form class="stack" data-passkey-add hidden up-submit="false" method="post" action="/settings/security${shownAs}">
       <label class="stack-tight">
         <span>${t('security.passkeyNickname')}</span>
         <input type="text" name="nickname" maxlength="50" />
@@ -265,7 +267,7 @@ async function securityPage(ctx: Ctx, o: Opts = {}): Promise<Reply> {
                   : fold(
                       `sess-${s.id}`,
                       t('security.sessionRevoke'),
-                      html`<form class="stack" method="post" action="/settings/security/sessions/${s.id}/revoke">
+                      html`<form class="stack" method="post" action="/settings/security/sessions/${s.id}/revoke${shownAs}">
                         ${reauthField(ctx, a, `sess-${s.id}`)}
                         <div><button type="submit" class="btn px-6 py-2">${t('security.sessionRevoke')}</button></div>
                       </form>`
@@ -288,7 +290,7 @@ async function securityPage(ctx: Ctx, o: Opts = {}): Promise<Reply> {
             ? fold(
             'pw-remove',
             t('security.passwordRemove'),
-            html`<form class="stack" method="post" action="/settings/security/password/remove">
+            html`<form class="stack" method="post" action="/settings/security/password/remove${shownAs}">
               <p class="prose-small">${t('security.passwordRemoveHelp')}</p>
               <input type="hidden" name="open" value="pw-remove" />
               <label class="stack-tight">
@@ -456,7 +458,8 @@ const PASSWORD_ERRORS: Record<string, TranslationKey> = {
   current: 'password.errCurrent',
   mismatch: 'password.errMismatch',
   short: 'password.errShort',
-  unauthorized: 'password.errAuth'
+  unauthorized: 'password.errAuth',
+  account_mismatch: 'accounts.changedElsewhere'
 };
 
 // cookie(gateway のログイン)の持ち主が、いま見せているアカウントと別の人なら、その名前。同じか、読めなければ null。
@@ -496,7 +499,7 @@ async function passwordPage(ctx: Ctx, error?: string, status = 200): Promise<Rep
     <div class="timeline stack">
       ${hasPassword ? '' : html`<p class="prose-small">${t('password.setHelp')}</p>`}
       ${error ? html`<p class="error" role="alert">${error}</p>` : ''}
-      <form class="settings-form" method="post" action="/settings/password">
+      <form class="settings-form" method="post" action="/settings/password${asQuery(me)}">
         ${hasPassword
           ? html`<label class="stack-tight">
               <span>${t('password.current')}</span>

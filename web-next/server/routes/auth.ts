@@ -14,7 +14,7 @@ import { getClient } from "../client.ts";
 import { alignBrowser, browserSessions, clientHeaders, endSession, forwardCookies, gw, gwJson, GatewayError, revokeSeats } from "../gateway.ts";
 import { html, raw, type SafeHtml } from "../html.ts";
 import { ok, redirect, route, type Ctx, type Reply } from "../http.ts";
-import { MAX_ACCOUNTS, saveSession, seatNew, settle, type Session } from "../session.ts";
+import { inTurn, MAX_ACCOUNTS, saveSession, seatNew, settle, type Session } from "../session.ts";
 import type { TokenSet } from "../types.ts";
 import { layout } from "../views/layout.ts";
 import { entranceBar, legalFooter } from "../views/parts.ts";
@@ -1050,7 +1050,10 @@ async function finishSignup(
 route("POST", "/logout", async (ctx) => {
   const f = await ctx.form().catch(() => null);
   const all = String(f?.get("all") ?? "") === "1";
-  await endSession(ctx, { all });
+  // 切り替えの途中なら、終わってから(切り替えと同じ列に並ぶ)。
+  const s = ctx.session;
+  if (s) await inTurn(s.id, () => endSession(ctx, { all }));
+  else await endSession(ctx, { all });
   // ほかのアカウントが残ったなら、だれで続けているかを一言。
   const now = ctx.session?.token ? ctx.session.me?.acct : undefined;
   if (now) ctx.flash("notice", ctx.t("accounts.left", { acct: now }));
