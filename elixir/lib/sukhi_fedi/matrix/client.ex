@@ -18,7 +18,7 @@ defmodule SukhiFedi.Matrix.Client do
   """
 
   alias SukhiFedi.Matrix
-  alias SukhiFedi.Matrix.{Room, Store, Wake}
+  alias SukhiFedi.Matrix.{AccountManagement, Room, Store, Wake}
   alias SukhiFedi.Matrix.Client.{AccountData, Auth, Directory, Ephemeral, Keys, Profile}
   alias SukhiFedi.Matrix.Room.Events
 
@@ -57,7 +57,9 @@ defmodule SukhiFedi.Matrix.Client do
        "response_types_supported" => ["code"],
        "response_modes_supported" => ["query", "fragment"],
        "grant_types_supported" => ["authorization_code", "refresh_token"],
-       "code_challenge_methods_supported" => ["S256"]
+       "code_challenge_methods_supported" => ["S256"],
+       "account_management_uri" => AccountManagement.page(),
+       "account_management_actions_supported" => AccountManagement.actions()
      }}
   end
 

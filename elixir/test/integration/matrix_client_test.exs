@@ -15,7 +15,8 @@ defmodule SukhiFedi.Integration.MatrixClientTest do
 
   import Plug.Test
 
-  alias SukhiFedi.{Matrix, OAuth}
+  alias SukhiFedi.{LocalAccounts, Matrix, OAuth}
+  alias SukhiFedi.Web.Auth.MatrixSettingsController
   alias SukhiFedi.Matrix.ClientRegistration
   alias SukhiFedi.Schema.{Account, OauthApp}
 
@@ -164,10 +165,88 @@ defmodule SukhiFedi.Integration.MatrixClientTest do
 
     assert {404, %{"errcode" => "M_NOT_FOUND"}} = call(:get, "/_matrix/client/v3/devices/FRANKPHONE", phone)
     assert {404, %{"errcode" => "M_NOT_FOUND"}} = call(:put, "/_matrix/client/v3/devices/FRANKPHONE", phone, %{"display_name" => "x"})
-    assert {403, %{"errcode" => "M_FORBIDDEN"}} = call(:delete, "/_matrix/client/v3/devices/LAPTOPABCD", phone)
 
-    # a signed-out device is gone from the list
+    # a token that ran out or was revoked is gone from the list
     :ok = OAuth.revoke_token(%{"client_id" => app.client_id, "token" => laptop})
     assert {200, %{"devices" => [%{"device_id" => "PHONEABCDE"}]}} = call(:get, "/_matrix/client/v3/devices", phone)
+  end
+
+  # The account page, as the browser reaches it: the session cookie, and
+  # the password again where it is asked for.
+  defp settings(action, token, params \\ %{}, path_params \\ %{}) do
+    conn =
+      conn(:post, "/", params)
+      |> Plug.Conn.put_req_header("cookie", "session_token=" <> token)
+      |> Map.put(:path_params, path_params)
+      |> then(&apply(MatrixSettingsController, action, [&1]))
+
+    {conn.status, JSON.decode!(conn.resp_body)}
+  end
+
+  test "a client is sent to settings to sign a device out; there, with the password, it is" do
+    # signing out rings those who share a room; the addon's processes, if this run has not started them
+    for child <- Matrix.Room.children(), do: start_supervised(child)
+    {_, app} = element()
+    {:ok, account} = LocalAccounts.create_admin("mx_gina", "long-enough-pass")
+    {:ok, cookie} = LocalAccounts.create_session(account)
+    phone = token!(app, account, "#{@api} #{@device}")
+    laptop = token!(app, account, "#{@api} urn:matrix:client:device:LAPTOPABCD")
+    # a device ID that starts like the laptop's is another device
+    longer = token!(app, account, "#{@api} urn:matrix:client:device:LAPTOPABCDEF")
+
+    assert {401, %{"flows" => flows, "params" => %{"m.oauth" => %{"url" => url}}}} =
+             call(:delete, "/_matrix/client/v3/devices/LAPTOPABCD", phone)
+
+    assert %{"stages" => ["m.oauth"]} in flows
+    assert url == "https://sukhi.social/settings/matrix?action=org.matrix.device_delete&device_id=LAPTOPABCD"
+
+    assert {401, _} = call(:post, "/_matrix/client/v3/delete_devices", phone, %{"devices" => ["LAPTOPABCD"]})
+    assert {400, _} = call(:post, "/_matrix/client/v3/delete_devices", phone, %{"devices" => "LAPTOPABCD"})
+
+    assert {200, %{"user_id" => "@mx_gina:sukhi.social", "devices" => devices, "reset_until" => nil}} =
+             settings(:state, cookie)
+
+    assert Enum.map(devices, & &1["device_id"]) |> Enum.sort() == ["LAPTOPABCD", "LAPTOPABCDEF", "PHONEABCDE"]
+
+    # without the password, or for a device that is not theirs: no
+    assert {403, %{"error" => "reauth"}} =
+             settings(:sign_out, cookie, %{"password" => "wrong"}, %{"device_id" => "LAPTOPABCD"})
+
+    assert {404, _} =
+             settings(:sign_out, cookie, %{"password" => "long-enough-pass"}, %{"device_id" => "NOTMINE123"})
+
+    assert {200, %{"ok" => true}} =
+             settings(:sign_out, cookie, %{"password" => "long-enough-pass"}, %{"device_id" => "LAPTOPABCD"})
+
+    # its sign-in is over, the others are not
+    assert {401, %{"errcode" => "M_UNKNOWN_TOKEN"}} = whoami(laptop)
+    assert {200, _} = whoami(longer)
+    assert {200, %{"devices" => after_out}} = call(:get, "/_matrix/client/v3/devices", phone)
+    assert Enum.map(after_out, & &1["device_id"]) |> Enum.sort() == ["LAPTOPABCDEF", "PHONEABCDE"]
+
+    # the client asks again, and it is done
+    assert {200, %{}} = call(:delete, "/_matrix/client/v3/devices/LAPTOPABCD", phone)
+    assert {200, %{}} = call(:post, "/_matrix/client/v3/delete_devices", phone, %{"devices" => ["LAPTOPABCD"]})
+  end
+
+  test "replacing cross-signing keys is approved in settings, with the password, for a while" do
+    {:ok, account} = LocalAccounts.create_admin("mx_hana", "long-enough-pass")
+    {:ok, cookie} = LocalAccounts.create_session(account)
+
+    assert {403, %{"error" => "reauth"}} = settings(:reset, cookie, %{"password" => "nope"})
+    assert {200, %{"reset_until" => until}} = settings(:reset, cookie, %{"password" => "long-enough-pass"})
+    assert until > System.system_time(:millisecond)
+    assert {200, %{"reset_until" => ^until}} = settings(:state, cookie)
+
+    # no cookie: no page
+    conn = conn(:post, "/", %{}) |> MatrixSettingsController.reset()
+    assert conn.status == 401
+  end
+
+  test "auth_metadata names the account page and what it does" do
+    assert {200, meta} = Matrix.Client.auth_metadata()
+    assert meta["account_management_uri"] == "https://sukhi.social/settings/matrix"
+    assert "org.matrix.cross_signing_reset" in meta["account_management_actions_supported"]
+    assert "org.matrix.device_delete" in meta["account_management_actions_supported"]
   end
 end

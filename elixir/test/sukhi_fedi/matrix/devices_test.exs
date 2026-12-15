@@ -6,6 +6,7 @@ defmodule SukhiFedi.Matrix.DevicesTest do
   use SukhiFedi.ViewsCase, async: false
 
   alias Polyjuice.Util.Ed25519.SigningKey
+  alias SukhiFedi.Matrix.AccountManagement
   alias SukhiFedi.Matrix.Client.{Auth, Devices, Keys}
   alias SukhiFedi.Matrix.Store.Devices, as: DeviceStore
 
@@ -61,9 +62,46 @@ defmodule SukhiFedi.Matrix.DevicesTest do
     assert DeviceStore.names([]) == %{}
   end
 
-  test "signing a device out is refused for now" do
+  test "asking to sign devices out needs a list of device IDs" do
     who = %Auth{user_id: @alice, device_id: "PHONE", account: %{}}
-    assert {403, %{"errcode" => "M_FORBIDDEN"}} = Devices.delete(who)
+    assert {400, %{"errcode" => "M_BAD_JSON"}} = Devices.delete_many(who, %{"devices" => "PHONE"})
+    assert {400, %{"errcode" => "M_BAD_JSON"}} = Devices.delete_many(who, %{})
+  end
+
+  test "a client asking to sign a device out is sent to the account page, at that device" do
+    assert {401, %{"flows" => flows, "params" => params, "session" => session, "msg" => _}} =
+             AccountManagement.delete_device_needed("LAPTOP")
+
+    assert %{"stages" => ["m.oauth"]} in flows
+    assert is_binary(session) and session != ""
+    assert params["m.oauth"]["url"] == "https://sukhi.social/settings/matrix?action=org.matrix.device_delete&device_id=LAPTOP"
+
+    assert {401, %{"params" => %{"m.oauth" => %{"url" => "https://sukhi.social/settings/matrix?action=org.matrix.devices_list"}}}} =
+             AccountManagement.delete_devices_needed()
+  end
+
+  test "a signed-out device's name is forgotten, and only its" do
+    :ok = DeviceStore.put_name(@alice, "PHONE", "Phone")
+    :ok = DeviceStore.put_name(@alice, "LAPTOP", "Laptop")
+    :ok = DeviceStore.forget(@alice, "PHONE")
+
+    assert DeviceStore.names([@alice]) == %{{@alice, "LAPTOP"} => "Laptop"}
+  end
+
+  test "a yes to new cross-signing keys is good once, and only in its time" do
+    now = 1_000_000
+    until = AccountManagement.approve_reset(@alice, now)
+    assert until == now + AccountManagement.window_ms()
+    assert AccountManagement.reset_until(@alice, now) == until
+    assert AccountManagement.reset_until(@alice, until) == nil
+
+    assert :none = AccountManagement.take_reset(@alice, until)
+    # past its time it is gone, so a new yes is needed
+    assert AccountManagement.reset_until(@alice, now) == nil
+
+    AccountManagement.approve_reset(@alice, now)
+    assert :ok = AccountManagement.take_reset(@alice, now + 1)
+    assert :none = AccountManagement.take_reset(@alice, now + 2)
   end
 
   test "a device's keys carry the name the user gave it" do

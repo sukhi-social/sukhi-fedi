@@ -85,7 +85,8 @@ defmodule SukhiFedi.Store.Hosi do
       SukhiFedi.Views.MatrixReceipt,
       SukhiFedi.Views.MatrixDevice,
       SukhiFedi.Views.MatrixAlias,
-      SukhiFedi.Views.MatrixPublicRoom
+      SukhiFedi.Views.MatrixPublicRoom,
+      SukhiFedi.Views.MatrixApproval
     ]
   end
 

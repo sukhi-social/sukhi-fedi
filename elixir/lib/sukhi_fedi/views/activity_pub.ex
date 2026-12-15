@@ -70,7 +70,8 @@ defmodule SukhiFedi.Views.ActivityPub do
     "matrix-receipt",
     "matrix-device",
     "matrix-alias",
-    "matrix-public-room"
+    "matrix-public-room",
+    "matrix-approval"
   ]
 
   attribute(:type, :keyword, values: @types, record_type: true)

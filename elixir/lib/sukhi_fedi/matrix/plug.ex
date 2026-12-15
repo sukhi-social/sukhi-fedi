@@ -187,7 +187,7 @@ defmodule SukhiFedi.Matrix.Plug do
      %{
        "GET" => fn _, who -> Devices.get(who, device_id) end,
        "PUT" => fn conn, who -> Devices.put(who, device_id, body(conn)) end,
-       "DELETE" => fn _, who -> Devices.delete(who) end
+       "DELETE" => fn _, who -> Devices.delete(who, device_id) end
      }}
   end
 
@@ -216,7 +216,7 @@ defmodule SukhiFedi.Matrix.Plug do
      }}
   end
 
-  defp user(["delete_devices"]), do: {:user, %{"POST" => fn _, who -> Devices.delete(who) end}}
+  defp user(["delete_devices"]), do: {:user, %{"POST" => fn conn, who -> Devices.delete_many(who, body(conn)) end}}
 
   defp user(["rooms", room | rest]), do: room(room, rest)
   defp user(_), do: nil

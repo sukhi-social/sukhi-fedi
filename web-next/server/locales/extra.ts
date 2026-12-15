@@ -210,6 +210,22 @@ export const jaExtra = {
   'oauth.scope.matrix.d': 'あなたとして、Matrix のルームを読み、書き、入ったり出たりします。',
   'oauth.scope.matrixDevice': 'Matrix の端末',
   'oauth.scope.matrixDevice.d': 'このアプリを、あなたの端末のひとつとして覚えます。',
+  'matrix.title': 'Matrix の端末と鍵',
+  'matrix.intro': '{user} として Matrix のアプリ（Element など）を使うときの、本人確認のいる操作を、ここでします。',
+  'matrix.link': 'Matrix の端末と鍵',
+  'matrix.backToSecurity': 'ログインと安全にもどる',
+  'matrix.devicesTitle': '入っている Matrix の端末',
+  'matrix.devicesHelp': 'Matrix のアプリでログインしている端末です。見覚えのないものは、サインアウトできます。',
+  'matrix.devicesNone': 'いまは、ありません。',
+  'matrix.signOut': 'サインアウトさせる',
+  'matrix.signedOut': 'サインアウトさせました。その端末の鍵も、片づけました。',
+  'matrix.deviceGone': 'その端末は、もうありません。',
+  'matrix.resetTitle': '暗号の鍵の作りなおし',
+  'matrix.resetHelp':
+    'Matrix のアプリで、暗号の鍵（クロス署名の鍵）を作りなおすときは、先にここで認めてください。認めてから 10 分のあいだに、一度だけ作りなおせます。',
+  'matrix.resetApprove': '作りなおしを認める',
+  'matrix.resetApproved': '認めました。10 分のうちに、アプリにもどって続けてください。',
+  'matrix.resetOpen': 'いま、作りなおせます。アプリにもどって続けてください。',
 } as const;
 
 export const koExtra: Record<keyof typeof jaExtra, string> = {
@@ -420,6 +436,22 @@ export const koExtra: Record<keyof typeof jaExtra, string> = {
   'oauth.scope.matrix.d': '당신으로서 Matrix 방을 읽고, 쓰고, 들어가고 나가요.',
   'oauth.scope.matrixDevice': 'Matrix 기기',
   'oauth.scope.matrixDevice.d': '이 앱을 당신의 기기 중 하나로 기억해요.',
+  'matrix.title': 'Matrix 기기와 키',
+  'matrix.intro': '{user}(으)로 Matrix 앱(Element 등)을 쓸 때, 본인 확인이 필요한 일을 여기서 해요.',
+  'matrix.link': 'Matrix 기기와 키',
+  'matrix.backToSecurity': '로그인과 안전으로 돌아가기',
+  'matrix.devicesTitle': '로그인한 Matrix 기기',
+  'matrix.devicesHelp': 'Matrix 앱으로 로그인한 기기예요. 모르는 기기는 로그아웃시킬 수 있어요.',
+  'matrix.devicesNone': '지금은 없어요.',
+  'matrix.signOut': '로그아웃시키기',
+  'matrix.signedOut': '로그아웃시켰어요. 그 기기의 키도 정리했어요.',
+  'matrix.deviceGone': '그 기기는 이제 없어요.',
+  'matrix.resetTitle': '암호 키 다시 만들기',
+  'matrix.resetHelp':
+    'Matrix 앱에서 암호 키(교차 서명 키)를 다시 만들 때는, 먼저 여기서 허락해 주세요. 허락하고 10분 안에 한 번 다시 만들 수 있어요.',
+  'matrix.resetApprove': '다시 만들기 허락하기',
+  'matrix.resetApproved': '허락했어요. 10분 안에 앱으로 돌아가서 이어 가 주세요.',
+  'matrix.resetOpen': '지금 다시 만들 수 있어요. 앱으로 돌아가서 이어 가 주세요.',
 };
 
 // English. The voice is described in docs/ENGLISH_VOICE.md: plain, warm, in no hurry.
@@ -631,4 +663,20 @@ export const enExtra: Record<keyof typeof jaExtra, string> = {
   'oauth.scope.matrix.d': 'Read and write in Matrix rooms as you, and join or leave them.',
   'oauth.scope.matrixDevice': 'Matrix device',
   'oauth.scope.matrixDevice.d': 'Remember this app as one of your devices.',
+  'matrix.title': 'Matrix devices and keys',
+  'matrix.intro': 'When you use a Matrix app (Element and others) as {user}, the steps that need you to confirm it’s you happen here.',
+  'matrix.link': 'Matrix devices and keys',
+  'matrix.backToSecurity': 'Back to log-in and safety',
+  'matrix.devicesTitle': 'Matrix devices signed in',
+  'matrix.devicesHelp': 'The devices signed in with a Matrix app. You can log out any you don’t recognise.',
+  'matrix.devicesNone': 'None right now.',
+  'matrix.signOut': 'Log it out',
+  'matrix.signedOut': 'Logged out. Its keys have been tidied away too.',
+  'matrix.deviceGone': 'That device is already gone.',
+  'matrix.resetTitle': 'Making new encryption keys',
+  'matrix.resetHelp':
+    'Before a Matrix app makes new encryption keys (cross-signing keys), allow it here first. Once allowed, it can make them once, within 10 minutes.',
+  'matrix.resetApprove': 'Allow new keys',
+  'matrix.resetApproved': 'Allowed. Go back to the app and carry on within 10 minutes.',
+  'matrix.resetOpen': 'New keys can be made now. Go back to the app and carry on.',
 };

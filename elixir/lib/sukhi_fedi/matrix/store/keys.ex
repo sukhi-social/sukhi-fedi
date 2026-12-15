@@ -36,25 +36,64 @@ defmodule SukhiFedi.Matrix.Store.Keys do
 
   # ── device keys ─────────────────────────────────────────────────────────
 
-  @doc "The device keys of these users' devices."
+  @doc """
+  The device keys of these users' devices. A device signed out leaves a
+  record with no keys (`forget_device/2`), so that the change is seen in
+  `/sync`; it is not a device, and is not here.
+  """
   @spec device_keys([String.t()]) :: [%MatrixDeviceKeys{}]
-  def device_keys([]), do: []
-  def device_keys(user_ids), do: Repo.all(from d in MatrixDeviceKeys, where: d.user_id in ^user_ids)
+  def device_keys(user_ids), do: user_ids |> device_key_changes() |> Enum.reject(&gone?/1)
+
+  @doc "Every device-keys record of these users, those of devices signed out too: what `/sync` reports as changed."
+  @spec device_key_changes([String.t()]) :: [%MatrixDeviceKeys{}]
+  def device_key_changes([]), do: []
+  def device_key_changes(user_ids), do: Repo.all(from d in MatrixDeviceKeys, where: d.user_id in ^user_ids)
 
   @doc "One device's keys, or nil."
   @spec device_keys(String.t(), String.t()) :: %MatrixDeviceKeys{} | nil
   def device_keys(user_id, device_id) do
+    case device_keys_record(user_id, device_id) do
+      nil -> nil
+      row -> if gone?(row), do: nil, else: row
+    end
+  end
+
+  defp device_keys_record(user_id, device_id) do
     Repo.one(from d in MatrixDeviceKeys, where: d.user_id == ^user_id and d.device_id == ^device_id)
   end
+
+  defp gone?(%MatrixDeviceKeys{keys: keys}), do: keys == %{} or keys == nil
 
   @doc "Keep `keys` as the device's keys, at a new place in the stream."
   @spec put_device_keys(String.t(), String.t(), map()) :: :ok
   def put_device_keys(user_id, device_id, keys) do
     upsert(
-      fn -> device_keys(user_id, device_id) end,
+      fn -> device_keys_record(user_id, device_id) end,
       fn s -> MatrixDeviceKeys.changeset(%MatrixDeviceKeys{}, %{user_id: user_id, device_id: device_id, keys: keys, stream: s}) end,
       fn row, s -> MatrixDeviceKeys.keys_changeset(row, keys, s) end
     )
+  end
+
+  @doc """
+  Forget a device that was signed out: its one-time and fallback keys and
+  the messages waiting for it go, and its device keys are emptied at a new
+  place in the stream, so those who share a room with its user see the
+  change. A device that never uploaded keys leaves nothing behind.
+  """
+  @spec forget_device(String.t(), String.t()) :: :ok
+  def forget_device(user_id, device_id) do
+    Repo.delete_all(from k in MatrixOneTimeKey, where: k.user_id == ^user_id and k.device_id == ^device_id)
+    Repo.delete_all(from f in MatrixFallbackKey, where: f.user_id == ^user_id and f.device_id == ^device_id)
+    Repo.delete_all(from m in MatrixToDevice, where: m.user_id == ^user_id and m.device_id == ^device_id)
+
+    case device_keys_record(user_id, device_id) do
+      nil ->
+        :ok
+
+      row ->
+        {:ok, _} = Repo.update(MatrixDeviceKeys.keys_changeset(row, %{}, stream()))
+        :ok
+    end
   end
 
   # ── one-time and fallback keys ──────────────────────────────────────────
@@ -183,6 +222,13 @@ defmodule SukhiFedi.Matrix.Store.Keys do
       fn s -> MatrixCrossSigningKey.changeset(%MatrixCrossSigningKey{}, %{user_id: user_id, usage: usage, key: key, stream: s}) end,
       fn row, s -> MatrixCrossSigningKey.key_changeset(row, key, s) end
     )
+  end
+
+  @doc "Forget the user's cross-signing key of this usage."
+  @spec forget_cross_signing_key(String.t(), String.t()) :: :ok
+  def forget_cross_signing_key(user_id, usage) do
+    Repo.delete_all(from c in MatrixCrossSigningKey, where: c.user_id == ^user_id and c.usage == ^usage)
+    :ok
   end
 
   @doc "The signatures `signer` made on other users' master keys, of these users (all, nil)."

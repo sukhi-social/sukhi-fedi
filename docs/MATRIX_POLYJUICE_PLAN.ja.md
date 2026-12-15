@@ -244,7 +244,7 @@ Matrix.Room ──► Matrix.Rules.check/3, resolve/3 ──► 主 (答えを�
 - 道: `keys/upload`、`keys/query`、`keys/claim`、`keys/changes`、`keys/device_signing/upload`、`keys/signatures/upload`、`sendToDevice`。
 - 上げられるのは自分の端末の鍵だけで、その端末の鍵で署名されていること。使い捨ての鍵の同じ ID に別の鍵が来たら断る。使い捨ての鍵を渡すときは端末ごとに `:global` の鍵をかけるので、同時に頼まれても同じ鍵は二度出ない。
 - 署名が数えられるのは、署名してよい鍵のものだけ: 自分の端末には自分の self-signing 鍵、自分の master には自分の端末、ほかの人の master には自分の user-signing 鍵。ほかの人の master への署名は、署名した本人にだけ見せる。ここにある鍵と違う形のものへの署名は断る。
-- **cross-signing の鍵は一度だけ置ける。** 置き換えには、仕様ではもう一度本人だと確かめること(OAuth ならアカウントの頁での承認)が要るが、sukhi にはその頁がまだないので断る(403)。同じ鍵をもう一度送るのはよい。→ §6 の Q6。
+- **cross-signing の鍵は一度だけ置ける。** 置き換えには、もう一度本人だと確かめることが要る(OAuth ならアカウントの頁での承認)。sukhi では、設定の「Matrix の端末と鍵」(`/settings/matrix`)で、本人確認をして認める。認めてから 10 分のあいだに、一度だけ置き換えられる。認めていなければ、アプリには 401 で、その頁の場所を返す(UIA の `m.oauth` の段)。新しい master にすると、それが署名していない古い self-signing・user-signing の鍵は消す。同じ鍵をもう一度送るのはよい。→ §6 の Q6。
 - 端末は、鍵を上げたときに「知っている端末」になる。端末あての便りは知っている端末にだけ届け、`*` はその全部。同じ transaction ID の送りなおしは、便りが残っているあいだは二度送らない。
 - `/sync` に足したもの: `to_device`(渡したら、そのとき作ったトークンを付けておき、そのトークン以降からの sync が来たら消す。答えが届かなかったときは、もう一度渡す。一度に 100 まで)、`device_lists`(同じルームにいる人と自分の、鍵が変わった人、新しく同じルームに来た人。もう同じルームにいない人は `left`)、`device_one_time_keys_count`、`device_unused_fallback_key_types`。便りや鍵の変化は、待っている sync を鳴らす。
 - 知っている弱いところ: 便りを受けた端末が sync したあとで、同じ transaction ID が送りなおされると二度届く。`device_lists` は sync のたびに、参加しているルームの人数ぶんの鍵を読む(大きなルームが増えたら、変わったものだけを引けるようにする)。ほかのサーバーの人の鍵は `failures` に入れる(連合まで)。端末の表示名は、端末の一覧と一緒に足す。
@@ -262,7 +262,7 @@ Matrix.Room ──► Matrix.Rules.check/3, resolve/3 ──► 主 (答えを�
 - `SukhiFedi.Matrix.Client.Devices`。端末とは、サインインのこと: そのアカウントの OAuth トークンで、端末の scope(`urn:matrix:client:device:<id>`)をもち、取り消されておらず、生きているか、まだ refresh できるもの(`SukhiFedi.OAuth.scoped_sessions/2`)。だから一覧はいつも「まだ呼んでこられるもの」で、それを別に持つ表はない。同じ端末の二度のサインインは一つにまとめる。
 - 名前は、本人がつけるまではアプリの名前(Element など)。つけた名前だけを `SukhiFedi.Views.MatrixDevice` に置く(`SukhiFedi.Matrix.Store.Devices`)。最後に見えた時は、トークンが最後に使われた時。つけた名前は `keys/query` の `unsigned.device_display_name` にも出る。
 - 道: `GET /devices`、`GET`・`PUT /devices/{deviceId}`。見えるのも名前を変えられるのも自分の端末だけ。
-- **端末のサインアウト(`DELETE /devices/{deviceId}`、`POST /delete_devices`)は、いまは断る(403)。** 仕様ではもう一度本人だと確かめることが要り、cross-signing の置き換えと同じ問題。→ §6 の Q6。
+- **端末のサインアウトは、sukhi の設定でする。** 設定の「Matrix の端末と鍵」で、本人確認をして、その端末のトークンを取り消し、名前と鍵(one-time・fallback・届いていない便り)を片づける。鍵は空にして流れの場所を進めるので、同じルームの人の `device_lists` に変わったと出る。アプリからの `DELETE /devices/{deviceId}`・`POST /delete_devices` には、401 でその頁の場所を返す。もう無い端末なら 200。→ §6 の Q6。
 
 **ルームの別名と公開一覧:**
 - `SukhiFedi.Matrix.Client.Directory`。だれが何をしてよいかは、ここの一か所: 別名をつけるのはそのルームの人で、このサーバーの空いている名前だけ。消すのは、つけた人か、ルームの `m.room.canonical_alias` を変える力のある人。公開一覧に載せる・外すのも、その力のある人(力の読み方はルームの版どおり、`SukhiFedi.Matrix.Room.Events.may_set_state?/4`。v12 の作った人は、どの数よりも上)。別名を見られるのはルームの人。
@@ -310,6 +310,7 @@ Matrix.Room ──► Matrix.Rules.check/3, resolve/3 ──► 主 (答えを�
 - 端末のサインアウトも、Matrix からは断っている。なくした端末を切るには、いまは sukhi 側でトークンを取り消すしかない。
 - 推し: sukhi の設定に「cross-signing を作りなおす」の承認ボタンを置き、押してから 10 分だけ置き換えを通す(Matrix 1.15 の `m.oauth` の段がこの形)。
 - もう一つの道: パスワードかパスキーで、その場で確かめる(UIA の `m.login.password` に近い)。
+- **決まった(2026-12-15): 推しの形。** Fediverse と Matrix で確かめを分けない(sukhi のアカウントは一つ、確かめも一つ: `SecurityController.reauth_ok/2`)。設定の頁は `/settings/matrix`、`auth_metadata` の `account_management_uri` で知らせる。決まりの置き場所は `SukhiFedi.Matrix.AccountManagement`。
 
 ## 7. 危ないところ
 

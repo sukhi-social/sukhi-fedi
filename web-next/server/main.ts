@@ -26,6 +26,7 @@ import './routes/map.ts';
 import './routes/join.ts';
 import './routes/announcements.ts';
 import './routes/security.ts';
+import './routes/matrix.ts';
 import './routes/close.ts';
 import './routes/cleanup.ts';
 import './routes/bot.ts';

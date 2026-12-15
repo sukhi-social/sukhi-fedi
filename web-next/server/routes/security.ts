@@ -137,6 +137,8 @@ async function securityPage(ctx: Ctx, o: Opts = {}): Promise<Reply> {
   const sessions = await gwCookie<{ sessions: DeviceSession[] }>(ctx, 'GET', '/settings/sessions');
   const devices = sessions.status === 200 ? (sessions.body.sessions ?? []) : [];
   const sessionsFailed = sessions.status !== 200;
+  // Matrix のアプリの端末は、別の頁(routes/matrix.ts)。アドオンが止まっていると、gateway は 404。
+  const matrixOn = (await gwCookie(ctx, 'GET', '/settings/matrix/state')).status === 200;
 
   const open = o.open ?? '';
   const err = (where: Where) =>
@@ -271,6 +273,7 @@ async function securityPage(ctx: Ctx, o: Opts = {}): Promise<Reply> {
             })}
           </ul>`}
     ${err('session')}
+    ${matrixOn ? html`<p><a class="chip" href="/settings/matrix">${t('matrix.link')}</a></p>` : ''}
   </section>`;
 
   // ── あいことば(レガシー) ──

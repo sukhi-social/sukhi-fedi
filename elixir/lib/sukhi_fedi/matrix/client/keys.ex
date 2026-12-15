@@ -28,9 +28,15 @@ defmodule SukhiFedi.Matrix.Client.Keys do
 
   A user's cross-signing keys are set once. Replacing them needs a second
   proof that it is the user (the spec's user-interactive authentication,
-  which with OAuth is an approval at the account's own page); sukhi has no
-  such page yet, so a replacement is refused, and the same keys sent again
-  are fine.
+  which with OAuth is an approval at the account's own page): the user
+  says yes in sukhi's settings, and the yes is used by one replacement, in
+  its time (`SukhiFedi.Matrix.AccountManagement`). Without it the client
+  is told where to go. The same keys sent again need nothing. A new master
+  key takes the old self-signing and user-signing keys with it, since the
+  old master signed them; the client sends new ones with it.
+
+  A device signed out (`SukhiFedi.Matrix.Client.Devices`) is forgotten
+  here by `device_gone/2`.
 
   `/sync` gets its part from `for_sync/2`: the to-device messages, whose
   devices changed, and how many one-time keys the device has left.
@@ -40,7 +46,7 @@ defmodule SukhiFedi.Matrix.Client.Keys do
   """
 
   alias SukhiFedi.Matrix
-  alias SukhiFedi.Matrix.{Keys, Store, Wake}
+  alias SukhiFedi.Matrix.{AccountManagement, Keys, Store, Wake}
   alias SukhiFedi.Matrix.Client.Auth
   alias SukhiFedi.Matrix.Store.Keys, as: KeyStore
   alias SukhiFedi.Matrix.Store.Devices, as: DeviceStore
@@ -302,7 +308,7 @@ defmodule SukhiFedi.Matrix.Client.Keys do
     sharing = MapSet.new([user_id | for({_, u} <- KeyStore.joined_members(joined), do: u)])
     users = MapSet.to_list(sharing)
 
-    keys = for row <- KeyStore.device_keys(users) ++ KeyStore.cross_signing_keys(users), row.stream > since, do: row
+    keys = for row <- KeyStore.device_key_changes(users) ++ KeyStore.cross_signing_keys(users), row.stream > since, do: row
     signed = for row <- KeyStore.key_signatures(user_id, nil), row.stream > since, do: row
     moves = KeyStore.member_changes(rooms, since)
 
@@ -331,6 +337,17 @@ defmodule SukhiFedi.Matrix.Client.Keys do
     {changed, left, newest}
   end
 
+  @doc """
+  Forget a device that was signed out (its keys, and what waits for it),
+  and let those who share a room with its user know.
+  """
+  @spec device_gone(String.t(), String.t()) :: :ok
+  def device_gone(user_id, device_id) do
+    :ok = KeyStore.forget_device(user_id, device_id)
+    Wake.ring(sharing(user_id))
+    :ok
+  end
+
   # Who to ring when a user's keys change: whoever shares a room with them,
   # and their own other devices.
   defp sharing(user_id) do
@@ -351,8 +368,14 @@ defmodule SukhiFedi.Matrix.Client.Keys do
     with {:ok, given} <- check_cross_signing(given, user_id),
          {:ok, master} <- master(given, kept),
          :ok <- subkeys_signed(given, user_id, master),
-         :ok <- not_replacing(given, kept) do
+         :ok <- approved_if_replacing(given, kept, user_id) do
       new = for {usage, {key, _pub}} <- given, not same_as_kept?(kept, usage, key), do: {usage, key}
+
+      # a new master: the subkeys it did not sign go with the old one
+      if List.keymember?(new, "master", 0) and kept["master"] != nil do
+        for usage <- Map.keys(kept), usage != "master", not List.keymember?(given, usage, 0),
+            do: :ok = KeyStore.forget_cross_signing_key(user_id, usage)
+      end
 
       for {usage, key} <- new,
           do: :ok = KeyStore.put_cross_signing_key(user_id, usage, Map.delete(key, "unsigned"))
@@ -388,10 +411,15 @@ defmodule SukhiFedi.Matrix.Client.Keys do
     end
   end
 
-  defp not_replacing(given, kept) do
-    if Enum.any?(given, fn {usage, {key, _}} -> kept[usage] != nil and not same_as_kept?(kept, usage, key) end),
-      do: error(403, "M_FORBIDDEN", "Cross-signing keys cannot be replaced here yet"),
-      else: :ok
+  # Checked last, so a request that is wrong anyway does not use the yes.
+  defp approved_if_replacing(given, kept, user_id) do
+    replacing? = Enum.any?(given, fn {usage, {key, _}} -> kept[usage] != nil and not same_as_kept?(kept, usage, key) end)
+
+    cond do
+      not replacing? -> :ok
+      AccountManagement.take_reset(user_id) == :ok -> :ok
+      true -> AccountManagement.reset_needed()
+    end
   end
 
   defp same_as_kept?(kept, usage, key) do

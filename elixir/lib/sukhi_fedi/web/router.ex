@@ -26,6 +26,7 @@ defmodule SukhiFedi.Web.Router do
   alias SukhiFedi.Web.Auth.PasskeyLoginController
   alias SukhiFedi.Web.Auth.PasswordController
   alias SukhiFedi.Web.Auth.SecurityController
+  alias SukhiFedi.Web.Auth.MatrixSettingsController
   alias SukhiFedi.Web.SelfCleanupController
   alias SukhiFedi.Web.AccountDeletionController
   alias SukhiFedi.Web.Auth.SignupEmailController
@@ -255,6 +256,22 @@ defmodule SukhiFedi.Web.Router do
 
   post "/settings/sessions/:id/revoke" do
     SecurityController.session_revoke(conn)
+  end
+
+  # ── Matrix account page (cookie-gated; the addon's third door) ──────────
+  # Where a Matrix client sends its user to sign a device out or approve
+  # new cross-signing keys. See MatrixSettingsController.
+
+  get "/settings/matrix/state" do
+    matrix(conn, &MatrixSettingsController.state/1)
+  end
+
+  post "/settings/matrix/devices/:device_id/sign_out" do
+    matrix(conn, &MatrixSettingsController.sign_out/1)
+  end
+
+  post "/settings/matrix/reset" do
+    matrix(conn, &MatrixSettingsController.reset/1)
   end
 
   # ── Self-cleanup (archive own old posts; cookie-gated, reauth on execute) ─
@@ -899,10 +916,10 @@ defmodule SukhiFedi.Web.Router do
 
   # Reads the addon config at request time — set via env vars in
   # config/runtime.exs (ENABLED_ADDONS, DISABLE_ADDONS, ADDON_PRESETS).
-  # The one check that the :matrix addon is on, for both of its doors.
-  defp matrix(conn) do
+  # The one check that the :matrix addon is on, for all of its doors.
+  defp matrix(conn, serve \\ &SukhiFedi.Matrix.Plug.call(&1, [])) do
     if SukhiFedi.Addon.Registry.enabled?(:matrix),
-      do: SukhiFedi.Matrix.Plug.call(conn, []),
+      do: serve.(conn),
       else: send_resp(conn, 404, "not found")
   end
 

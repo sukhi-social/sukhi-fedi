@@ -5,7 +5,7 @@ defmodule SukhiFedi.Matrix.ClientKeysTest do
   use SukhiFedi.ViewsCase, async: false
 
   alias Polyjuice.Util.Ed25519.SigningKey
-  alias SukhiFedi.Matrix.{Client, Room, ServerKeys}
+  alias SukhiFedi.Matrix.{AccountManagement, Client, Room, ServerKeys}
   alias SukhiFedi.Matrix.Client.{Auth, Keys}
 
   @alice %Auth{user_id: "@alice:sukhi.social", device_id: "ALICEPHONE", account: %{display_name: "Alice"}}
@@ -183,13 +183,17 @@ defmodule SukhiFedi.Matrix.ClientKeysTest do
 
   # ── cross-signing ───────────────────────────────────────────────────────
 
-  test "cross-signing keys are set once; the same keys again are fine, others are refused" do
+  test "cross-signing keys are set once; the same keys again are fine, others wait for the user's yes" do
     %{body: body, master: master} = cross_signing!(@alice)
 
     assert {200, %{}} = Keys.upload_cross_signing(@alice, body)
 
     other = cross_key(@alice.user_id, "master")
-    assert {403, %{"errcode" => "M_FORBIDDEN"}} = Keys.upload_cross_signing(@alice, %{"master_key" => other.key})
+    assert {401, %{"flows" => flows, "params" => params, "session" => _}} =
+             Keys.upload_cross_signing(@alice, %{"master_key" => other.key})
+
+    assert %{"stages" => ["m.oauth"]} in flows
+    assert params["m.oauth"]["url"] == "https://sukhi.social/settings/matrix?action=org.matrix.cross_signing_reset"
 
     assert {200, %{"master_keys" => %{"@alice:sukhi.social" => kept_master}, "self_signing_keys" => %{"@alice:sukhi.social" => _}} = query} =
              Keys.query(@bob, %{"device_keys" => %{"@alice:sukhi.social" => []}})
@@ -200,6 +204,62 @@ defmodule SukhiFedi.Matrix.ClientKeysTest do
 
     assert {200, %{"user_signing_keys" => %{"@alice:sukhi.social" => _}}} =
              Keys.query(@alice, %{"device_keys" => %{"@alice:sukhi.social" => []}})
+  end
+
+  test "with the user's yes from settings, new keys replace the old, once and in time" do
+    %{master: old_master, self_signing: old_self} = cross_signing!(@alice)
+    master = cross_key(@alice.user_id, "master")
+    self_signing = cross_key(@alice.user_id, "self_signing")
+
+    body = %{
+      "master_key" => master.key,
+      "self_signing_key" => sign(self_signing.key, @alice.user_id, master.seed, master.pub)
+    }
+
+    # a yes that has run out is no yes
+    AccountManagement.approve_reset(@alice.user_id, System.system_time(:millisecond) - AccountManagement.window_ms() - 1)
+    assert {401, _} = Keys.upload_cross_signing(@alice, body)
+
+    AccountManagement.approve_reset(@alice.user_id)
+    assert AccountManagement.reset_until(@alice.user_id) != nil
+
+    # a request that is wrong anyway does not use the yes
+    unsigned = %{"master_key" => master.key, "self_signing_key" => self_signing.key}
+    assert {400, %{"errcode" => "M_INVALID_SIGNATURE"}} = Keys.upload_cross_signing(@alice, unsigned)
+
+    assert {200, %{}} = Keys.upload_cross_signing(@alice, body)
+    assert AccountManagement.reset_until(@alice.user_id) == nil
+
+    assert {200, query} = Keys.query(@alice, %{"device_keys" => %{"@alice:sukhi.social" => []}})
+    assert query["master_keys"][@alice.user_id] == master.key
+    refute query["self_signing_keys"][@alice.user_id]["keys"] == old_self.key["keys"]
+    refute query["master_keys"][@alice.user_id] == old_master.key
+    # the old master signed the user-signing key, and it went with it
+    assert query["user_signing_keys"] == %{}
+
+    # used: the next replacement asks again
+    again = cross_key(@alice.user_id, "master")
+    assert {401, _} = Keys.upload_cross_signing(@alice, %{"master_key" => again.key})
+  end
+
+  test "a device signed out is gone from queries, and changed for those who share a room" do
+    room!(@alice, [@bob])
+    device!(@bob)
+    first = sync!(@alice)
+
+    assert :ok = Keys.device_gone(@bob.user_id, @bob.device_id)
+
+    assert @bob.user_id in sync!(@alice, first["next_batch"])["device_lists"]["changed"]
+
+    assert {200, %{"device_keys" => %{"@bob:sukhi.social" => devices}}} =
+             Keys.query(@alice, %{"device_keys" => %{"@bob:sukhi.social" => []}})
+
+    assert devices == %{}
+
+    # it can come back with new keys
+    device!(@bob)
+    assert {200, %{"device_keys" => %{"@bob:sukhi.social" => %{"BOBLAPTOP1" => _}}}} =
+             Keys.query(@alice, %{"device_keys" => %{"@bob:sukhi.social" => []}})
   end
 
   test "a self-signing key must be signed by the master key, and a master comes first" do

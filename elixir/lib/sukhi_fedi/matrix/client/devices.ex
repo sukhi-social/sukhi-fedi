@@ -13,13 +13,19 @@ defmodule SukhiFedi.Matrix.Client.Devices do
   seen is when its token was last used.
 
   Only one's own devices are listed or named: the endpoints take no user,
-  so there is nothing else to check. Signing a device out is refused for
-  now: the spec asks for the user to be confirmed again first, and sukhi
-  has no page for that yet (docs/MATRIX_POLYJUICE_PLAN.ja.md §6 Q6).
+  so there is nothing else to check.
+
+  Signing a device out needs the user to prove again that it is them, so
+  it is done in sukhi's settings (`sign_out/3`, behind that proof), and a
+  client that asks is told to go there
+  (`SukhiFedi.Matrix.AccountManagement`). Asking again once the device is
+  gone is fine. Signing out revokes the device's sign-ins, forgets its
+  name, and forgets its keys (`SukhiFedi.Matrix.Client.Keys.device_gone/2`).
   """
 
   alias SukhiFedi.OAuth
-  alias SukhiFedi.Matrix.Client.Auth
+  alias SukhiFedi.Matrix.AccountManagement
+  alias SukhiFedi.Matrix.Client.{Auth, Keys}
   alias SukhiFedi.Matrix.Store.Devices, as: DeviceStore
 
   @type reply :: {pos_integer(), map()}
@@ -63,10 +69,49 @@ defmodule SukhiFedi.Matrix.Client.Devices do
     end
   end
 
-  @doc "`DELETE /devices/{deviceId}` and `POST /delete_devices`: not yet."
-  @spec delete(Auth.t()) :: reply()
-  def delete(%Auth{}),
-    do: error(403, "M_FORBIDDEN", "Devices cannot be signed out from a Matrix client yet")
+  @doc "`DELETE /devices/{deviceId}`: done in settings; once the device is gone, fine."
+  @spec delete(Auth.t(), String.t()) :: reply()
+  def delete(%Auth{} = who, device_id) do
+    if live?(who, [device_id]), do: AccountManagement.delete_device_needed(device_id), else: {200, %{}}
+  end
+
+  @doc "`POST /delete_devices`: done in settings; once every one is gone, fine."
+  @spec delete_many(Auth.t(), map()) :: reply()
+  def delete_many(%Auth{} = who, %{"devices" => ids}) when is_list(ids) do
+    cond do
+      not Enum.all?(ids, &is_binary/1) -> error(400, "M_BAD_JSON", "devices must be a list of device IDs")
+      live?(who, ids) -> AccountManagement.delete_devices_needed()
+      true -> {200, %{}}
+    end
+  end
+
+  def delete_many(%Auth{}, _body), do: error(400, "M_BAD_JSON", "devices must be a list of device IDs")
+
+  @doc """
+  The account's devices as `user_id`, as `/devices` shows them: for
+  sukhi's settings, which have proved whose account it is.
+  """
+  @spec of(String.t(), String.t()) :: [map()]
+  def of(account_id, user_id) do
+    account_id
+    |> OAuth.scoped_sessions(@device)
+    |> from_sessions(user_id, DeviceStore.names([user_id]))
+  end
+
+  @doc """
+  Sign the device out: for sukhi's settings, once the user has proved it
+  is them. Its sign-ins are revoked, its name and keys forgotten.
+  """
+  @spec sign_out(String.t(), String.t(), String.t()) :: :ok | {:error, :not_found}
+  def sign_out(account_id, user_id, device_id) do
+    if Enum.any?(of(account_id, user_id), &(&1["device_id"] == device_id)) do
+      _ = OAuth.revoke_scoped(account_id, @device <> device_id)
+      :ok = DeviceStore.forget(user_id, device_id)
+      :ok = Keys.device_gone(user_id, device_id)
+    else
+      {:error, :not_found}
+    end
+  end
 
   @doc """
   The devices these sign-ins make, for `user_id`, as `/devices` shows them,
@@ -91,11 +136,9 @@ defmodule SukhiFedi.Matrix.Client.Devices do
     |> Enum.sort_by(&{-(&1["last_seen_ts"] || 0), &1["device_id"]})
   end
 
-  defp devices(%Auth{account: %{id: account_id}} = who) do
-    account_id
-    |> OAuth.scoped_sessions(@device)
-    |> from_sessions(who.user_id, DeviceStore.names([who.user_id]))
-  end
+  defp devices(%Auth{account: %{id: account_id}} = who), do: of(account_id, who.user_id)
+
+  defp live?(who, ids), do: Enum.any?(devices(who), &(&1["device_id"] in ids))
 
   defp known(who, device_id) do
     if Enum.any?(devices(who), &(&1["device_id"] == device_id)), do: :ok, else: not_found()

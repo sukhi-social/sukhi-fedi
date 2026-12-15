@@ -590,3 +590,39 @@ defmodule SukhiFedi.Views.MatrixPublicRoom do
     |> unique_constraint(:room_id, name: "matrix_public_rooms_room_id_index")
   end
 end
+
+defmodule SukhiFedi.Views.MatrixApproval do
+  @moduledoc """
+  A user's yes, given in sukhi's settings, to replacing their cross-signing
+  keys from a Matrix client: good until `until_ms` (Unix ms), and for one
+  replacement. Being here is the yes: it is taken away when used
+  (`SukhiFedi.Matrix.AccountManagement`).
+  """
+  use Ecto.Schema
+  use Ecto.Hosi.View
+  import Ecto.Changeset
+
+  hosi_where(type: "matrix-approval")
+  hosi_owner(:nobody)
+  hosi_final([:user_id])
+  hosi_unique(:user_id, name: "matrix_approvals_user_id_index")
+
+  @primary_key {:id, Ecto.Hosi.UUIDv7, read_after_writes: true}
+  schema "matrix_approvals" do
+    hosi_attributes(SukhiFedi.Views.ActivityPub, type: :type, registered_at: :registered_at)
+
+    field :user_id, :string, source: :"matrix-approval/user-id"
+    field :until_ms, :integer, source: :"matrix-approval/until-ms"
+  end
+
+  def changeset(row, attrs) do
+    row
+    |> cast(attrs, [:user_id, :until_ms])
+    |> validate_required([:user_id, :until_ms])
+    |> SukhiFedi.Views.Ids.put_new_id(:registered_at)
+    |> unique_constraint(:user_id, name: "matrix_approvals_user_id_index")
+  end
+
+  @doc "Good for longer."
+  def until_changeset(row, until_ms), do: change(row, until_ms: until_ms)
+end

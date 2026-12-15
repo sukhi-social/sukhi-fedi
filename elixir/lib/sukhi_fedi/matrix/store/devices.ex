@@ -40,4 +40,11 @@ defmodule SukhiFedi.Matrix.Store.Devices do
         :ok
     end
   end
+
+  @doc "Forget the name of a device that was signed out."
+  @spec forget(String.t(), String.t()) :: :ok
+  def forget(user_id, device_id) do
+    Repo.delete_all(from d in MatrixDevice, where: d.user_id == ^user_id and d.device_id == ^device_id)
+    :ok
+  end
 end

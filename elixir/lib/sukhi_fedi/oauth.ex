@@ -480,6 +480,38 @@ defmodule SukhiFedi.OAuth do
     |> Enum.map(&%{&1 | scopes: split_scopes(&1.scopes)})
   end
 
+  @doc """
+  Revoke every token of the account that carries `scope` exactly (one of
+  its scopes is `scope`), such as all sign-ins of one Matrix device.
+  Answers how many were revoked.
+  """
+  @spec revoke_scoped(String.t(), String.t()) :: non_neg_integer()
+  def revoke_scoped(account_id, scope) when is_uuid(account_id) and is_binary(scope) and scope != "" do
+    pattern = "%" <> String.replace(scope, ~r/[\\%_]/, "\\\\\\0") <> "%"
+
+    ids =
+      from(t in OauthAccessToken,
+        where: t.account_id == ^account_id and is_nil(t.revoked_at) and like(t.scopes, ^pattern),
+        select: {t.id, t.scopes}
+      )
+      |> AccountRepo.all()
+      # LIKE finds `scope` inside a longer one too; only an exact scope counts
+      |> Enum.filter(fn {_, scopes} -> scope in split_scopes(scopes) end)
+      |> Enum.map(&elem(&1, 0))
+
+    case ids do
+      [] ->
+        0
+
+      ids ->
+        {n, _} =
+          from(t in OauthAccessToken, where: t.id in ^ids and is_nil(t.revoked_at))
+          |> AccountRepo.update_all(set: [revoked_at: utc_now()])
+
+        n
+    end
+  end
+
   # ── internals ────────────────────────────────────────────────────────────
 
   # Access tokens previously never expired (expires_at NULL), so a leaked
