@@ -67,7 +67,20 @@ const KINDS = {
   feedback: { label: '読んでいないフィードバック', href: '#/feedback' }
 };
 
+// 更新の知らせ。数えるものではないので「n 件」は付けない。入れるのは gov ではなく、サーバーの側。
+const UPDATE_LABELS = {
+  update_available: (v) => (v ? `新しい版 ${v} が来ています` : '新しい版が来ています'),
+  rejected: () => '新しい版を入れられず、見送っています',
+  error: () => '新しい版を確かめられていません',
+  stale: () => '新しい版を確かめる仕組みが止まっています'
+};
+const UPDATE_NOTE = '入れるのは gov ではなく、サーバーの側の手順です。';
+
 export function todayItem(item, apiBase = '', now = new Date()) {
+  if (item.kind === 'update') {
+    const say = UPDATE_LABELS[item.state] ?? UPDATE_LABELS.error;
+    return { kind: 'update', label: say(item.version), count: null, oldest: '', href: null, external: false, note: UPDATE_NOTE };
+  }
   const kind = KINDS[item.kind] ?? { label: item.kind };
   const oldest = item.oldest_at ? ago(item.oldest_at, now) : '';
   let href = kind.href ?? null;

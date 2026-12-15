@@ -17,10 +17,16 @@ defmodule SukhiFedi.Today do
 
   import Ecto.Query
 
-  alias SukhiFedi.{AccountRepo, Feedback, JoinApplications, Repo}
+  alias SukhiFedi.{AccountRepo, Feedback, JoinApplications, Repo, UpdateStatus}
   alias SukhiFedi.Addons.Moderation
 
-  @type item :: %{kind: String.t(), count: pos_integer(), oldest_at: DateTime.t() | nil}
+  @type item :: %{
+          required(:kind) => String.t(),
+          required(:count) => pos_integer(),
+          required(:oldest_at) => DateTime.t() | nil,
+          optional(:state) => String.t(),
+          optional(:version) => String.t() | nil
+        }
 
   @doc """
   The waiting kinds, in the order the page lists them:
@@ -29,10 +35,17 @@ defmodule SukhiFedi.Today do
       declined
     * `"reports"` — open reports (only while the moderation addon runs)
     * `"feedback"` — feedback no admin has marked handled
+    * `"update"` — the box's update check (`SukhiFedi.UpdateStatus`) says
+      something other than "up to date": a new version is waiting
+      (`state: "update_available"`, with its `version`), or the check is in
+      trouble (`"rejected"`, `"error"`, `"stale"`). Always `count: 1`. Left
+      out when there is no status file (local dev, or a box without the
+      update timer). gov only says so: putting a version in is the box's
+      job (`docs/OPS_UPDATE_PROPOSAL.ja.md`), not gov's.
   """
   @spec waiting() :: [item()]
   def waiting do
-    [join_applications(), reports(), feedback()]
+    [join_applications(), reports(), feedback(), update()]
     |> Enum.reject(&is_nil/1)
   end
 
@@ -60,6 +73,25 @@ defmodule SukhiFedi.Today do
   defp feedback do
     store_item(Feedback.unhandled_query(), "feedback")
   end
+
+  @doc false
+  # The update item from what `UpdateStatus.read/0` returned; split out so it
+  # can be checked without a status file.
+  @spec update_item(UpdateStatus.t() | nil) :: item() | nil
+  def update_item(nil), do: nil
+  def update_item(%{state: :up_to_date}), do: nil
+
+  def update_item(%{state: state} = status) do
+    version =
+      case status[:available] do
+        %{"version" => v} when is_binary(v) -> v
+        _ -> nil
+      end
+
+    %{kind: "update", count: 1, oldest_at: nil, state: Atom.to_string(state), version: version}
+  end
+
+  defp update, do: update_item(UpdateStatus.read())
 
   # A store record's id is a UUIDv7, so the smallest id is the oldest one.
   defp store_item(base, kind) do

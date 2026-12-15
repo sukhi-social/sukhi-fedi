@@ -141,6 +141,15 @@ test('きょうのこと: hash から。一行は、何が何件、いちばん�
   });
   // 知らない種類は、そのままの名前で、開く先なし
   expect(todayItem({ kind: 'new_kind', count: 1 }, '', now)).toMatchObject({ label: 'new_kind', href: null });
+  // 更新は、数えずに、何が起きているかを言う。入れるのは gov ではない
+  expect(todayItem({ kind: 'update', count: 1, oldest_at: null, state: 'update_available', version: 'sha-3f9e0a1' }, '', now)).toMatchObject({
+    label: '新しい版 sha-3f9e0a1 が来ています',
+    count: null,
+    href: null,
+    note: expect.stringMatching(/サーバーの側/)
+  });
+  expect(todayItem({ kind: 'update', count: 1, state: 'stale', version: null }, '', now).label).toMatch(/止まっています/);
+  expect(todayItem({ kind: 'update', count: 1, state: 'something_new' }, '', now).label).toMatch(/確かめられていません/);
 });
 
 test('きょうのことの口には Bearer を付ける', async () => {

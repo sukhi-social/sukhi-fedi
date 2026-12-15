@@ -5,9 +5,11 @@ defmodule SukhiApi.Capabilities.AdminToday do
   an admin. Transport only: what counts as waiting is `SukhiFedi.Today`'s.
 
     * `GET /api/admin/today` — a bare array, one entry per kind of waiting
-      work: `kind` (`join_applications`, `reports`, `feedback`), `count`,
-      and `oldest_at`, when the oldest of them came in. A kind with nothing
-      waiting is left out, so `[]` means there is nothing to do.
+      work: `kind` (`join_applications`, `reports`, `feedback`, `update`),
+      `count`, and `oldest_at`, when the oldest of them came in. A kind with
+      nothing waiting is left out, so `[]` means there is nothing to do.
+      `update` also has `state` (`update_available`, `rejected`, `error`,
+      `stale`) and `version` (the waiting version, or null).
 
   Admin-only through its scope (the router, `SukhiApi.AdminAuth`).
   """
@@ -41,6 +43,7 @@ defmodule SukhiApi.Capabilities.AdminToday do
       count: Map.get(item, :count),
       oldest_at: Timestamp.iso8601(Map.get(item, :oldest_at))
     }
+    |> Map.merge(Map.take(item, [:state, :version]))
   end
 
   defp ok(status, body) do

@@ -194,6 +194,25 @@ defmodule SukhiApi.Capabilities.AdminReadsTest do
               ]} = get("/api/admin/today")
     end
 
+    test "the update item carries its state and the waiting version" do
+      answer(%{
+        {SukhiFedi.Today, :waiting} => [
+          %{kind: "update", count: 1, oldest_at: nil, state: "update_available", version: "sha-3f9e0a1"}
+        ]
+      })
+
+      assert {200,
+              [
+                %{
+                  "kind" => "update",
+                  "count" => 1,
+                  "oldest_at" => nil,
+                  "state" => "update_available",
+                  "version" => "sha-3f9e0a1"
+                }
+              ]} = get("/api/admin/today")
+    end
+
     test "nothing waiting is an empty list" do
       answer(%{{SukhiFedi.Today, :waiting} => []})
       assert {200, []} = get("/api/admin/today")

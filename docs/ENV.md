@@ -21,7 +21,7 @@ top — those win.
 | **`DOMAIN`** | **yes** (prod) | `localhost:4000` (dev) | Public hostname, no scheme, no port. Stamped into ActivityPub IDs and HTTP-Sig `keyId`. **Changing this after users exist strands their fediverse identity** — set it right before the first signup. |
 | `INSTANCE_TITLE` | no | — | Deprecated; set `site_name` in the required `SUKHI_INSTANCE_CONFIG` file. |
 | `GOV_URL` | no | `https://gov.<DOMAIN>` | Where the admin screens (web-gov) live. Read by the gateway (`/admin` points each page at the same gov screen) and by web-next (設定 → 管理 links here; web-next derives its default from `PUBLIC_ORIGIN`'s host). Set it only when gov is not on the `gov.` subdomain. See [`JOIN.md`](JOIN.md#web-gov). |
-| `GITOPS_STATUS_PATH` | no | `/run/sukhi-gitops/status.json` | `sukhi-gitops-sync` が書く状態ファイル。読むだけ。無ければ「更新」の欄を出さない。今は `/admin/system`(次のリリースで閉じる)にだけ出していて、gov にはまだ出していない。 |
+| `GITOPS_STATUS_PATH` | no | `/run/sukhi-gitops/status.json` | `sukhi-gitops-sync` が書く状態ファイル。読むだけ。無ければ何も出さない。新しい版が来ている・確かめる仕組みがうまくいっていないときは、gov の「きょうのこと」に一行出す(`/api/admin/today` の `update`)。 |
 
 ## Distributed Erlang (gateway ↔ api)
 
