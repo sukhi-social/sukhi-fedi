@@ -228,7 +228,7 @@ defmodule SukhiFedi.Integration.ModerationTest do
     end
 
     test "an unknown report is not found" do
-      assert {:error, :not_found} = Moderation.report_context(Ecto.UUID.generate())
+      assert {:error, :not_found} = Moderation.report_context(Ecto.UUID.generate(version: 7))
     end
   end
 
