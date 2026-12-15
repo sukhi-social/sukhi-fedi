@@ -114,6 +114,9 @@ Matrix.Room ──► Matrix.Rules.check/3, resolve/3 ──► 主 (答えを�
 - 推し: **sara2c が出した C を、リポジトリに置く**(`sara/matrix/runtime/gen/serve.c`、生成物と書いておく)。image の build では C だけを cc でコンパイルする。
   CI で sara2c をもう一度走らせ、置いてある C と同じかを確かめる(違えば落とす)。
 - もう一つの道: Dockerfile に OCaml の build 段を足して、そこで sara2c を走らせる。image の build が重くなり、cotta と saralib-std の版を image の側でも固定する手間が増える。
+- **した(2026-12-15):** `elixir/Dockerfile` と `combined/Dockerfile` に `sara-matrix` 段を足した。Alpine(musl)で `gen/serve.c` をコンパイルし、`runtime/test.sh` が通ってから実行ファイルを残す。
+  image では `/opt/sukhi/bin/matrix-stateres` に置き、`MATRIX_SARA_BIN` を既定でそこに向ける。動くのは matrix アドオンが有効なときだけ(影として)。`MATRIX_SARA_BIN=`(空)で止まる。
+  CI(`sara.yml`)はこの段だけを docker で作って確かめる。生成物と sara の元が合っているかの確かめ(`check-gen.sh`)は、まだ CI にない。
 
 ## 4. 段階
 
@@ -209,7 +212,7 @@ Matrix.Room ──► Matrix.Rules.check/3, resolve/3 ──► 主 (答えを�
 - まだ返さないもの: filter の中身、account data、push rules、presence、typing、receipts、to-device、鍵と E2EE、ルームの別名、プロフィール。
 - 知っている弱いところ: 記録の id は UUIDv7 なので、同じ瞬間に別のルームで書かれたものが、まれに sync の境目で抜ける。Wake はノードの中だけ(ルームのプロセスと同じ)。
 
-**まだのもの:** image の中での sara のコンパイル(Dockerfile)。
+**まだのもの:** なし(image の中での sara のコンパイルは §3.3)。
 
 ## 5. テスト
 
