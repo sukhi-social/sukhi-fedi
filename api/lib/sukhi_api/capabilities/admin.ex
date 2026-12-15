@@ -6,8 +6,9 @@ defmodule SukhiApi.Capabilities.Admin do
 
     1. a valid OAuth bearer token with `admin:read` or `admin:write`
        scope (enforced by `SukhiApi.Router`), and
-    2. `current_account.is_admin == true` (enforced per-handler via
-       `SukhiApi.AdminAuth.require_admin/1`).
+    2. `current_account.is_admin == true` (also enforced by the router,
+       through `SukhiApi.AdminAuth`; handlers read the admin from
+       `req.assigns.current_account` and do not check again).
 
   Data operations live on the gateway's `SukhiFedi.Addons.Moderation`
   and `SukhiFedi.Accounts` contexts; admin mutations emit
@@ -16,7 +17,7 @@ defmodule SukhiApi.Capabilities.Admin do
 
   use SukhiApi.Capability, addon: :moderation
 
-  alias SukhiApi.{AdminAuth, GatewayRpc, OffsetPagination}
+  alias SukhiApi.{GatewayRpc, OffsetPagination}
   alias SukhiApi.Views.{AdminAccount, AdminDomainBlock, AdminReport, MastodonAnnouncement}
 
   @impl true
@@ -38,6 +39,7 @@ defmodule SukhiApi.Capabilities.Admin do
 
       # domain blocks
       {:get, "/api/admin/domain_blocks", &list_domain_blocks/1, scope: "admin:read"},
+      {:get, "/api/admin/domain_blocks/impact", &domain_block_impact/1, scope: "admin:read"},
       {:post, "/api/admin/domain_blocks", &create_domain_block/1, scope: "admin:write"},
       {:delete, "/api/admin/domain_blocks", &delete_domain_block/1, scope: "admin:write"},
 
@@ -55,20 +57,16 @@ defmodule SukhiApi.Capabilities.Admin do
   # ── accounts ─────────────────────────────────────────────────────────────
 
   def list_accounts(req) do
-    with {:ok, _admin} <- AdminAuth.require_admin(req) do
-      q = parse_query(req[:query])
-      filter = account_filter(q)
-      pagination = OffsetPagination.parse(req[:query])
+    q = parse_query(req[:query])
+    filter = account_filter(q)
+    pagination = OffsetPagination.parse(req[:query])
 
-      case GatewayRpc.run(SukhiFedi.Accounts, :list_accounts, [filter, pagination]) do
-        {:ok, {accounts, total}} ->
-          page(AdminAccount.render_list(accounts), pagination, total)
+    case GatewayRpc.run(SukhiFedi.Accounts, :list_accounts, [filter, pagination]) do
+      {:ok, {accounts, total}} ->
+        page(AdminAccount.render_list(accounts), pagination, total)
 
-        other ->
-          rpc_error(other)
-      end
-    else
-      {:error, :forbidden} -> ok(403, %{error: "admin_required"})
+      other ->
+        rpc_error(other)
     end
   end
 
@@ -80,22 +78,21 @@ defmodule SukhiApi.Capabilities.Admin do
   end
 
   def show_account(req) do
-    with {:ok, _admin} <- AdminAuth.require_admin(req),
-         {:ok, id} <- parse_uuid(req[:path_params]["id"]) do
+    with {:ok, id} <- parse_uuid(req[:path_params]["id"]) do
       case GatewayRpc.run(SukhiFedi.Accounts, :get_account, [id]) do
         {:ok, account} -> ok(200, AdminAccount.render(account))
         {:error, :not_found} -> ok(404, %{error: "account_not_found"})
         other -> rpc_error(other)
       end
     else
-      {:error, :forbidden} -> ok(403, %{error: "admin_required"})
       {:error, :bad_id} -> ok(400, %{error: "invalid_id"})
     end
   end
 
   def suspend_account(req) do
-    with {:ok, admin} <- AdminAuth.require_admin(req),
-         {:ok, id} <- parse_uuid(req[:path_params]["id"]) do
+    admin = req.assigns.current_account
+
+    with {:ok, id} <- parse_uuid(req[:path_params]["id"]) do
       body = decode_body(req)
       reason = Map.get(body, "reason")
 
@@ -105,21 +102,20 @@ defmodule SukhiApi.Capabilities.Admin do
         other -> rpc_error(other)
       end
     else
-      {:error, :forbidden} -> ok(403, %{error: "admin_required"})
       {:error, :bad_id} -> ok(400, %{error: "invalid_id"})
     end
   end
 
   def unsuspend_account(req) do
-    with {:ok, admin} <- AdminAuth.require_admin(req),
-         {:ok, id} <- parse_uuid(req[:path_params]["id"]) do
+    admin = req.assigns.current_account
+
+    with {:ok, id} <- parse_uuid(req[:path_params]["id"]) do
       case GatewayRpc.run(SukhiFedi.Addons.Moderation, :unsuspend_account, [id, admin.id]) do
         {:ok, account} -> ok(200, AdminAccount.render(account))
         {:error, :not_found} -> ok(404, %{error: "account_not_found"})
         other -> rpc_error(other)
       end
     else
-      {:error, :forbidden} -> ok(403, %{error: "admin_required"})
       {:error, :bad_id} -> ok(400, %{error: "invalid_id"})
     end
   end
@@ -128,15 +124,15 @@ defmodule SukhiApi.Capabilities.Admin do
   def demote_account(req), do: set_admin_flag(req, false)
 
   defp set_admin_flag(req, flag) do
-    with {:ok, admin} <- AdminAuth.require_admin(req),
-         {:ok, id} <- parse_uuid(req[:path_params]["id"]) do
+    admin = req.assigns.current_account
+
+    with {:ok, id} <- parse_uuid(req[:path_params]["id"]) do
       case GatewayRpc.run(SukhiFedi.Accounts, :set_admin, [id, admin.id, flag]) do
         {:ok, account} -> ok(200, AdminAccount.render(account))
         {:error, :not_found} -> ok(404, %{error: "account_not_found"})
         other -> rpc_error(other)
       end
     else
-      {:error, :forbidden} -> ok(403, %{error: "admin_required"})
       {:error, :bad_id} -> ok(400, %{error: "invalid_id"})
     end
   end
@@ -144,8 +140,9 @@ defmodule SukhiApi.Capabilities.Admin do
   # Body: `{"roles": [{"name": "Moderator", "color": "#e5484d"}, ...]}`. The
   # list replaces what the account wears; the gate trims and caps it.
   def set_roles(req) do
-    with {:ok, admin} <- AdminAuth.require_admin(req),
-         {:ok, id} <- parse_uuid(req[:path_params]["id"]) do
+    admin = req.assigns.current_account
+
+    with {:ok, id} <- parse_uuid(req[:path_params]["id"]) do
       rows = Map.get(decode_body(req), "roles")
 
       case GatewayRpc.run(SukhiFedi.Accounts, :set_roles, [id, admin.id, rows]) do
@@ -154,7 +151,6 @@ defmodule SukhiApi.Capabilities.Admin do
         other -> rpc_error(other)
       end
     else
-      {:error, :forbidden} -> ok(403, %{error: "admin_required"})
       {:error, :bad_id} -> ok(400, %{error: "invalid_id"})
     end
   end
@@ -162,40 +158,45 @@ defmodule SukhiApi.Capabilities.Admin do
   # ── reports ──────────────────────────────────────────────────────────────
 
   def list_reports(req) do
-    with {:ok, _admin} <- AdminAuth.require_admin(req) do
-      q = parse_query(req[:query])
-      status = status_filter(q["status"])
-      pagination = OffsetPagination.parse(req[:query])
+    q = parse_query(req[:query])
+    status = status_filter(q["status"])
+    pagination = OffsetPagination.parse(req[:query])
 
-      case GatewayRpc.run(SukhiFedi.Addons.Moderation, :list_reports, [status, pagination]) do
-        {:ok, {reports, total}} ->
-          page(AdminReport.render_list(reports), pagination, total)
+    case GatewayRpc.run(SukhiFedi.Addons.Moderation, :list_reports, [status, pagination]) do
+      {:ok, {reports, total}} ->
+        page(AdminReport.render_list(reports), pagination, total)
 
-        other ->
-          rpc_error(other)
-      end
-    else
-      {:error, :forbidden} -> ok(403, %{error: "admin_required"})
+      other ->
+        rpc_error(other)
     end
   end
 
   def show_report(req) do
-    with {:ok, _admin} <- AdminAuth.require_admin(req),
-         {:ok, id} <- parse_id(req[:path_params]["id"]) do
+    with {:ok, id} <- parse_id(req[:path_params]["id"]) do
       case GatewayRpc.run(SukhiFedi.Addons.Moderation, :get_report, [id]) do
-        {:ok, report} -> ok(200, AdminReport.render(report))
+        {:ok, report} -> ok(200, Map.put(AdminReport.render(report), :context, report_context(id)))
         {:error, :not_found} -> ok(404, %{error: "report_not_found"})
         other -> rpc_error(other)
       end
     else
-      {:error, :forbidden} -> ok(403, %{error: "admin_required"})
       {:error, :bad_id} -> ok(400, %{error: "invalid_id"})
     end
   end
 
+  # The other reports about the same account and what admins already did,
+  # beside the report (GOV_PLAN §3b, 2). Missing it does not hide the
+  # report: `context` is then null.
+  defp report_context(id) do
+    case GatewayRpc.run(SukhiFedi.Addons.Moderation, :report_context, [id]) do
+      {:ok, %{} = context} -> AdminReport.render_context(context)
+      _ -> nil
+    end
+  end
+
   def resolve_report(req) do
-    with {:ok, admin} <- AdminAuth.require_admin(req),
-         {:ok, id} <- parse_id(req[:path_params]["id"]) do
+    admin = req.assigns.current_account
+
+    with {:ok, id} <- parse_id(req[:path_params]["id"]) do
       case GatewayRpc.run(SukhiFedi.Addons.Moderation, :resolve_report, [id, admin.id]) do
         {:ok, report} ->
           case GatewayRpc.run(SukhiFedi.Addons.Moderation, :get_report, [report.id]) do
@@ -210,7 +211,6 @@ defmodule SukhiApi.Capabilities.Admin do
           rpc_error(other)
       end
     else
-      {:error, :forbidden} -> ok(403, %{error: "admin_required"})
       {:error, :bad_id} -> ok(400, %{error: "invalid_id"})
     end
   end
@@ -218,122 +218,116 @@ defmodule SukhiApi.Capabilities.Admin do
   # ── domain blocks ────────────────────────────────────────────────────────
 
   def list_domain_blocks(req) do
-    with {:ok, _admin} <- AdminAuth.require_admin(req) do
-      pagination = OffsetPagination.parse(req[:query])
+    pagination = OffsetPagination.parse(req[:query])
 
-      case GatewayRpc.run(SukhiFedi.Addons.Moderation, :list_instance_blocks, [pagination]) do
-        {:ok, {blocks, total}} ->
-          page(AdminDomainBlock.render_list(blocks), pagination, total)
+    case GatewayRpc.run(SukhiFedi.Addons.Moderation, :list_instance_blocks, [pagination]) do
+      {:ok, {blocks, total}} ->
+        page(AdminDomainBlock.render_list(blocks), pagination, total)
 
-        other ->
-          rpc_error(other)
-      end
-    else
-      {:error, :forbidden} -> ok(403, %{error: "admin_required"})
+      other ->
+        rpc_error(other)
+    end
+  end
+
+  @doc """
+  `GET /api/admin/domain_blocks/impact?domain=` — what blocking `domain`
+  would cut, to read before deciding (`SukhiFedi.BlockImpact.for_domain/1`):
+  `known_accounts`, `we_follow` and `they_follow` (`follows`, and `people`
+  on our side), `reports` (`open`, `total`), and `block` (the one in place,
+  or `null`).
+  """
+  def domain_block_impact(req) do
+    case req[:query] |> parse_query() |> Map.get("domain") |> normalize_domain() do
+      nil ->
+        ok(422, %{error: "validation_failed", details: %{domain: ["can't be blank"]}})
+
+      domain ->
+        case GatewayRpc.run(SukhiFedi.BlockImpact, :for_domain, [domain]) do
+          {:ok, %{} = impact} -> ok(200, impact)
+          other -> rpc_error(other)
+        end
     end
   end
 
   def create_domain_block(req) do
-    with {:ok, admin} <- AdminAuth.require_admin(req) do
-      body = decode_body(req)
-      domain = body |> Map.get("domain") |> normalize_domain()
-      severity = body |> Map.get("severity") |> severity_or_default()
-      reason = Map.get(body, "reason")
+    admin = req.assigns.current_account
+    body = decode_body(req)
+    domain = body |> Map.get("domain") |> normalize_domain()
+    severity = body |> Map.get("severity") |> severity_or_default()
+    reason = Map.get(body, "reason")
 
-      cond do
-        is_nil(domain) ->
-          ok(422, %{error: "validation_failed", details: %{domain: ["can't be blank"]}})
+    cond do
+      is_nil(domain) ->
+        ok(422, %{error: "validation_failed", details: %{domain: ["can't be blank"]}})
 
-        true ->
-          case GatewayRpc.run(SukhiFedi.Addons.Moderation, :block_instance, [
-                 domain,
-                 severity,
-                 reason,
-                 admin.id
-               ]) do
-            {:ok, block} -> ok(200, AdminDomainBlock.render(block))
-            other -> rpc_error(other)
-          end
-      end
-    else
-      {:error, :forbidden} -> ok(403, %{error: "admin_required"})
+      true ->
+        case GatewayRpc.run(SukhiFedi.Addons.Moderation, :block_instance, [
+               domain,
+               severity,
+               reason,
+               admin.id
+             ]) do
+          {:ok, block} -> ok(200, AdminDomainBlock.render(block))
+          other -> rpc_error(other)
+        end
     end
   end
 
   def delete_domain_block(req) do
-    with {:ok, admin} <- AdminAuth.require_admin(req) do
-      q = parse_query(req[:query])
-      domain = q |> Map.get("domain") |> normalize_domain()
+    admin = req.assigns.current_account
+    q = parse_query(req[:query])
+    domain = q |> Map.get("domain") |> normalize_domain()
 
-      cond do
-        is_nil(domain) ->
-          ok(422, %{error: "validation_failed", details: %{domain: ["can't be blank"]}})
+    cond do
+      is_nil(domain) ->
+        ok(422, %{error: "validation_failed", details: %{domain: ["can't be blank"]}})
 
-        true ->
-          case GatewayRpc.run(SukhiFedi.Addons.Moderation, :unblock_instance, [domain, admin.id]) do
-            {:ok, %{domain: d}} -> ok(200, %{domain: d})
-            {:error, :not_found} -> ok(404, %{error: "domain_block_not_found"})
-            other -> rpc_error(other)
-          end
-      end
-    else
-      {:error, :forbidden} -> ok(403, %{error: "admin_required"})
+      true ->
+        case GatewayRpc.run(SukhiFedi.Addons.Moderation, :unblock_instance, [domain, admin.id]) do
+          {:ok, %{domain: d}} -> ok(200, %{domain: d})
+          {:error, :not_found} -> ok(404, %{error: "domain_block_not_found"})
+          other -> rpc_error(other)
+        end
     end
   end
 
   # ── announcements ────────────────────────────────────────────────────────
 
-  def list_announcements(req) do
-    with {:ok, _admin} <- AdminAuth.require_admin(req) do
-      case GatewayRpc.run(SukhiFedi.Announcements, :list_all, []) do
-        {:ok, list} when is_list(list) -> ok(200, MastodonAnnouncement.render_list(list))
-        other -> rpc_error(other)
-      end
-    else
-      {:error, :forbidden} -> ok(403, %{error: "admin_required"})
+  def list_announcements(_req) do
+    case GatewayRpc.run(SukhiFedi.Announcements, :list_all, []) do
+      {:ok, list} when is_list(list) -> ok(200, MastodonAnnouncement.render_list(list))
+      other -> rpc_error(other)
     end
   end
 
   def create_announcement(req) do
-    with {:ok, _admin} <- AdminAuth.require_admin(req) do
-      # New announcements go live by default — an admin writing one
-      # usually means it now. Pass `"published": false` to keep a draft.
-      attrs = Map.put_new(announcement_attrs(decode_body(req)), "published", true)
+    # New announcements go live by default — an admin writing one
+    # usually means it now. Pass `"published": false` to keep a draft.
+    attrs = Map.put_new(announcement_attrs(decode_body(req)), "published", true)
 
-      case GatewayRpc.run(SukhiFedi.Announcements, :create, [attrs]) do
-        {:ok, ann} -> ok(200, MastodonAnnouncement.render(ann))
-        {:error, %{} = cs} -> ok(422, %{error: "validation_failed", details: cs_errors(cs)})
-        other -> rpc_error(other)
-      end
-    else
-      {:error, :forbidden} -> ok(403, %{error: "admin_required"})
+    case GatewayRpc.run(SukhiFedi.Announcements, :create, [attrs]) do
+      {:ok, ann} -> ok(200, MastodonAnnouncement.render(ann))
+      {:error, %{} = cs} -> ok(422, %{error: "validation_failed", details: cs_errors(cs)})
+      other -> rpc_error(other)
     end
   end
 
   def update_announcement(req) do
-    with {:ok, _admin} <- AdminAuth.require_admin(req) do
-      attrs = announcement_attrs(decode_body(req))
+    attrs = announcement_attrs(decode_body(req))
 
-      case GatewayRpc.run(SukhiFedi.Announcements, :update, [req[:path_params]["id"], attrs]) do
-        {:ok, ann} -> ok(200, MastodonAnnouncement.render(ann))
-        {:error, :not_found} -> ok(404, %{error: "announcement_not_found"})
-        {:error, %{} = cs} -> ok(422, %{error: "validation_failed", details: cs_errors(cs)})
-        other -> rpc_error(other)
-      end
-    else
-      {:error, :forbidden} -> ok(403, %{error: "admin_required"})
+    case GatewayRpc.run(SukhiFedi.Announcements, :update, [req[:path_params]["id"], attrs]) do
+      {:ok, ann} -> ok(200, MastodonAnnouncement.render(ann))
+      {:error, :not_found} -> ok(404, %{error: "announcement_not_found"})
+      {:error, %{} = cs} -> ok(422, %{error: "validation_failed", details: cs_errors(cs)})
+      other -> rpc_error(other)
     end
   end
 
   def delete_announcement(req) do
-    with {:ok, _admin} <- AdminAuth.require_admin(req) do
-      case GatewayRpc.run(SukhiFedi.Announcements, :delete, [req[:path_params]["id"]]) do
-        {:ok, _} -> ok(200, %{})
-        {:error, :not_found} -> ok(404, %{error: "announcement_not_found"})
-        other -> rpc_error(other)
-      end
-    else
-      {:error, :forbidden} -> ok(403, %{error: "admin_required"})
+    case GatewayRpc.run(SukhiFedi.Announcements, :delete, [req[:path_params]["id"]]) do
+      {:ok, _} -> ok(200, %{})
+      {:error, :not_found} -> ok(404, %{error: "announcement_not_found"})
+      other -> rpc_error(other)
     end
   end
 
@@ -349,14 +343,10 @@ defmodule SukhiApi.Capabilities.Admin do
 
   # ── stats ────────────────────────────────────────────────────────────────
 
-  def stats(req) do
-    with {:ok, _admin} <- AdminAuth.require_admin(req) do
-      case GatewayRpc.run(SukhiFedi.Stats, :dashboard, []) do
-        {:ok, %{} = payload} -> ok(200, payload)
-        other -> rpc_error(other)
-      end
-    else
-      {:error, :forbidden} -> ok(403, %{error: "admin_required"})
+  def stats(_req) do
+    case GatewayRpc.run(SukhiFedi.Stats, :dashboard, []) do
+      {:ok, %{} = payload} -> ok(200, payload)
+      other -> rpc_error(other)
     end
   end
 

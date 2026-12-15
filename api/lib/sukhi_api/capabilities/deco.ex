@@ -26,7 +26,7 @@ defmodule SukhiApi.Capabilities.Deco do
 
   use SukhiApi.Capability, addon: :deco
 
-  alias SukhiApi.{AdminAuth, GatewayRpc}
+  alias SukhiApi.GatewayRpc
 
   @gateway SukhiFedi.Addons.Deco
 
@@ -37,7 +37,7 @@ defmodule SukhiApi.Capabilities.Deco do
       {:post, "/api/v1/deco/:slug/seen", &seen/1, scope: "write:statuses"},
       {:put, "/api/v1/deco/:slug/notify", &set_notify/1, scope: "write:accounts"},
       {:put, "/api/v1/deco/:slug/topic", &set_topic/1, scope: "write:statuses"},
-      {:post, "/api/v1/deco", &create_deco/1, scope: "write:statuses"},
+      {:post, "/api/v1/deco", &create_deco/1, scope: "write:statuses", admin: true},
       {:get, "/api/v1/deco/veranda", &peek/1, scope: "read:statuses"},
       {:get, "/api/v1/deco/posts/:id", &show_post/1},
       {:patch, "/api/v1/deco/posts/:id", &update_post/1, scope: "write:statuses"},
@@ -45,8 +45,8 @@ defmodule SukhiApi.Capabilities.Deco do
       {:post, "/api/v1/deco/posts/:id/replies", &reply/1, scope: "write:statuses"},
       {:post, "/api/v1/deco/posts/:id/report", &report_post/1, scope: "write:reports"},
       {:get, "/api/v1/deco/:slug", &show/1},
-      {:patch, "/api/v1/deco/:slug", &rename_deco/1, scope: "write:statuses"},
-      {:delete, "/api/v1/deco/:slug", &delete_deco/1, scope: "write:statuses"},
+      {:patch, "/api/v1/deco/:slug", &rename_deco/1, scope: "write:statuses", admin: true},
+      {:delete, "/api/v1/deco/:slug", &delete_deco/1, scope: "write:statuses", admin: true},
       {:get, "/api/v1/deco/:slug/tags", &list_tags/1},
       {:get, "/api/v1/deco/:slug/posts", &list_posts/1},
       {:get, "/api/v1/deco/:slug/flow", &list_flow/1},
@@ -92,35 +92,28 @@ defmodule SukhiApi.Capabilities.Deco do
   # 板を立てるのは admin だけ ── natadeco が小さいうちは、板の数を
   # 誰かが見て決める場所にしておく。読む・書くは誰でも、のまま。
   def create_deco(req) do
-    with {:ok, admin} <- AdminAuth.require_admin(req) do
-      body = decode_body(req)
-      call(
-        :create_deco,
-        [admin, take(body, [
-          "slug",
-          "name",
-          "description",
-          "name_i18n",
-          "description_i18n",
-          "local_only",
-          "has_actor"
-        ])],
-        &ok(201, &1)
-      )
-    else
-      {:error, :forbidden} -> ok(403, %{error: "admin_required"})
-    end
+    admin = req.assigns.current_account
+    body = decode_body(req)
+    call(
+      :create_deco,
+      [admin, take(body, [
+        "slug",
+        "name",
+        "description",
+        "name_i18n",
+        "description_i18n",
+        "local_only",
+        "has_actor"
+      ])],
+      &ok(201, &1)
+    )
   end
 
   # 板の名前を変えるのも admin ── 立てる・畳むと同じ口。slug は動かない。
   def rename_deco(req) do
-    with {:ok, _admin} <- AdminAuth.require_admin(req) do
-      body = decode_body(req)
-      attrs = take(body, ["name", "name_i18n", "kind"])
-      call(:rename_deco, [req[:path_params]["slug"], attrs], &ok(200, &1))
-    else
-      {:error, :forbidden} -> ok(403, %{error: "admin_required"})
-    end
+    body = decode_body(req)
+    attrs = take(body, ["name", "name_i18n", "kind"])
+    call(:rename_deco, [req[:path_params]["slug"], attrs], &ok(200, &1))
   end
 
   # その板で使われている #タグ と数。読むのは誰でも。
@@ -128,15 +121,11 @@ defmodule SukhiApi.Capabilities.Deco do
 
   # 板を畳むのも admin だけ ── 立てるのと対称。取り消せない。
   def delete_deco(req) do
-    with {:ok, _admin} <- AdminAuth.require_admin(req) do
-      case GatewayRpc.run(@gateway, :delete_deco, [req[:path_params]["slug"]]) do
-        {:ok, :ok} -> ok(204, %{})
-        {:error, :not_found} -> ok(404, %{error: "not_found"})
-        {:unavailable, why} -> ok(503, GatewayRpc.unavailable_body(why))
-        _ -> ok(500, %{error: "internal_error"})
-      end
-    else
-      {:error, :forbidden} -> ok(403, %{error: "admin_required"})
+    case GatewayRpc.run(@gateway, :delete_deco, [req[:path_params]["slug"]]) do
+      {:ok, :ok} -> ok(204, %{})
+      {:error, :not_found} -> ok(404, %{error: "not_found"})
+      {:unavailable, why} -> ok(503, GatewayRpc.unavailable_body(why))
+      _ -> ok(500, %{error: "internal_error"})
     end
   end
 

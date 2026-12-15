@@ -48,4 +48,31 @@ defmodule SukhiFedi.Visibility do
   @doc "手紙か。"
   @spec direct?(String.t() | nil) :: boolean()
   def direct?(v), do: v == "direct"
+
+  @doc """
+  この鯖の中だけに置く投稿か。外へは、作るときも直すときも消すときも
+  出さない ── 新しいフォロワーへの backfill にも入れない。
+
+  いままでは `local_only` が配送の payload にしか乗っておらず、作るとき
+  だけ止まって、編集・削除・backfill では外へ出ていた。投稿に保存して、
+  その四つが全部ここを聞く。
+
+  投稿(`Views.Note` か、同じ鍵を持つ map)を受ける。鍵の無いもの ──
+  保存する前に作られた投稿 ── は、外に出るものとして読む。
+  """
+  @spec local_only?(map() | nil) :: boolean()
+  def local_only?(%{local_only: true}), do: true
+  def local_only?(_), do: false
+
+  @doc """
+  外の鯖に見せてよい投稿か。AP の URL を引かれたとき、outbox や
+  replies の一覧、引用の申し出に答えるとき、ここを聞く。
+
+  公開で、かつこの鯖の中だけのものでないこと。いままでは公開かどうか
+  だけを見ていたので、`local_only` の投稿も URL を知っている相手には
+  渡していた。
+  """
+  @spec shown_to_peers?(map() | nil) :: boolean()
+  def shown_to_peers?(%{visibility: "public"} = note), do: not local_only?(note)
+  def shown_to_peers?(_), do: false
 end

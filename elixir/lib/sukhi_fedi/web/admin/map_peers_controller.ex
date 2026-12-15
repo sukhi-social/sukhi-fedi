@@ -53,7 +53,7 @@ defmodule SukhiFedi.Web.Admin.MapPeersController do
   end
 
   def remove(conn, domain) do
-    case MapPeers.remove(domain) do
+    case MapPeers.remove(domain, conn.assigns.admin.id) do
       {:ok, _} ->
         conn
         |> Render.put_flash(:info, "Removed #{domain} from the universe map.")
