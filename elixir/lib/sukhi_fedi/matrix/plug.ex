@@ -21,7 +21,8 @@ defmodule SukhiFedi.Matrix.Plug do
   Stage 2e (the Client-Server API for this server's own users,
   `SukhiFedi.Matrix.Client`): versions, sign-in by OAuth (`auth_metadata`,
   client registration), whoami, capabilities, filters, createRoom, join,
-  leave, invite, send, state, redact, members, messages and sync. Each of
+  leave, invite, send, state, redact, members, messages and sync; then
+  account data and push rules (`SukhiFedi.Matrix.Client.AccountData`). Each of
   these but the first four needs a user: `SukhiFedi.Matrix.Client.Auth` says
   who, here, before the endpoint runs, and nothing behind it asks again.
 
@@ -37,7 +38,7 @@ defmodule SukhiFedi.Matrix.Plug do
 
   alias SukhiFedi.Matrix
   alias SukhiFedi.Matrix.{Client, ClientRegistration, ServerKeys}
-  alias SukhiFedi.Matrix.Client.Auth
+  alias SukhiFedi.Matrix.Client.{AccountData, Auth}
 
   @unrecognized JSON.encode!(%{"errcode" => "M_UNRECOGNIZED", "error" => "Unrecognized request"})
 
@@ -115,8 +116,41 @@ defmodule SukhiFedi.Matrix.Plug do
   defp user(["user", user_id, "filter", _filter_id]),
     do: {:user, %{"GET" => fn _, who -> Client.get_filter(who, user_id) end}}
 
+  defp user(["user", user_id, "account_data", type]), do: account_data(user_id, "", type)
+
+  defp user(["user", user_id, "rooms", room, "account_data", type]),
+    do: account_data(user_id, room, type)
+
+  defp user(["pushrules"]), do: {:user, %{"GET" => fn _, who -> AccountData.push_rules(who, nil) end}}
+  defp user(["pushrules", scope]), do: {:user, %{"GET" => fn _, who -> AccountData.push_rules(who, scope) end}}
+
+  defp user(["pushrules", scope, kind, rule_id]) do
+    {:user,
+     %{
+       "GET" => fn _, who -> AccountData.get_rule(who, scope, kind, rule_id) end,
+       "PUT" => fn conn, who -> AccountData.put_rule(who, scope, kind, rule_id, body(conn), query(conn)) end,
+       "DELETE" => fn _, who -> AccountData.delete_rule(who, scope, kind, rule_id) end
+     }}
+  end
+
+  defp user(["pushrules", scope, kind, rule_id, field]) when field in ["enabled", "actions"] do
+    {:user,
+     %{
+       "GET" => fn _, who -> AccountData.get_rule(who, scope, kind, rule_id, field) end,
+       "PUT" => fn conn, who -> AccountData.set_rule(who, scope, kind, rule_id, field, body(conn)) end
+     }}
+  end
+
   defp user(["rooms", room | rest]), do: room(room, rest)
   defp user(_), do: nil
+
+  defp account_data(user_id, room, type) do
+    {:user,
+     %{
+       "GET" => fn _, who -> AccountData.get(who, user_id, room, type) end,
+       "PUT" => fn conn, who -> AccountData.put(who, user_id, room, type, body(conn)) end
+     }}
+  end
 
   defp room(room, ["join"]), do: {:user, %{"POST" => fn _, who -> Client.join(who, room) end}}
   defp room(room, ["leave"]), do: {:user, %{"POST" => fn _, who -> Client.leave(who, room) end}}

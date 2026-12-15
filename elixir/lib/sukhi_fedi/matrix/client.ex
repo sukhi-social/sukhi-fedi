@@ -19,7 +19,7 @@ defmodule SukhiFedi.Matrix.Client do
 
   alias SukhiFedi.Matrix
   alias SukhiFedi.Matrix.{Room, Store, Wake}
-  alias SukhiFedi.Matrix.Client.Auth
+  alias SukhiFedi.Matrix.Client.{AccountData, Auth}
   alias SukhiFedi.Matrix.Room.Events
 
   @type reply :: {pos_integer(), map()}
@@ -321,8 +321,10 @@ defmodule SukhiFedi.Matrix.Client do
   If nothing has, it waits up to `timeout` milliseconds (at most 30 s) for a
   room to ring (`SukhiFedi.Matrix.Wake`), then looks once more.
 
-  Filters are not applied yet, nor account data, presence, typing, receipts
-  or to-device messages: those parts come back empty.
+  Account data comes with it, the account's and each joined room's
+  (`SukhiFedi.Matrix.Client.AccountData`). Filters are not applied yet, nor
+  presence, typing, receipts or to-device messages: those parts come back
+  empty.
   """
   @spec sync(Auth.t(), map()) :: reply()
   def sync(%Auth{} = who, query) do
@@ -370,15 +372,18 @@ defmodule SukhiFedi.Matrix.Client do
         {room_id, trim(events)}
       end
 
+    {global, room_data, data_at} = AccountData.for_sync(who, nil)
+
     joined =
       Map.new(timelines, fn {room_id, {limited, timeline}} ->
-        {room_id, joined_room(who, room_id, timeline, limited, :full)}
+        {room_id, joined_room(who, room_id, timeline, limited, :full, room_data[room_id] || [])}
       end)
 
     invites = invites(memberships, nil)
     records = Enum.flat_map(timelines, fn {_, {_, timeline}} -> timeline end) ++ Enum.map(invites, &elem(&1, 1))
 
-    body(newest_token(records, nil), joined, invited_rooms(invites), %{})
+    next = newest_token(records, nil) |> newer(data_at)
+    body(next, joined, invited_rooms(invites), %{}, global)
   end
 
   # Rooms the user has been in throughout come with their new events; a room
@@ -391,18 +396,25 @@ defmodule SukhiFedi.Matrix.Client do
     events = Store.events_after(joined_ids, since, @sync_batch)
     by_room = Enum.group_by(events, & &1.room_id)
 
+    {global, room_data, data_at} = AccountData.for_sync(who, since)
+    # a room whose account data changed comes too, though nothing was said in it
+    room_ids = Enum.uniq(Map.keys(by_room) ++ Enum.filter(Map.keys(room_data), &(&1 in joined_ids)))
+
     joined =
-      for {room_id, room_events} <- by_room, into: %{} do
+      for room_id <- room_ids, into: %{} do
+        room_events = by_room[room_id] || []
         kind = if Enum.any?(room_events, &own_join?(&1, who.user_id)), do: :full, else: :none
-        {room_id, joined_room(who, room_id, room_events, false, kind)}
+        {room_id, joined_room(who, room_id, room_events, false, kind, room_data[room_id] || [])}
       end
 
     invites = invites(memberships, since)
     left = leaves(memberships, since)
-    next = newest_token(events ++ Enum.map(invites ++ left, &elem(&1, 1)), since)
-    body = body(next, joined, invited_rooms(invites), left_rooms(left, who))
+    next = newest_token(events ++ Enum.map(invites ++ left, &elem(&1, 1)), since) |> newer(data_at)
+    body = body(next, joined, invited_rooms(invites), left_rooms(left, who), global)
 
-    if joined == %{} and invites == [] and left == [], do: {:empty, body}, else: {:news, body}
+    if joined == %{} and invites == [] and left == [] and global == [],
+      do: {:empty, body},
+      else: {:news, body}
   end
 
   defp own_join?(%{event_type: "m.room.member", state_key: user, pdu: %{"content" => %{"membership" => "join"}}}, user),
@@ -414,7 +426,7 @@ defmodule SukhiFedi.Matrix.Client do
   defp trim(events), do: {false, events}
 
   # `:full`: the state as it stands, less what the timeline itself carries.
-  defp joined_room(who, room_id, timeline, limited, kind) do
+  defp joined_room(who, room_id, timeline, limited, kind, account_data) do
     in_timeline = MapSet.new(timeline, & &1.event_id)
 
     state =
@@ -438,7 +450,7 @@ defmodule SukhiFedi.Matrix.Client do
       "timeline" => timeline_body,
       "state" => %{"events" => state},
       "ephemeral" => %{"events" => []},
-      "account_data" => %{"events" => []},
+      "account_data" => %{"events" => account_data},
       "unread_notifications" => %{}
     }
   end
@@ -490,11 +502,16 @@ defmodule SukhiFedi.Matrix.Client do
     Enum.reduce(records, since, fn %{id: id}, acc -> if acc == nil or id > acc, do: id, else: acc end) || ""
   end
 
-  defp body(next, joined, invited, left) do
+  # The account data's place in the stream, if it is newer.
+  defp newer(token, nil), do: token
+  defp newer(token, at) when token == "" or at > token, do: at
+  defp newer(token, _at), do: token
+
+  defp body(next, joined, invited, left, account_data) do
     %{
       "next_batch" => next,
       "rooms" => %{"join" => joined, "invite" => invited, "leave" => left, "knock" => %{}},
-      "account_data" => %{"events" => []},
+      "account_data" => %{"events" => account_data},
       "presence" => %{"events" => []},
       "to_device" => %{"events" => []},
       "device_lists" => %{"changed" => [], "left" => []},

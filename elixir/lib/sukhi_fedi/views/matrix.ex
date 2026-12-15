@@ -130,3 +130,53 @@ defmodule SukhiFedi.Views.MatrixState do
   def move_changeset(state, event_id, membership),
     do: change(state, event_id: event_id, membership: membership)
 end
+
+defmodule SukhiFedi.Views.MatrixAccountData do
+  @moduledoc """
+  What a local user's clients keep on the server for themselves (Matrix
+  "account data"): one record per `{user_id, room_id, data_type}`, `room_id`
+  being "" for the account as a whole. `content` is the client's JSON object.
+
+  `stream` is a UUIDv7 made at each write, from the same clock as the
+  records' IDs, so it sorts among the room events' IDs: `/sync` gives the
+  account data whose `stream` is past its token. The record's own ID cannot
+  serve, as it stays the same when the content changes.
+  """
+  use Ecto.Schema
+  use Ecto.Hosi.View
+  import Ecto.Changeset
+
+  hosi_where(type: "matrix-account-data")
+  hosi_owner(:nobody)
+  hosi_final([:user_id, :room_id, :data_type])
+
+  hosi_unique([:user_id, :room_id, :data_type],
+    name: "matrix_account_data_user_room_type_index"
+  )
+
+  @primary_key {:id, Ecto.Hosi.UUIDv7, read_after_writes: true}
+  schema "matrix_account_data" do
+    hosi_attributes(SukhiFedi.Views.ActivityPub, type: :type, registered_at: :registered_at)
+
+    field :user_id, :string, source: :"matrix-account-data/user-id"
+    field :room_id, :string, source: :"matrix-account-data/room-id"
+    field :data_type, :string, source: :"matrix-account-data/type"
+    field :content, :map, source: :"matrix-account-data/content"
+    field :stream, :string, source: :"matrix-account-data/stream"
+  end
+
+  def changeset(data, attrs) do
+    data
+    # "" is the account as a whole, not a blank room
+    |> cast(attrs, [:user_id, :room_id, :data_type, :content, :stream], empty_values: [])
+    |> validate_required([:user_id, :data_type, :content, :stream])
+    |> then(&if(get_field(&1, :room_id), do: &1, else: add_error(&1, :room_id, "is missing")))
+    |> SukhiFedi.Views.Ids.put_new_id(:registered_at)
+    |> unique_constraint([:user_id, :room_id, :data_type],
+      name: "matrix_account_data_user_room_type_index"
+    )
+  end
+
+  @doc "New content, at a new place in the stream."
+  def content_changeset(data, content, stream), do: change(data, content: content, stream: stream)
+end

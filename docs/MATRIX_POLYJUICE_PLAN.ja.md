@@ -210,10 +210,21 @@ Matrix.Room ──► Matrix.Rules.check/3, resolve/3 ──► 主 (答えを�
 - 読めるのは、いま参加しているルームだけ。招待できるのはこのサーバーの人だけ(連合まで)。
 - 送信の transaction ID は `device/txnId` としてイベントの記録に残し、同じものが来たら同じ event_id を返す。ルームのプロセスの中で確かめるので、二重に作られない。送った端末には `unsigned.transaction_id` で返す。
 - `/sync`: 最初は参加しているルームの状態と新しい 20 件、それと招待。次からは `since` の後だけ。何もなければ `timeout`(最大 30 秒)まで待ち、ルームが鳴らしたら(`SukhiFedi.Matrix.Wake`)もう一度見る。トークンは記録の id。
-- まだ返さないもの: filter の中身、account data、push rules、presence、typing、receipts、to-device、鍵と E2EE、ルームの別名、プロフィール。
+- まだ返さないもの: filter の中身、account data と push rules(§4.4 で足した)、presence、typing、receipts、to-device、鍵と E2EE、ルームの別名、プロフィール。
 - 知っている弱いところ: 記録の id は UUIDv7 なので、同じ瞬間に別のルームで書かれたものが、まれに sync の境目で抜ける。Wake はノードの中だけ(ルームのプロセスと同じ)。
 
 **まだのもの:** なし(image の中での sara のコンパイルは §3.3)。
+
+### 4.4 連合の前に足すもの(2026-12-15 から)
+
+第 2 段のあと、第 3 段(連合)には進まずに止めた(2026-12-15)。連合がなくても Element で普通に使うのに要るものを、PR を一つずつ重ねて足す。順番は、account data と push rules、プロフィール、メディア、E2EE の鍵。そのあと、あると気持ちいいもの(入力中、既読、端末の一覧、ルームの別名と公開一覧)。状態解決 v1、署名の確かめ、ACL は連合のときに。
+
+**account data と push rules:**
+- account data は `SukhiFedi.Views.MatrixAccountData` に、`{user_id, room_id, type}` で一つ(アカウント全体は room_id が "")。中身はクライアントの JSON。書くたびに `stream` に新しい UUIDv7 を入れ、`/sync` はそれがトークンより後のものを返す。記録の id は中身が変わっても同じなので、トークンには使えない。
+- 読み書きできるのは本人だけ。この確かめは `SukhiFedi.Matrix.Client.AccountData` の一か所。書いたら本人の `/sync` を鳴らすので、別の端末にすぐ届く。`m.push_rules` と `m.fully_read` はサーバーが書くもの(仕様)なので、ここからは書けない(405 `M_BAD_JSON`)。
+- push rules は `SukhiFedi.Matrix.PushRules`。仕様の既定の規則を人ごとに埋めて作り、残すのは本人が変えたところだけ(自分の規則と、既定の on/off・actions)。仕様の既定が変わっても、全員に届く。クライアントには、いつも全体の形で見せる(`/pushrules/`、account data の `m.push_rules`、`/sync`)。
+- 規則は返すだけで、サーバーでは走らせない(通知の数え上げと push gateway は、まだ)。
+- 知っている弱いところ: 同じ人が二つの端末で同時に規則を変えると、後のほうだけが残る。
 
 ## 5. テスト
 

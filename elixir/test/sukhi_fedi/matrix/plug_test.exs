@@ -38,7 +38,7 @@ defmodule SukhiFedi.Matrix.PlugTest do
   end
 
   test "an endpoint the server does not implement is 404 M_UNRECOGNIZED" do
-    conn = Matrix.Plug.call(conn(:get, "/_matrix/client/v3/pushrules/"), [])
+    conn = Matrix.Plug.call(conn(:get, "/_matrix/client/v3/voip/turnServer"), [])
 
     assert conn.status == 404
     assert ["application/json" <> _] = Plug.Conn.get_resp_header(conn, "content-type")
@@ -71,7 +71,7 @@ defmodule SukhiFedi.Matrix.PlugTest do
     assert conn.status == 200
     assert %{"versions" => [_ | _]} = JSON.decode!(conn.resp_body)
 
-    conn = Router.call(conn(:get, "/_matrix/client/v3/pushrules/"), Router.init([]))
+    conn = Router.call(conn(:get, "/_matrix/client/v3/voip/turnServer"), Router.init([]))
     assert conn.status == 404
     assert %{"errcode" => "M_UNRECOGNIZED"} = JSON.decode!(conn.resp_body)
   end
@@ -185,7 +185,14 @@ defmodule SukhiFedi.Matrix.PlugTest do
           {:post, "/_matrix/client/v3/createRoom"},
           {:put, "/_matrix/client/v3/rooms/%21abc%3Asukhi.social/send/m.room.message/t1"},
           {:get, "/_matrix/client/v3/rooms/%21abc%3Asukhi.social/state/m.room.name"},
-          {:put, "/_matrix/client/v3/rooms/%21abc%3Asukhi.social/state/m.room.name/"}
+          {:put, "/_matrix/client/v3/rooms/%21abc%3Asukhi.social/state/m.room.name/"},
+          {:get, "/_matrix/client/v3/user/%40alice%3Asukhi.social/account_data/m.direct"},
+          {:put, "/_matrix/client/v3/user/%40alice%3Asukhi.social/rooms/%21abc%3Asukhi.social/account_data/m.tag"},
+          {:get, "/_matrix/client/v3/pushrules/"},
+          {:get, "/_matrix/client/v3/pushrules/global/"},
+          {:put, "/_matrix/client/v3/pushrules/global/content/cake"},
+          {:delete, "/_matrix/client/v3/pushrules/global/content/cake"},
+          {:put, "/_matrix/client/v3/pushrules/global/override/.m.rule.master/enabled"}
         ] do
       conn = Matrix.Plug.call(conn(method, path), [])
       assert conn.status == 401, "#{method} #{path}"

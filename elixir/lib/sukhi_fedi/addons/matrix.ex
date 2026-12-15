@@ -16,7 +16,9 @@ defmodule SukhiFedi.Addons.Matrix do
       signed in by sukhi's own OAuth as Matrix 1.15 describes it: a client
       registers itself (`SukhiFedi.Matrix.ClientRegistration`) and asks for
       the Matrix scopes; who is calling is settled once, in
-      `SukhiFedi.Matrix.Client.Auth`.
+      `SukhiFedi.Matrix.Client.Auth`. What a user's clients keep for
+      themselves, account data and push rules, is kept here too
+      (`SukhiFedi.Matrix.Client.AccountData`, `SukhiFedi.Matrix.PushRules`).
 
   Every other `/_matrix/*` path gets what the spec says for an endpoint a
   server does not implement (404 `M_UNRECOGNIZED`).

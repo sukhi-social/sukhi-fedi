@@ -74,7 +74,8 @@ defmodule SukhiFedi.Store.Hosi do
       SukhiFedi.Views.Emoji,
       SukhiFedi.Views.MatrixRoom,
       SukhiFedi.Views.MatrixEvent,
-      SukhiFedi.Views.MatrixState
+      SukhiFedi.Views.MatrixState,
+      SukhiFedi.Views.MatrixAccountData
     ]
   end
 

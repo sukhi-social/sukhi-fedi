@@ -3,7 +3,8 @@ defmodule SukhiFedi.Matrix.Store do
   @moduledoc """
   The one door to the Matrix rooms in the store (`SukhiFedi.Repo`): the rooms,
   their events and their current state (`SukhiFedi.Views.MatrixRoom`,
-  `MatrixEvent`, `MatrixState`).
+  `MatrixEvent`, `MatrixState`), and what local users keep for themselves
+  (`MatrixAccountData`).
 
   It writes only what it is given: whether an event may enter is decided
   before, by `SukhiFedi.Matrix.Rules`, and the events of one room are written
@@ -15,7 +16,7 @@ defmodule SukhiFedi.Matrix.Store do
   import Ecto.Query
 
   alias SukhiFedi.Repo
-  alias SukhiFedi.Views.{MatrixEvent, MatrixRoom, MatrixState}
+  alias SukhiFedi.Views.{MatrixAccountData, MatrixEvent, MatrixRoom, MatrixState}
 
   @typedoc "An event as a map of its JSON, with its `event_id`."
   @type pdu :: map()
@@ -225,6 +226,54 @@ defmodule SukhiFedi.Matrix.Store do
 
       event ->
         {:ok, _} = Repo.update(MatrixEvent.redact_changeset(event, redacted_pdu))
+        :ok
+    end
+  end
+
+  # ── account data ────────────────────────────────────────────────────────
+
+  @doc """
+  A user's account data of this type, for the account (`room_id` "") or for
+  one room, or nil.
+  """
+  @spec account_data(String.t(), String.t(), String.t()) :: %MatrixAccountData{} | nil
+  def account_data(user_id, room_id, type) do
+    Repo.one(
+      from a in MatrixAccountData,
+        where: a.user_id == ^user_id and a.room_id == ^room_id and a.data_type == ^type
+    )
+  end
+
+  @doc """
+  All of a user's account data, the account's and the rooms'. A user keeps
+  a few dozen kinds at most, so `/sync` reads them all and keeps what is
+  past its token.
+  """
+  @spec account_data(String.t()) :: [%MatrixAccountData{}]
+  def account_data(user_id), do: Repo.all(from a in MatrixAccountData, where: a.user_id == ^user_id)
+
+  @doc """
+  Keep `content` as the user's account data of this type, in place of what
+  was there, at a new place in the stream. Two writes at once: the later
+  one stands.
+  """
+  @spec put_account_data(String.t(), String.t(), String.t(), map(), pos_integer()) :: :ok
+  def put_account_data(user_id, room_id, type, content, tries \\ 2) when is_map(content) do
+    stream = Ecto.UUID.generate(version: 7, precision: :monotonic)
+
+    case account_data(user_id, room_id, type) do
+      nil ->
+        attrs = %{user_id: user_id, room_id: room_id, data_type: type, content: content, stream: stream}
+
+        case Repo.insert(MatrixAccountData.changeset(%MatrixAccountData{}, attrs)) do
+          {:ok, _} -> :ok
+          # someone made it between the read and the insert
+          {:error, _} when tries > 1 -> put_account_data(user_id, room_id, type, content, tries - 1)
+          {:error, changeset} -> raise "account data not kept: #{inspect(changeset.errors)}"
+        end
+
+      row ->
+        {:ok, _} = Repo.update(MatrixAccountData.content_changeset(row, content, stream))
         :ok
     end
   end
