@@ -199,4 +199,40 @@ defmodule SukhiApi.Capabilities.AdminReadsTest do
       assert {200, []} = get("/api/admin/today")
     end
   end
+
+  describe "GET /api/admin/reach" do
+    test "one entry per server, with its times as ISO 8601" do
+      answer(%{
+        {SukhiFedi.Reach, :unreached} => [
+          %{
+            host: "slow.example",
+            retrying: 3,
+            given_up: 1,
+            inboxes: 2,
+            since: ~U[2026-12-14 09:00:00Z],
+            resting_until: ~U[2026-12-16 00:00:00Z],
+            last_error: "timeout"
+          }
+        ]
+      })
+
+      assert {200,
+              [
+                %{
+                  "host" => "slow.example",
+                  "retrying" => 3,
+                  "given_up" => 1,
+                  "inboxes" => 2,
+                  "since" => "2026-12-14T09:00:00Z",
+                  "resting_until" => "2026-12-16T00:00:00Z",
+                  "last_error" => "timeout"
+                }
+              ]} = get("/api/admin/reach")
+    end
+
+    test "nothing late is an empty list" do
+      answer(%{{SukhiFedi.Reach, :unreached} => []})
+      assert {200, []} = get("/api/admin/reach")
+    end
+  end
 end
