@@ -38,7 +38,7 @@ defmodule SukhiFedi.Matrix.PlugTest do
   end
 
   test "an endpoint the server does not implement is 404 M_UNRECOGNIZED" do
-    conn = Matrix.Plug.call(conn(:get, "/_matrix/client/versions"), [])
+    conn = Matrix.Plug.call(conn(:get, "/_matrix/client/v3/pushrules/"), [])
 
     assert conn.status == 404
     assert ["application/json" <> _] = Plug.Conn.get_resp_header(conn, "content-type")
@@ -68,8 +68,24 @@ defmodule SukhiFedi.Matrix.PlugTest do
     Application.put_env(:sukhi_fedi, :matrix_configured, true)
     conn = Router.call(conn(:get, "/_matrix/client/versions"), Router.init([]))
 
+    assert conn.status == 200
+    assert %{"versions" => [_ | _]} = JSON.decode!(conn.resp_body)
+
+    conn = Router.call(conn(:get, "/_matrix/client/v3/pushrules/"), Router.init([]))
     assert conn.status == 404
     assert %{"errcode" => "M_UNRECOGNIZED"} = JSON.decode!(conn.resp_body)
+  end
+
+  test "the router passes a JSON body through to client registration" do
+    Application.put_env(:sukhi_fedi, :matrix_configured, true)
+
+    conn =
+      conn(:post, "/_matrix/client/unstable/social.sukhi/oauth/register", JSON.encode!(%{"client_uri" => "http://x"}))
+      |> Plug.Conn.put_req_header("content-type", "application/json")
+      |> Router.call(Router.init([]))
+
+    assert conn.status == 400
+    assert %{"error" => "invalid_client_metadata"} = JSON.decode!(conn.resp_body)
   end
 
   test "the router keeps /.well-known/matrix shut while the addon is off, and opens it when on" do
@@ -122,5 +138,72 @@ defmodule SukhiFedi.Matrix.PlugTest do
 
   test "an unknown well-known file is 404 M_UNRECOGNIZED" do
     assert get("/.well-known/matrix/support").status == 404
+  end
+
+  test "versions are served to anyone" do
+    conn = get("/_matrix/client/versions")
+
+    assert conn.status == 200
+    assert %{"versions" => versions} = json!(conn)
+    assert "v1.15" in versions
+  end
+
+  test "auth_metadata tells a client where to sign in and register" do
+    conn = get("/_matrix/client/v1/auth_metadata")
+
+    assert conn.status == 200
+    meta = json!(conn)
+    assert meta["issuer"] == "https://sukhi.social/"
+    assert meta["registration_endpoint"] ==
+             "https://sukhi.social/_matrix/client/unstable/social.sukhi/oauth/register"
+  end
+
+  test "the old login says there is no flow to use" do
+    assert json!(get("/_matrix/client/v3/login")) == %{"flows" => []}
+  end
+
+  test "registration takes POST only, and refuses bad metadata with 400" do
+    assert Matrix.Plug.call(conn(:get, "/_matrix/client/unstable/social.sukhi/oauth/register"), []).status == 405
+
+    conn =
+      conn(:post, "/_matrix/client/unstable/social.sukhi/oauth/register", "")
+      |> Map.put(:body_params, %{"client_uri" => "https://sukhi.social/x"})
+      |> Matrix.Plug.call([])
+
+    assert conn.status == 400
+
+    assert json!(conn) == %{
+             "error" => "invalid_client_metadata",
+             "error_description" => "client_uri may not be on this server"
+           }
+  end
+
+  test "an endpoint that needs a user is 401 M_MISSING_TOKEN without one" do
+    for {method, path} <- [
+          {:get, "/_matrix/client/v3/account/whoami"},
+          {:get, "/_matrix/client/v3/sync"},
+          {:post, "/_matrix/client/v3/createRoom"},
+          {:put, "/_matrix/client/v3/rooms/%21abc%3Asukhi.social/send/m.room.message/t1"},
+          {:get, "/_matrix/client/v3/rooms/%21abc%3Asukhi.social/state/m.room.name"},
+          {:put, "/_matrix/client/v3/rooms/%21abc%3Asukhi.social/state/m.room.name/"}
+        ] do
+      conn = Matrix.Plug.call(conn(method, path), [])
+      assert conn.status == 401, "#{method} #{path}"
+      assert %{"errcode" => "M_MISSING_TOKEN"} = json!(conn)
+    end
+  end
+
+  test "a known client path with the wrong method is 405, before any token is asked for" do
+    conn = Matrix.Plug.call(conn(:post, "/_matrix/client/v3/sync"), [])
+    assert conn.status == 405
+
+    conn = Matrix.Plug.call(conn(:delete, "/_matrix/client/v3/rooms/%21abc%3Asukhi.social/state/m.room.name"), [])
+    assert conn.status == 405
+  end
+
+  test "a path that cannot be percent-decoded is 400" do
+    conn = Matrix.Plug.call(conn(:get, "/_matrix/client/v3/rooms/%ZZ/state"), [])
+    assert conn.status == 400
+    assert %{"errcode" => "M_INVALID_PARAM"} = json!(conn)
   end
 end

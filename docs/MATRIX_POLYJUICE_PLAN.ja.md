@@ -196,7 +196,20 @@ Matrix.Room ──► Matrix.Rules.check/3, resolve/3 ──► 主 (答えを�
 - redaction は、送り手本人か redact の力がある人なら中身を消す(store と、いまの状態の両方)。規則は redaction 自体を通す(v3 から)ので、消すかどうかはここで決める。
 - 署名の鍵はメッセージに乗せない(関数で渡し、封をするところで取り出す)。プロセスが落ちたときの記録に、最後のメッセージが出るため。
 
-**まだのもの:** image の中での sara のコンパイル(Dockerfile)。2e。
+**2e クライアント API とログイン(書いた、CI で確かめ中):** ログインは Matrix 1.15 の OAuth 2.0 に合わせる(§6 で決めた)。新しいしくみは作らず、sukhi の OAuth に足す。
+- sukhi の OAuth: 秘密を持たない公開クライアント(`oauth_apps.public_client`)。公開クライアントは PKCE が必ず要り、refresh と revoke は client_id だけ。秘密を送ってきたら断る。この判断は `OAuth.authenticate_client/2` の一か所。
+  スコープ `urn:matrix:client:device:<id>`(id は 10 文字以上の unreserved 文字)は、`urn:matrix:client:api:*` を持つアプリだけが名乗れる。同意画面は `response_mode`(query か fragment)を通し、Matrix のスコープを読める言葉で出す。
+- 動的登録(RFC 7591): `POST /_matrix/client/unstable/social.sukhi/oauth/register`。`SukhiFedi.Matrix.ClientRegistration` が決める。client_uri は https で、このサーバーの host は不可(同意なしで通る自分の web と見分けがつかなくなるため)。
+  redirect は、web なら client_uri の host 以下の https、native なら host を逆に書いた独自スキーム(`io.element.app:/callback`)か loopback の http。公開クライアントだけ、上限は `urn:matrix:client:api:*`。アドオンが有効なときだけ開く。
+- 入口の確かめ: `SukhiFedi.Matrix.Client.Auth` の一か所。Bearer → token が生きている → 人のアカウント(client credentials は不可) → ローカルで止められていない → api のスコープと、ちょうど一つの device。期限切れは `M_UNKNOWN_TOKEN` に `soft_logout`。
+- `SukhiFedi.Matrix.Plug` が道案内(誰でもよい口と、人が要る口。人が要る口は先に Auth)。`SukhiFedi.Matrix.Client` が中身: versions、auth_metadata、whoami、capabilities、filter(受け取るだけ)、createRoom、join(ルーム ID だけ)、leave、invite、send、state、redact、members、joined_members、messages、sync。
+- 読めるのは、いま参加しているルームだけ。招待できるのはこのサーバーの人だけ(連合まで)。
+- 送信の transaction ID は `device/txnId` としてイベントの記録に残し、同じものが来たら同じ event_id を返す。ルームのプロセスの中で確かめるので、二重に作られない。送った端末には `unsigned.transaction_id` で返す。
+- `/sync`: 最初は参加しているルームの状態と新しい 20 件、それと招待。次からは `since` の後だけ。何もなければ `timeout`(最大 30 秒)まで待ち、ルームが鳴らしたら(`SukhiFedi.Matrix.Wake`)もう一度見る。トークンは記録の id。
+- まだ返さないもの: filter の中身、account data、push rules、presence、typing、receipts、to-device、鍵と E2EE、ルームの別名、プロフィール。
+- 知っている弱いところ: 記録の id は UUIDv7 なので、同じ瞬間に別のルームで書かれたものが、まれに sync の境目で抜ける。Wake はノードの中だけ(ルームのプロセスと同じ)。
+
+**まだのもの:** image の中での sara のコンパイル(Dockerfile)。
 
 ## 5. テスト
 

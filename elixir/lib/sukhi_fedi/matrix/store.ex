@@ -28,16 +28,20 @@ defmodule SukhiFedi.Matrix.Store do
   def create_room(room_id, version, creator, [_ | _] = pdus) do
     room = MatrixRoom.changeset(%MatrixRoom{}, %{room_id: room_id, version: version, creator: creator})
 
-    case write([{:insert, {:room, room}} | steps(room_id, pdus, %{})]) do
+    case write([{:insert, {:room, room}} | steps(room_id, pdus, %{}, %{})]) do
       {:error, {:room, _}} -> {:error, :exists}
       other -> other
     end
   end
 
-  @doc "Record events the room has accepted, in order, and the state they change."
-  @spec append(String.t(), [pdu()]) :: :ok | {:error, term()}
-  def append(room_id, pdus) when is_list(pdus) do
-    write(steps(room_id, pdus, state_rows(room_id, pdus)))
+  @doc """
+  Record events the room has accepted, in order, and the state they change.
+  `txns` gives the client transaction ID of an event a local client sent
+  (`event_id => "device/txnId"`).
+  """
+  @spec append(String.t(), [pdu()], %{optional(String.t()) => String.t()}) :: :ok | {:error, term()}
+  def append(room_id, pdus, txns \\ %{}) when is_list(pdus) do
+    write(steps(room_id, pdus, state_rows(room_id, pdus), txns))
   end
 
   defp write(steps) do
@@ -49,11 +53,13 @@ defmodule SukhiFedi.Matrix.Store do
 
   # One insert per event; per `{type, state_key}`, the state record moved to
   # the last event that holds it (or made, if the room has none yet).
-  defp steps(room_id, pdus, rows) do
+  defp steps(room_id, pdus, rows, txns) do
     events =
       pdus
       |> Enum.with_index()
-      |> Enum.map(fn {pdu, i} -> {:insert, {{:event, i}, event_changeset(room_id, pdu)}} end)
+      |> Enum.map(fn {pdu, i} ->
+        {:insert, {{:event, i}, event_changeset(room_id, pdu, txns[pdu["event_id"]])}}
+      end)
 
     state =
       pdus
@@ -82,8 +88,9 @@ defmodule SukhiFedi.Matrix.Store do
     events ++ state
   end
 
-  defp event_changeset(room_id, pdu) do
+  defp event_changeset(room_id, pdu, txn) do
     MatrixEvent.changeset(%MatrixEvent{}, %{
+      txn: txn,
       event_id: pdu["event_id"],
       room_id: room_id,
       event_type: pdu["type"],
@@ -140,6 +147,37 @@ defmodule SukhiFedi.Matrix.Store do
   @doc "The event, or nil."
   @spec event(String.t()) :: %MatrixEvent{} | nil
   def event(event_id), do: Repo.one(from e in MatrixEvent, where: e.event_id == ^event_id)
+
+  @doc """
+  The event `sender` already sent to `room_id` under this transaction ID, or
+  nil.
+  """
+  @spec event_by_txn(String.t(), String.t(), String.t()) :: %MatrixEvent{} | nil
+  def event_by_txn(room_id, sender, txn) do
+    Repo.one(
+      from e in MatrixEvent,
+        where: e.room_id == ^room_id and e.sender == ^sender and e.txn == ^txn,
+        limit: 1
+    )
+  end
+
+  @doc """
+  Every room `user_id` has a membership in now, with it (`"join"`,
+  `"invite"`, `"leave"`, `"ban"`, `"knock"`) and the event that set it.
+  """
+  @spec memberships(String.t()) :: [{String.t(), String.t(), String.t()}]
+  def memberships(user_id) do
+    Repo.all(
+      from s in MatrixState,
+        where: s.event_type == "m.room.member" and s.state_key == ^user_id,
+        select: {s.room_id, s.membership, s.event_id}
+    )
+  end
+
+  @doc "The events, by ID, in no order."
+  @spec events([String.t()]) :: [%MatrixEvent{}]
+  def events([]), do: []
+  def events(event_ids), do: Repo.all(from e in MatrixEvent, where: e.event_id in ^event_ids)
 
   @doc "The rooms `user_id` is joined to now."
   @spec joined_rooms(String.t()) :: [String.t()]

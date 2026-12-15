@@ -40,6 +40,10 @@ defmodule SukhiFedi.Views.MatrixEvent do
   record's id sorts by the time it was stored, so it is the room's stream
   order (`/sync`, `/messages`).
 
+  `txn` is the client's transaction ID (`device_id/txnId`) when a local user
+  sent the event: a retried send is answered with the event already made,
+  and the sender's own client is told which of its sends this was.
+
   Only `pdu` changes, when the event is redacted; everything else is final.
   """
   use Ecto.Schema
@@ -48,7 +52,7 @@ defmodule SukhiFedi.Views.MatrixEvent do
 
   hosi_where(type: "matrix-event")
   hosi_owner(:nobody)
-  hosi_final([:event_id, :room_id, :event_type, :state_key, :sender, :depth])
+  hosi_final([:event_id, :room_id, :event_type, :state_key, :sender, :depth, :txn])
   hosi_unique(:event_id, name: "matrix_events_event_id_index")
 
   @primary_key {:id, Ecto.Hosi.UUIDv7, read_after_writes: true}
@@ -63,12 +67,13 @@ defmodule SukhiFedi.Views.MatrixEvent do
     field :sender, :string, source: :"matrix-event/sender"
     field :depth, :integer, source: :"matrix-event/depth"
     field :pdu, :map, source: :"matrix-event/pdu"
+    field :txn, :string, source: :"matrix-event/txn"
   end
 
   def changeset(event, attrs) do
     event
     # "" is a state key, not a blank one
-    |> cast(attrs, [:event_id, :room_id, :event_type, :state_key, :sender, :depth, :pdu],
+    |> cast(attrs, [:event_id, :room_id, :event_type, :state_key, :sender, :depth, :pdu, :txn],
       empty_values: []
     )
     |> validate_required([:event_id, :room_id, :event_type, :sender, :depth, :pdu])

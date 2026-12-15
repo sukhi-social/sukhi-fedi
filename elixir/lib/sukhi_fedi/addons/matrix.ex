@@ -11,7 +11,12 @@ defmodule SukhiFedi.Addons.Matrix do
       (`SukhiFedi.Matrix.ServerKeys`), the federation version, and the
       well-known files. The server name is `DOMAIN` (`SukhiFedi.Matrix`).
     * stage 2 (under way) — rooms among this server's own users. "May this
-      event enter?" is answered in one place, `SukhiFedi.Matrix.Rules`.
+      event enter?" is answered in one place, `SukhiFedi.Matrix.Rules`. Users
+      come in through the Client-Server API (`SukhiFedi.Matrix.Client`),
+      signed in by sukhi's own OAuth as Matrix 1.15 describes it: a client
+      registers itself (`SukhiFedi.Matrix.ClientRegistration`) and asks for
+      the Matrix scopes; who is calling is settled once, in
+      `SukhiFedi.Matrix.Client.Auth`.
 
   Every other `/_matrix/*` path gets what the spec says for an endpoint a
   server does not implement (404 `M_UNRECOGNIZED`).

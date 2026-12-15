@@ -18,6 +18,13 @@ defmodule SukhiFedi.Matrix.Plug do
   None of these needs a signature from the caller: they are how a caller
   finds out what to check against.
 
+  Stage 2e (the Client-Server API for this server's own users,
+  `SukhiFedi.Matrix.Client`): versions, sign-in by OAuth (`auth_metadata`,
+  client registration), whoami, capabilities, filters, createRoom, join,
+  leave, invite, send, state, redact, members, messages and sync. Each of
+  these but the first four needs a user: `SukhiFedi.Matrix.Client.Auth` says
+  who, here, before the endpoint runs, and nothing behind it asks again.
+
   Every other path gets what the spec gives for an endpoint a server does not
   implement: 404 `M_UNRECOGNIZED`; a known path with the wrong method gets
   405 `M_UNRECOGNIZED` (Client-Server API, "Common error codes"). A client
@@ -29,7 +36,8 @@ defmodule SukhiFedi.Matrix.Plug do
   import Plug.Conn
 
   alias SukhiFedi.Matrix
-  alias SukhiFedi.Matrix.ServerKeys
+  alias SukhiFedi.Matrix.{Client, ClientRegistration, ServerKeys}
+  alias SukhiFedi.Matrix.Client.Auth
 
   @unrecognized JSON.encode!(%{"errcode" => "M_UNRECOGNIZED", "error" => "Unrecognized request"})
 
@@ -39,52 +47,162 @@ defmodule SukhiFedi.Matrix.Plug do
   @impl true
   # HEAD arrives as GET: the router runs Plug.Head first.
   def call(%Plug.Conn{method: method, path_info: path} = conn, _opts) do
-    case {route(path), method} do
-      {nil, _} -> unrecognized(conn)
-      {endpoint, "GET"} -> endpoint(conn, endpoint)
-      {_endpoint, _} -> wrong_method(conn)
+    case segments(path) do
+      {:ok, segments} ->
+        case route(segments) do
+          nil -> unrecognized(conn)
+          {who, methods} -> serve(conn, who, Map.get(methods, method))
+        end
+
+      :error ->
+        reply(conn, {400, %{"errcode" => "M_INVALID_PARAM", "error" => "Malformed path"}})
     end
   end
 
-  # The paths this stage answers. `/_matrix/key/v2/server/{keyId}` is the
-  # deprecated form; servers still send it, and the answer is the same.
-  defp route(["_matrix", "key", "v2", "server"]), do: :keys
-  defp route(["_matrix", "key", "v2", "server", _key_id]), do: :keys
-  defp route(["_matrix", "federation", "v1", "version"]), do: :version
-  defp route([".well-known", "matrix", "server"]), do: :well_known_server
-  defp route([".well-known", "matrix", "client"]), do: :well_known_client
-  defp route(_), do: nil
-
-  defp endpoint(conn, :keys), do: json(conn, ServerKeys.document())
-
-  defp endpoint(conn, :version) do
-    json(conn, %{
-      "server" => %{
-        "name" => "sukhi-fedi",
-        "version" => SukhiFedi.Web.NodeinfoController.software_version()
-      }
-    })
+  # Room IDs, event IDs and user IDs come percent-encoded in the path
+  # (`%21abc%3Asukhi.social`).
+  defp segments(path) do
+    {:ok, Enum.map(path, &URI.decode/1)}
+  rescue
+    ArgumentError -> :error
   end
 
-  defp endpoint(conn, :well_known_server) do
-    conn
-    |> put_resp_header("cache-control", "max-age=3600, public")
-    |> json(%{"m.server" => Matrix.federation_address()})
+  defp serve(conn, _who, nil), do: wrong_method(conn)
+  defp serve(conn, :public, endpoint), do: reply(conn, endpoint.(conn, nil))
+
+  defp serve(conn, :user, endpoint) do
+    case Auth.authenticate(conn) do
+      {:ok, who} -> reply(conn, endpoint.(conn, who))
+      {:error, status, body} -> reply(conn, {status, body})
+    end
+  end
+
+  # The paths served, each with who may call it (`:public`, or `:user`
+  # after `Auth`) and what each method does. `/_matrix/key/v2/server/{keyId}`
+  # is the deprecated form; servers still send it, and the answer is the same.
+  defp route(["_matrix", "key", "v2", "server"]), do: get(&keys/2)
+  defp route(["_matrix", "key", "v2", "server", _key_id]), do: get(&keys/2)
+  defp route(["_matrix", "federation", "v1", "version"]), do: get(&version/2)
+  defp route([".well-known", "matrix", "server"]), do: get(&well_known_server/2)
+  defp route([".well-known", "matrix", "client"]), do: get(&well_known_client/2)
+
+  defp route(["_matrix", "client" | rest]), do: client(rest)
+  defp route(_), do: nil
+
+  defp client(["versions"]), do: get(fn _, _ -> Client.versions() end)
+  defp client(["v1", "auth_metadata"]), do: get(fn _, _ -> Client.auth_metadata() end)
+
+  defp client(["unstable", "social.sukhi", "oauth", "register"]),
+    do: {:public, %{"POST" => fn conn, _ -> register(conn) end}}
+
+  defp client(["v3", "login"]), do: get(fn _, _ -> Client.login_flows() end)
+  defp client(["v3" | rest]), do: user(rest)
+  defp client(_), do: nil
+
+  defp user(["account", "whoami"]), do: {:user, %{"GET" => fn _, who -> Client.whoami(who) end}}
+  defp user(["capabilities"]), do: {:user, %{"GET" => fn _, who -> Client.capabilities(who) end}}
+  defp user(["sync"]), do: {:user, %{"GET" => fn conn, who -> Client.sync(who, query(conn)) end}}
+  defp user(["joined_rooms"]), do: {:user, %{"GET" => fn _, who -> Client.joined_rooms(who) end}}
+
+  defp user(["createRoom"]),
+    do: {:user, %{"POST" => fn conn, who -> Client.create_room(who, body(conn)) end}}
+
+  defp user(["join", room]), do: {:user, %{"POST" => fn _, who -> Client.join(who, room) end}}
+
+  defp user(["user", user_id, "filter"]),
+    do: {:user, %{"POST" => fn _, who -> Client.put_filter(who, user_id) end}}
+
+  defp user(["user", user_id, "filter", _filter_id]),
+    do: {:user, %{"GET" => fn _, who -> Client.get_filter(who, user_id) end}}
+
+  defp user(["rooms", room | rest]), do: room(room, rest)
+  defp user(_), do: nil
+
+  defp room(room, ["join"]), do: {:user, %{"POST" => fn _, who -> Client.join(who, room) end}}
+  defp room(room, ["leave"]), do: {:user, %{"POST" => fn _, who -> Client.leave(who, room) end}}
+
+  defp room(room, ["invite"]),
+    do: {:user, %{"POST" => fn conn, who -> Client.invite(who, room, body(conn)) end}}
+
+  defp room(room, ["send", type, txn]),
+    do: {:user, %{"PUT" => fn conn, who -> Client.send_event(who, room, type, txn, body(conn)) end}}
+
+  defp room(room, ["redact", event_id, txn]),
+    do: {:user, %{"PUT" => fn conn, who -> Client.redact(who, room, event_id, txn, body(conn)) end}}
+
+  defp room(room, ["state"]), do: {:user, %{"GET" => fn _, who -> Client.state(who, room) end}}
+  defp room(room, ["state", type]), do: state(room, type, "")
+  defp room(room, ["state", type, key]), do: state(room, type, key)
+  defp room(room, ["members"]), do: {:user, %{"GET" => fn _, who -> Client.members(who, room) end}}
+
+  defp room(room, ["joined_members"]),
+    do: {:user, %{"GET" => fn _, who -> Client.joined_members(who, room) end}}
+
+  defp room(room, ["messages"]),
+    do: {:user, %{"GET" => fn conn, who -> Client.messages(who, room, query(conn)) end}}
+
+  defp room(_room, _), do: nil
+
+  defp state(room, type, key) do
+    {:user,
+     %{
+       "GET" => fn _, who -> Client.state_event(who, room, type, key) end,
+       "PUT" => fn conn, who -> Client.put_state(who, room, type, key, body(conn)) end
+     }}
+  end
+
+  defp get(endpoint), do: {:public, %{"GET" => endpoint}}
+
+  # The router has parsed a JSON body already; a body that is not a JSON
+  # object arrives under "_json", and is no event content.
+  defp body(%Plug.Conn{body_params: %{"_json" => _}}), do: %{}
+  defp body(%Plug.Conn{body_params: params}) when is_map(params) and not is_struct(params),
+    do: params
+
+  defp body(_conn), do: %{}
+
+  defp query(conn), do: fetch_query_params(conn).query_params
+
+  defp register(conn) do
+    case ClientRegistration.register(body(conn)) do
+      {:ok, registered} ->
+        {201, registered}
+
+      {:error, code, description} ->
+        {400, %{"error" => code, "error_description" => description}}
+    end
+  end
+
+  defp keys(_conn, _), do: {200, ServerKeys.document()}
+
+  defp version(_conn, _) do
+    {200,
+     %{
+       "server" => %{
+         "name" => "sukhi-fedi",
+         "version" => SukhiFedi.Web.NodeinfoController.software_version()
+       }
+     }}
+  end
+
+  defp well_known_server(_conn, _) do
+    {200, %{"m.server" => Matrix.federation_address()}, [{"cache-control", "max-age=3600, public"}]}
   end
 
   # A web client (Element) reads this from another origin, so it must be
   # allowed to: the spec asks for CORS on it.
-  defp endpoint(conn, :well_known_client) do
-    conn
-    |> put_resp_header("access-control-allow-origin", "*")
-    |> put_resp_header("cache-control", "max-age=3600, public")
-    |> json(%{"m.homeserver" => %{"base_url" => Matrix.client_base_url()}})
+  defp well_known_client(_conn, _) do
+    {200, %{"m.homeserver" => %{"base_url" => Matrix.client_base_url()}},
+     [{"access-control-allow-origin", "*"}, {"cache-control", "max-age=3600, public"}]}
   end
 
-  defp json(conn, body) do
-    conn
+  defp reply(conn, {status, body}), do: reply(conn, {status, body, []})
+
+  defp reply(conn, {status, body, headers}) do
+    headers
+    |> Enum.reduce(conn, fn {k, v}, conn -> put_resp_header(conn, k, v) end)
     |> put_resp_content_type("application/json")
-    |> send_resp(200, JSON.encode!(body))
+    |> send_resp(status, JSON.encode!(body))
   end
 
   @doc "404 `M_UNRECOGNIZED`: the endpoint is not one this server implements."

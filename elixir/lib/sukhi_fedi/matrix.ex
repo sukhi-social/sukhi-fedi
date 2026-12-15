@@ -30,4 +30,21 @@ defmodule SukhiFedi.Matrix do
   @doc "Where clients reach us (`m.homeserver.base_url` in `/.well-known/matrix/client`)."
   @spec client_base_url() :: String.t()
   def client_base_url, do: "https://" <> server_name()
+
+  @doc """
+  The Matrix ID of a local account (`@alice:sukhi.social`), or nil if its
+  username cannot be a Matrix localpart. Local usernames are `[a-z0-9_]`, all
+  of which Matrix allows, so nil means something unusual (an imported name).
+  """
+  @spec user_id(String.t()) :: String.t() | nil
+  def user_id(username) when is_binary(username) do
+    if Regex.match?(~r{\A[a-z0-9._=\-/+]+\z}, username),
+      do: "@" <> username <> ":" <> server_name(),
+      else: nil
+  end
+
+  @doc "Whether `user_id` names a user of this server."
+  @spec local_user?(String.t()) :: boolean()
+  def local_user?("@" <> rest), do: String.ends_with?(rest, ":" <> server_name())
+  def local_user?(_), do: false
 end

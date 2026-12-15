@@ -14,19 +14,23 @@ defmodule SukhiFedi.Matrix.Room do
   use GenServer
 
   alias SukhiFedi.Matrix
-  alias SukhiFedi.Matrix.{ServerKeys, Store}
+  alias SukhiFedi.Matrix.{ServerKeys, Store, Wake}
   alias SukhiFedi.Matrix.Room.Events
 
   @registry SukhiFedi.Matrix.RoomRegistry
   @supervisor SukhiFedi.Matrix.RoomSupervisor
   @idle_ms 10 * 60 * 1000
 
-  @doc "What the addon supervises: the registry of room processes and their supervisor."
+  @doc """
+  What the addon supervises: the registry of room processes, their
+  supervisor, and where `/sync` waits for them (`SukhiFedi.Matrix.Wake`).
+  """
   @spec children() :: [Supervisor.child_spec() | {module(), term()}]
   def children do
     [
       {Registry, keys: :unique, name: @registry},
-      {DynamicSupervisor, name: @supervisor, strategy: :one_for_one}
+      {DynamicSupervisor, name: @supervisor, strategy: :one_for_one},
+      Wake
     ]
   end
 
@@ -51,6 +55,7 @@ defmodule SukhiFedi.Matrix.Room do
            Events.create(version, creator, %{}, signer, now, localpart()),
          {:ok, pdus} <- first_events(version, room_id, create, creator, opts, signer, now),
          :ok <- Store.create_room(room_id, version, creator, pdus) do
+      Wake.ring([creator | Keyword.get(opts, :invite, [])])
       {:ok, room_id}
     end
   end
@@ -133,6 +138,11 @@ defmodule SukhiFedi.Matrix.Room do
   Put an event into the room: `fields` has `type`, `sender`, `content`, and
   `state_key` for state. A redaction (`m.room.redaction`, naming the event in
   `content.redacts`) also takes that event's content out, if its sender may.
+
+  `fields["txn"]`, when a local client sent it, is its transaction ID
+  (`device/txnId`): sent again, the answer is the event the first send made,
+  and nothing new is made. It is checked here, in the room's one process, so
+  two retries racing each other make one event.
   """
   @spec submit(String.t(), map(), Events.signer()) ::
           {:ok, String.t()} | {:error, :not_found | :forbidden | :unsealable | term()}
@@ -195,12 +205,46 @@ defmodule SukhiFedi.Matrix.Room do
   def handle_call(:state, _from, st), do: {:reply, {:ok, st.state}, st, @idle_ms}
 
   def handle_call({:send, fields, signer, now}, _from, st) do
+    case sent_before(st.room_id, fields) do
+      nil -> make(fields, signer, now, st)
+      event_id -> {:reply, {:ok, event_id}, st, @idle_ms}
+    end
+  end
+
+  defp sent_before(room_id, %{"txn" => txn, "sender" => sender}) when is_binary(txn) do
+    case Store.event_by_txn(room_id, sender, txn) do
+      nil -> nil
+      event -> event.event_id
+    end
+  end
+
+  defp sent_before(_room_id, _fields), do: nil
+
+  defp make(fields, signer, now, st) do
     with {:ok, pdu} <- Events.next(st.version, st.room_id, st.state, st.latest, fields, signer, now),
-         :ok <- Store.append(st.room_id, [pdu]) do
+         :ok <- Store.append(st.room_id, [pdu], txn_of(fields, pdu)) do
       st = redact(%{st | latest: pdu, state: Events.put_state(st.state, pdu)}, pdu)
+      Wake.ring(listeners(st.state, pdu))
       {:reply, {:ok, pdu["event_id"]}, st, @idle_ms}
     else
       error -> {:reply, error, st, @idle_ms}
+    end
+  end
+
+  defp txn_of(%{"txn" => txn}, pdu) when is_binary(txn), do: %{pdu["event_id"] => txn}
+  defp txn_of(_fields, _pdu), do: %{}
+
+  # Who a new event is news to: everyone joined or invited, and whoever a
+  # membership event is about (the one who just left, or was let in).
+  defp listeners(state, pdu) do
+    members =
+      for {{"m.room.member", user}, %{"content" => %{"membership" => m}}} <- state,
+          m in ["join", "invite"],
+          do: user
+
+    case pdu do
+      %{"type" => "m.room.member", "state_key" => target} -> [target | members]
+      _ -> members
     end
   end
 
