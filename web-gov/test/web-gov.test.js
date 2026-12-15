@@ -129,10 +129,10 @@ test('きょうのこと: hash から。一行は、何が何件、いちばん�
     href: '#/applications',
     external: false
   });
-  // gov に画面がまだ無い通報は、/admin の頁へ
+  // 通報は gov の通報の頁へ
   expect(todayItem({ kind: 'reports', count: 1, oldest_at: null }, 'https://sukhi.social', now)).toMatchObject({
-    href: 'https://sukhi.social/admin/reports',
-    external: true,
+    href: '#/reports',
+    external: false,
     oldest: ''
   });
   // どこにも画面が無いものは、開く先なし
@@ -151,4 +151,35 @@ test('きょうのことの口には Bearer を付ける', async () => {
   const [url, init] = f.mock.calls[0];
   expect(url).toBe('/api/admin/today');
   expect(init.headers.authorization).toBe('Bearer tok');
+});
+
+test('通報: hash から。古いものから並べ、本文は HTML ではなく文字で', () => {
+  const { oldestFirst, plain, actionText } = formatModule;
+  expect(parse('#/reports')).toEqual({ name: 'reports', status: 'open' });
+  expect(parse('#/reports/resolved')).toEqual({ name: 'reports', status: 'resolved' });
+  expect(parse('#/reports/019a-1')).toEqual({ name: 'report', id: '019a-1' });
+  const list = [{ id: 'b', created_at: '2026-12-14T00:00:00Z' }, { id: 'a', created_at: '2026-12-10T00:00:00Z' }];
+  expect(oldestFirst(list).map((r) => r.id)).toEqual(['a', 'b']);
+  expect(list[0].id).toBe('b');
+  expect(plain('<p>a &amp; b<br>c</p><p><script>x</script>d</p>')).toBe('a & b\nc\n\nxd');
+  expect(plain(null)).toBe('');
+  expect(actionText('account_suspended')).toBe('アカウントを止めました');
+  expect(actionText('something_new')).toBe('something_new');
+});
+
+test('通報の口: 一覧は status を限り、止めるときは理由を本文で', async () => {
+  const f = vi.fn(async () => new Response(JSON.stringify({ items: [], pagination: { total: 0 } }), { status: 200 }));
+  vi.stubGlobal('fetch', f);
+  vi.stubGlobal('sessionStorage', { getItem: () => 'tok', setItem() {}, removeItem() {} });
+  const { reports } = await import('../src/api.js');
+  await reports.list('nonsense');
+  expect(f.mock.calls[0][0]).toBe('/api/admin/reports?status=open&per_page=100');
+  await reports.resolve('r/1');
+  expect(f.mock.calls[1][0]).toBe('/api/admin/reports/r%2F1/resolve');
+  expect(f.mock.calls[1][1].method).toBe('POST');
+  await reports.suspend('acc1', 'spam');
+  const [url, init] = f.mock.calls[2];
+  expect(url).toBe('/api/admin/accounts/acc1/suspend');
+  expect(init.headers.authorization).toBe('Bearer tok');
+  expect(JSON.parse(init.body)).toEqual({ reason: 'spam' });
 });

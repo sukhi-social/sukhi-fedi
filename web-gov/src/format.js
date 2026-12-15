@@ -39,6 +39,10 @@ export function parse(hash) {
   if (h === '/applications') return { name: 'list' };
   if (h === '/suspensions') return { name: 'suspensions' };
   if (h === '/today') return { name: 'today' };
+  if (h === '/reports') return { name: 'reports', status: 'open' };
+  if (h === '/reports/resolved') return { name: 'reports', status: 'resolved' };
+  const r = h.match(/^\/reports\/([^/]+)$/);
+  if (r) return { name: 'report', id: decodeURIComponent(r[1]) };
   return { name: 'public' };
 }
 
@@ -46,7 +50,7 @@ export function parse(hash) {
 // gov に画面がまだ無いものは、/admin の頁へ(external)。画面がどこにも無いものは href なし。
 const KINDS = {
   join_applications: { label: '申し込み', href: '#/applications' },
-  reports: { label: '未処理の通報', admin: '/admin/reports' },
+  reports: { label: '未処理の通報', href: '#/reports' },
   feedback: { label: '読んでいないフィードバック' }
 };
 
@@ -61,3 +65,34 @@ export function todayItem(item, apiBase = '', now = new Date()) {
   }
   return { kind: item.kind, label: kind.label, count: item.count, oldest, href, external };
 }
+
+// 投稿の本文(HTML)を、ただの文字に。画面では HTML として描かない(通報された中身なので)。
+export function plain(html) {
+  if (!html) return '';
+  return String(html)
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/p>\s*<p[^>]*>/gi, '\n\n')
+    .replace(/<[^>]*>/g, '')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&amp;/g, '&')
+    .trim();
+}
+
+// 通報は、古いものから(長く出ているものを先に)。
+export const oldestFirst = (reports) =>
+  [...reports].sort((a, b) => String(a.created_at ?? '').localeCompare(String(b.created_at ?? '')));
+
+// admin_audits の action を、ひとことに。知らないものは、そのまま。
+const ACTIONS = {
+  account_suspended: 'アカウントを止めました',
+  account_unsuspended: '止めるのをやめました',
+  instance_blocked: 'サーバーをブロックしました',
+  instance_unblocked: 'サーバーのブロックを外しました',
+  report_resolved: '通報を解決にしました',
+  account_promoted: '管理する人にしました',
+  account_demoted: '管理する人から外しました'
+};
+export const actionText = (a) => ACTIONS[a] ?? a;
