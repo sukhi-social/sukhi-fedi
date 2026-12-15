@@ -30,8 +30,8 @@ defmodule SukhiDelivery.Outbox.Handlers.Notes do
       followers_inboxes: 1,
       delivered_inboxes: 1,
       inbox_for_actor_uri: 1,
+      inboxes_for_actor_uris: 1,
       note_ap_id: 2,
-      note_author_inbox: 1,
       note_author_inbox: 2,
       note_author_uri: 2,
       parse_id: 1,
@@ -51,12 +51,12 @@ defmodule SukhiDelivery.Outbox.Handlers.Notes do
         # 返信は親の書いた人に、本文の @メンションはその人自身に届くように
         # ── これまではフォロワー+リレーだけで、フォローし合っていない
         # 相手には(返信もメンションも)何も届いていなかった。
-        reply_inbox = note_author_inbox(p["in_reply_to_ap_id"])
+        # 親の書いた人は案内人が名指す(`in_reply_to_author_id`)。URL から
+        # の推測は、書いた人がわからないとき(その鍵の無い古い行、写しの
+        # 無い親)だけに残す。
+        reply_inbox = note_author_inbox(p["in_reply_to_ap_id"], p["in_reply_to_author_id"])
 
-        mention_inboxes =
-          (p["mention_actor_uris"] || [])
-          |> Enum.map(&inbox_for_actor_uri/1)
-          |> Enum.reject(&is_nil/1)
+        mention_inboxes = inboxes_for_actor_uris(p["mention_actor_uris"] || [])
 
         # Followers on a host that declared Pull Federation are told to pull
         # (`Route`); everyone else, and every reply/mention/relay target, is
@@ -256,11 +256,7 @@ defmodule SukhiDelivery.Outbox.Handlers.Notes do
       %{actor_uri: actor_uri} ->
         recipient_uris = p["recipient_actor_uris"] || []
 
-        inboxes =
-          recipient_uris
-          |> Enum.map(&inbox_for_actor_uri/1)
-          |> Enum.reject(&is_nil/1)
-          |> Enum.uniq()
+        inboxes = recipient_uris |> inboxes_for_actor_uris() |> Enum.uniq()
 
         ap_id = note_ap_id(actor_uri, note_id)
         activity_id = "#{ap_id}/activity"

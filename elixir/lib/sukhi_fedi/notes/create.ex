@@ -187,6 +187,11 @@ defmodule SukhiFedi.Notes.Create do
         |> maybe_extract_emojis()
         |> put_local_identity()
 
+      # 返信なら、その配達先は親の書いた人。配達側が親の URL から推測
+      # しなくて済むように、ここで名指す(Misskey の `/notes/<id>` や
+      # Pleroma の `/objects/<uuid>` は、URL に書いた人が出てこない)。
+      reply_author_id = reply_author_id(attrs[:in_reply_to_ap_id])
+
       media_ids = list_media_ids(params)
       media = attachment_descriptors(media_ids, account_id)
 
@@ -217,6 +222,7 @@ defmodule SukhiFedi.Notes.Create do
             media: media,
             quote_of_ap_id: n.quote_of_ap_id,
             in_reply_to_ap_id: n.in_reply_to_ap_id,
+            in_reply_to_author_id: reply_author_id,
             emojis: n.emojis || [],
             local_only: local_only?,
             mention_actor_uris: mention_actor_uris,
@@ -812,6 +818,17 @@ defmodule SukhiFedi.Notes.Create do
   end
 
   defp resolve_in_reply_to_ap_id(_), do: nil
+
+  # The account that wrote the note this one answers, or nil (no parent, or
+  # one we hold no copy of).
+  defp reply_author_id(ap_id) when is_binary(ap_id) do
+    case Repo.get_by(Note, ap_id: ap_id) do
+      %Note{account_id: id} -> id
+      nil -> nil
+    end
+  end
+
+  defp reply_author_id(_), do: nil
 
   # `quote_id` / `quoted_status_id` → `quote_of_ap_id`. A Mastodon
   # client quoting a note is the caller for the outbound 引用ノート
