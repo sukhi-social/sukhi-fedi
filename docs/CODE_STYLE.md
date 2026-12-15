@@ -144,7 +144,9 @@ Rules for the set:
   checked (a second lookup is the DNS-rebinding window), caps the body
   at 1 MiB, and `decode_json/1` refuses nesting past 32 levels on the
   bytes before a decoder runs. No redirect, no hidden retry, no pool.
-  The media proxy and the delivery node still use their own client and
+  The delivery node fetches no actor document: it reads the inboxes the
+  gateway kept on `accounts`. The media proxy and the delivery node's
+  followers-collection read (FEP-8fcf) still use their own client and
   do not pin yet.
 - HTTP Signatures are produced and checked only by
   `SukhiShared.HttpSignature` (with `SukhiShared.JWK` for the keys): the

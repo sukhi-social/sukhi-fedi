@@ -15,4 +15,21 @@ defmodule SukhiDelivery.Outbox.RelaysForTest do
       assert Notes.relays_for(%{"visibility" => v}) == []
     end
   end
+
+  describe "reply_inbox_for/1 — the parent's author only when the reply is public" do
+    @parent "https://mastodon.example/users/alice/statuses/110000000000000000"
+
+    test "a followers-only reply does not reach an unaddressed parent author" do
+      for v <- ["followers", "direct", "anything-else"] do
+        assert Notes.reply_inbox_for(%{"visibility" => v, "in_reply_to_ap_id" => @parent}) == []
+      end
+    end
+
+    test "a public or unlisted reply reaches the parent's author" do
+      for v <- [nil, "public", "unlisted"] do
+        assert Notes.reply_inbox_for(%{"visibility" => v, "in_reply_to_ap_id" => @parent}) ==
+                 ["https://mastodon.example/users/alice/inbox"]
+      end
+    end
+  end
 end
