@@ -215,6 +215,8 @@ export const jaExtra = {
   'accounts.left': '出ました。いまは @{acct} で使っています。',
   'accounts.expired': 'ひとつのアカウントの入場が切れたので、@{acct} に切り替えました。',
   'accounts.logoutAll': 'ぜんぶのアカウントから出る',
+  'accounts.switchFailed': '切り替えられませんでした。このブラウザに、そのアカウントのログインが残っていないようです。「アカウントを追加」から、もう一度入ってください。',
+  'accounts.unread': '(まだ読めていないアカウント)',
 } as const;
 
 export const koExtra: Record<keyof typeof jaExtra, string> = {
@@ -430,6 +432,8 @@ export const koExtra: Record<keyof typeof jaExtra, string> = {
   'accounts.left': '나갔어요. 지금은 @{acct}(으)로 쓰고 있어요.',
   'accounts.expired': '한 계정의 로그인이 끝나서, @{acct}(으)로 바꿨어요.',
   'accounts.logoutAll': '모든 계정에서 나가기',
+  'accounts.switchFailed': '전환하지 못했어요. 이 브라우저에 그 계정의 로그인이 남아 있지 않은 것 같아요. 「계정 추가하기」에서 다시 들어가 주세요.',
+  'accounts.unread': '(아직 불러오지 못한 계정)',
 };
 
 // English. The voice is described in docs/ENGLISH_VOICE.md: plain, warm, in no hurry.
@@ -646,4 +650,6 @@ export const enExtra: Record<keyof typeof jaExtra, string> = {
   'accounts.left': 'Logged out. You are now using @{acct}.',
   'accounts.expired': 'One account’s sign-in ran out, so you are now using @{acct}.',
   'accounts.logoutAll': 'Log out of all accounts',
+  'accounts.switchFailed': 'Couldn’t switch. This browser no longer seems to be signed in to that account. Please sign in again with “Add an account”.',
+  'accounts.unread': '(account not loaded yet)',
 };

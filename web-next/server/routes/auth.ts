@@ -11,7 +11,7 @@
 import { randomUUID } from "node:crypto";
 import { config } from "../config.ts";
 import { getClient } from "../client.ts";
-import { clientHeaders, endSession, forwardCookies, gw, gwJson, GatewayError, revokeSeats } from "../gateway.ts";
+import { alignBrowser, browserSessions, clientHeaders, endSession, forwardCookies, gw, gwJson, GatewayError, revokeSeats } from "../gateway.ts";
 import { html, raw, type SafeHtml } from "../html.ts";
 import { ok, redirect, route, type Ctx, type Reply } from "../http.ts";
 import { MAX_ACCOUNTS, saveSession, seatNew, settle, type Session } from "../session.ts";
@@ -183,9 +183,13 @@ route("GET", "/app/callback", async (ctx) => {
   s.next = undefined;
   saveSession(s);
   const me = await ctx.me().catch(() => null); // 言語を、最初の画面から使うため、いまのうちに引いておく。
-  // 同じ人で入りなおしたなら、控えの古いほうは返す。
+  // 同じ人で入りなおしたなら、控えの古いほうは返す(「自分」が読めなかったら、読めたときに http.ts の ctx.me が)。
   await revokeSeats(ctx, settle(s));
-  if (adding && me && !back) ctx.flash("notice", ctx.t("accounts.now", { acct: me.acct }));
+  if (adding && me) {
+    // ブラウザの cookie の先頭も、入った人に(同意の頁で選び直していれば、もうそうなっている)。
+    await alignBrowser(ctx, { primary: me.username });
+    if (!back) ctx.flash("notice", ctx.t("accounts.now", { acct: me.acct }));
+  }
   return redirect(back ?? "/");
 });
 
@@ -206,11 +210,13 @@ function loginMode(ctx: Ctx): "welcome" | "again" | "add" | null {
   return q.get("welcome") === "true" ? "welcome" : q.get("again") === "true" ? "again" : null;
 }
 
-// gateway の入り口に「足す」と伝えるか。この郵便局で、もうだれかが入っているとき ── そのときブラウザの
-// session cookie も、いまの人を残したまま、もうひとつ増える(gateway の mint_additional)。
+// gateway の入り口(合言葉・メールのコード・2FA・パスキー)へ送るもの。この郵便局で、もうだれかが入っているときは
+// 「足す」と伝え、ブラウザの session cookie も添える ── gateway は、それを見て、いまの人を残したまま、もうひとつ足す
+// (mint_additional。添えないと、いまの人の cookie が新しい人に置きかわる)。
 // 入ったあとは、そのアカウントがいまの人になり、前の人は控えに残る(/app/callback)。
-function addMode(ctx: Ctx): { mode?: "add" } {
-  return ctx.session?.token ? { mode: "add" } : {};
+function entryInit(ctx: Ctx, json: Record<string, unknown>): { auth: false; json: Record<string, unknown>; cookie?: string } {
+  if (!ctx.session?.token) return { auth: false, json };
+  return { auth: false, json: { ...json, mode: "add" }, cookie: browserSessions(ctx) || undefined };
 }
 
 function loginPage(ctx: Ctx, v: LoginView = {}, status = 200): Reply {
@@ -443,30 +449,17 @@ route("POST", "/login", async (ctx) => {
 
   try {
     if (step === "totp") {
-      const res = await gw(ctx, "POST", "/login/totp", {
-        auth: false,
-        json: { pending: str("pending"), code: str("code"), ...addMode(ctx) },
-      });
+      const res = await gw(ctx, "POST", "/login/totp", entryInit(ctx, { pending: str("pending"), code: str("code") }));
       forwardCookies(ctx, res);
       return toCheck(ctx, { intent: "login" });
     }
     if (method === "password") {
-      const res = await gw(ctx, "POST", "/login", {
-        auth: false,
-        json: {
-          username: str("username"),
-          password: String(f.get("password") ?? ""),
-          ...addMode(ctx),
-        },
-      });
+      const res = await gw(ctx, "POST", "/login", entryInit(ctx, { username: str("username"), password: String(f.get("password") ?? "") }));
       return afterFirstFactor(ctx, res);
     }
     const email = str("email");
     if (step === "confirm") {
-      const res = await gw(ctx, "POST", "/login/email", {
-        auth: false,
-        json: { email, code: str("code"), ...addMode(ctx) },
-      });
+      const res = await gw(ctx, "POST", "/login/email", entryInit(ctx, { email, code: str("code") }));
       return afterFirstFactor(ctx, res);
     }
     // コードを送るのは、関所(/check)を通ってから。ここでは行き先を預けるだけ。
@@ -534,7 +527,7 @@ route("POST", "/login/passkey/options", async (ctx) => {
 route("POST", "/login/passkey", async (ctx) => {
   const body = await readJson(ctx);
   try {
-    const res = await gw(ctx, "POST", "/login/passkey", { auth: false, json: { ...body, ...addMode(ctx) } });
+    const res = await gw(ctx, "POST", "/login/passkey", entryInit(ctx, body));
     forwardCookies(ctx, res);
     const to = toCheck(ctx, { intent: "login" });
     return json({ ok: true, redirect: to.headers.location });

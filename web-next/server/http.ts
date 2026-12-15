@@ -14,8 +14,8 @@ import { themedManifest } from './theme.ts';
 import { locate, locateIn } from './assets.ts';
 import { detectLocale, makeT, type Locale, type T } from './i18n.ts';
 import { validTz } from './time.ts';
-import { createSession, dropActive, getSession, saveSession, setMe, type Session } from './session.ts';
-import type { Account } from './types.ts';
+import { createSession, getSession, saveSession, setMe, settle, type Session } from './session.ts';
+import type { Account, TokenSet } from './types.ts';
 import { SafeHtml } from './html.ts';
 
 // ── 返事 ─────────────────────────────────────────────────────────
@@ -86,9 +86,12 @@ export function parseCookies(header: string | undefined): Record<string, string>
   return out;
 }
 
+// `token` は、切れたトークン(gw が送ったもの)。外すのは、その人だけ(gateway.ts の letGo)。
 export class Unauthorized extends Error {
-  constructor() {
+  readonly token?: TokenSet;
+  constructor(token?: TokenSet) {
     super('unauthorized');
+    this.token = token;
   }
 }
 
@@ -145,7 +148,14 @@ async function makeCtx(req: IncomingMessage, params: Record<string, string>): Pr
       const { gwJson } = await import('./gateway.ts');
       const token = s.token;
       try {
-        setMe(s, await gwJson<Account>(ctx, 'GET', '/api/v1/accounts/verify_credentials'), token);
+        const me = await gwJson<Account>(ctx, 'GET', '/api/v1/accounts/verify_credentials');
+        setMe(s, me, token);
+        // 入りなおしたときに「自分」が読めなかったら、控えに同じ人が残っている(auth.ts の settle が見分けられなかった)。
+        // 読めたいま、片づける。
+        if (s.token === token && s.others?.some((o) => o.me?.id === me.id)) {
+          const { revokeSeats } = await import('./gateway.ts');
+          await revokeSeats(ctx, settle(s));
+        }
       } catch (e) {
         if (e instanceof Unauthorized || !s.me) throw e;
         // 古いひかえのまま。次の機会にまた試す。
@@ -467,7 +477,8 @@ export function serve(port: number): ReturnType<typeof createServer> {
             // いまのアカウントのログインが切れた。外して、ほかのアカウントが残っていれば、その人でおうちへ
             // (切れた人は、ひとこと添えて知らせる。もう一度使うなら「アカウントを追加」から)。
             const s = ctx.session;
-            const gone = s ? dropActive(s) : undefined;
+            const { letGo } = await import('./gateway.ts');
+            const gone = await letGo(ctx, e);
             if (s?.token) {
               if (gone?.me) ctx.flash('notice', ctx.t('accounts.expired', { acct: gone.me.acct }));
               reply = redirect('/');

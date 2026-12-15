@@ -47,8 +47,12 @@ function browser() {
   const form = (path: string, body: Record<string, string>) =>
     go(path, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(body) });
   // パスワードで入って、/check が始めた自分の OAuth を、code で戻す。
-  const signIn = async (code: string) => {
-    const first = await form('/login', { method: 'password', username: 'a', password: 'b' });
+  const signIn = async (code: string, browserCookie = '') => {
+    const first = await go('/login', {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded', ...(browserCookie ? { cookie: `${sid}; ${browserCookie}` } : {}) },
+      body: new URLSearchParams({ method: 'password', username: 'a', password: 'b' })
+    });
     assert.equal(first.headers.get('location'), '/check?intent=login');
     const state = new URL((await go('/check?intent=login')).headers.get('location') ?? '', BASE).searchParams.get('state');
     assert.ok(state);
@@ -70,7 +74,10 @@ test('二人目に入ると、その人がいまの人になり、前の人は�
   const addPage = await b.page('/login?add=true');
   assert.ok(addPage.includes('@kuro'), '足す頁は、いまの人を言う');
 
-  assert.equal((await b.signIn('nabi-1')).headers.get('location'), '/');
+  const before = (await log()).length;
+  assert.equal((await b.signIn('nabi-1', 'session_token=tok_1; other=x')).headers.get('location'), '/');
+  // gateway には、ブラウザの session cookie だけを添える(いまの人の横に足すため)。
+  assert.ok((await log()).slice(before).includes('accounts login add cookie=[session_token=tok_1]'));
   const home = nav(await b.page('/'));
   assert.ok(home.includes('action="/account/switch"'), '控えの人への切り替え');
   assert.ok(home.includes('@kuro'), '控えに kuro');
@@ -115,4 +122,19 @@ test('出るのは、いまの人だけ。残った人で続き、ぜんぶか�
   await b.form('/logout', { all: '1' });
   const gone = await b.go('/settings');
   assert.equal(gone.status, 303, 'ぜんぶから出たら、入っていない');
+});
+
+test('ブラウザの cookie を合わせられないときは、切り替えない', async () => {
+  const b = browser();
+  await b.signIn('c');
+  await b.signIn('nabi-5');
+  await fetch(`${MOCK}/__mock/sessions?down=1`, { method: 'POST' });
+  try {
+    const res = await b.form('/account/switch', { id: '1' });
+    assert.equal(res.headers.get('location'), '/');
+    const home = nav(await b.page('/'));
+    assert.ok(home.includes('name="id" value="1"'), 'nabi のまま、kuro は控えに');
+  } finally {
+    await fetch(`${MOCK}/__mock/sessions?down=0`, { method: 'POST' });
+  }
 });

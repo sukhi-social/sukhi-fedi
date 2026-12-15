@@ -16,6 +16,7 @@ import { endSession, gwCookie, type CookieReply } from '../gateway.ts';
 import { html, raw, type SafeHtml } from '../html.ts';
 import { ok, redirect, route, type Ctx, type Reply } from '../http.ts';
 import type { TranslationKey } from '../i18n.ts';
+import type { Account } from '../types.ts';
 import { deviceLabel, placeLabel } from '../device.ts';
 import { timeWords } from '../time.ts';
 import { layout } from '../views/layout.ts';
@@ -456,12 +457,25 @@ const PASSWORD_ERRORS: Record<string, TranslationKey> = {
   unauthorized: 'password.errAuth'
 };
 
+// cookie(gateway のログイン)の持ち主が、いま見せているアカウントと別の人なら、その名前。同じか、読めなければ null。
+function otherCookieOwner(state: { status: number; body: unknown }, me: Account): string | null {
+  if (state.status !== 200) return null;
+  const a = state.body as Auth;
+  return a.acct && a.acct !== me.username ? a.acct : null;
+}
+
 async function passwordPage(ctx: Ctx, error?: string, status = 200): Promise<Reply> {
   const t = ctx.t;
   const me = await needMe(ctx);
   const state = await gwCookie<Auth>(ctx, 'GET', '/auth/state');
   // 読めなくても進められる(正しい側の判定は gateway が持っている)。変えるほうの形のまま。
   const hasPassword = state.status === 200 ? (state.body as Auth).has_password : true;
+  // 入れ替えて使っているとき: cookie の持ち主が別の人なら、その人の合言葉を変えてしまうので、欄を出さない(ログインと安全の頁と同じ)。
+  const other = otherCookieOwner(state, me);
+  if (other) {
+    const body = html`<section class="stack"><p>${t('security.accountMismatch', { acct: other })}</p><p><a class="chip" href="/settings/security">${t('security.backToSettings')}</a></p></section>`;
+    return ok(layout(ctx, { title: t('password.title'), me, body }), 409);
+  }
   const body = html`<section class="hero">
       <h1>${hasPassword ? t('password.title') : t('password.setTitle')}</h1>
       <p class="tagline">${t('password.tagline', { username: me.username })}</p>
@@ -495,7 +509,8 @@ route('GET', '/settings/password', (ctx) => passwordPage(ctx));
 
 route('POST', '/settings/password', async (ctx) => {
   const t = ctx.t;
-  await needMe(ctx);
+  const me = await needMe(ctx);
+  if (otherCookieOwner(await gwCookie<Auth>(ctx, 'GET', '/auth/state'), me)) return passwordPage(ctx);
   const f = await ctx.form();
   const next = str(f, 'new_password');
   const confirm = str(f, 'confirm_password');

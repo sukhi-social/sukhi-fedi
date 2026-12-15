@@ -106,9 +106,32 @@ async function tidy(all) {
     method: "POST",
     body: new URLSearchParams({ endpoint: sub.endpoint, all: all ? "1" : "" }),
   }).catch(() => null);
-  const answer = res?.ok ? await res.json().catch(() => ({})) : {};
-  if (!answer.keep) await sub.unsubscribe();
+  const answer = res?.ok ? await res.json().catch(() => null) : null;
+  // 答えが分からないときは、ひとりだけ出るなら残す(残る人の知らせを、黙って止めない)。ぜんぶから出るなら外す。
+  if (all || (answer && !answer.keep)) await sub.unsubscribe();
 }
+
+// ── いまの人が替わったとき ──────────────────────────────────────
+// 頁の中身はアカウントごと。ログインが切れて、控えの人に替わったとき(サーバが替える)も、置いた頁を持ち越さない。
+// <main data-me> がその頁の人、ナビの data-me が、この窓が読みこんだときの人。
+const ME_KEY = "sukhi.me";
+function meOf(el) {
+  return el?.getAttribute("data-me") || "";
+}
+{
+  const now = meOf(document.querySelector("main[data-me]"));
+  const last = localStorage.getItem(ME_KEY);
+  if (now && last && now !== last) dropPages().catch(() => {});
+  if (now) localStorage.setItem(ME_KEY, now);
+}
+document.addEventListener("up:fragment:inserted", (event) => {
+  const main = event.target;
+  if (!(main instanceof HTMLElement) || main.tagName !== "MAIN") return;
+  const now = meOf(main);
+  const shown = meOf(document.querySelector(".app-nav"));
+  // Unpoly は <main> だけを差し替えるので、ナビは前の人のまま。頁ごと読みなおす。
+  if (now && shown && now !== shown) dropPages().finally(() => location.reload());
+});
 
 // ── 知らせ(push)────────────────────────────────────────────────
 // 押しつけない ── 起動時に許可を訊かない。設定で、その人が入れたときだけブラウザに訊く

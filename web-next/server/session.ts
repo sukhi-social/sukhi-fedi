@@ -99,9 +99,10 @@ export function saveSession(s: Session): void {
 }
 
 // 手元の「自分」を置きかえる。置く場所はここ一か所 ── 時刻を一緒に覚えるため。
-// `forToken` は、引きはじめたときのトークン。引いているあいだにアカウントが替わっていたら、いまの人には置かない
-// (その人が、まだ控えにいれば、そちらに置く)。
-export function setMe(s: Session, me: Account, forToken: TokenSet | undefined = s.token): void {
+// `forToken` は、引きはじめたときのトークン(呼び元が、送る前に取っておく)。引いているあいだにアカウントが替わっていたら、
+// いまの人には置かない(その人が、まだ控えにいれば、そちらに置く)。トークンは refresh でも同じもの(replaceToken)。
+export function setMe(s: Session, me: Account, forToken: TokenSet | undefined): void {
+  if (!forToken) return;
   const seat = s.token === forToken ? s : s.others?.find((o) => o.token === forToken);
   if (!seat) return;
   seat.me = me;
@@ -151,9 +152,14 @@ export function heldAccounts(s: Session | undefined): Account[] {
   return [s.me, ...(s.others ?? []).map((o) => o.me)].filter((a): a is Account => !!a);
 }
 
-// 控えの人(me.id)に切り替える。いまの人は、控えの先頭へ。見つからなければ何もしない(false)。
+// 控えの人を指す札。ふつうは me.id。「自分」をまだ読めていない控えは、並びの番号(seat:N)で。
+export function seatKey(s: Session, seat: Seat): string {
+  return seat.me?.id ?? `seat:${(s.others ?? []).indexOf(seat)}`;
+}
+
+// 控えの人(seatKey)に切り替える。いまの人は、控えの先頭へ。見つからなければ何もしない(false)。
 export function switchTo(s: Session, id: string): boolean {
-  const i = (s.others ?? []).findIndex((o) => o.me?.id === id);
+  const i = (s.others ?? []).findIndex((o) => seatKey(s, o) === id);
   if (i < 0) return false;
   const next = s.others![i];
   const rest = s.others!.filter((_, j) => j !== i);
@@ -175,6 +181,19 @@ export function dropActive(s: Session): Seat | undefined {
   return gone;
 }
 
+// このトークンの人を外す(ログインが切れた)。いまの人なら dropActive と同じ。控えなら、控えから。
+// 切れたと分かるまでに別のタブで切り替わっていても、外すのは切れた人だけ。外した人を返す。
+export function dropSeat(s: Session, token: TokenSet | undefined): Seat | undefined {
+  if (!token) return undefined;
+  if (s.token === token) return dropActive(s);
+  const gone = s.others?.find((o) => o.token === token);
+  if (!gone) return undefined;
+  const rest = s.others!.filter((o) => o !== gone);
+  s.others = rest.length ? rest : undefined;
+  saveSession(s);
+  return gone;
+}
+
 // ぜんぶ外す(ぜんぶから出る)。外した人たちを返す。
 export function dropAll(s: Session): Seat[] {
   const all = [seatOf(s), ...(s.others ?? [])].filter((x): x is Seat => !!x);
@@ -184,14 +203,11 @@ export function dropAll(s: Session): Seat[] {
   return all;
 }
 
-// refresh で新しくなったトークンを、持ち主の段に置きなおす。引きなおしているあいだに切り替わっていても、迷わない。
+// refresh で新しくなったトークンを、同じ入れ物に入れなおす。入れ物は同じままなので、引いているあいだに切り替わっても、
+// 持ち主の段に残り、送る前に取っておいた呼び元(setMe の forToken・gw の再送・dropSeat)も、同じ人を指しつづける。
 export function replaceToken(s: Session, old: TokenSet, fresh: TokenSet): void {
-  if (s.token === old) s.token = fresh;
-  else {
-    const seat = s.others?.find((o) => o.token === old);
-    if (!seat) return;
-    seat.token = fresh;
-  }
+  for (const k of Object.keys(old) as (keyof TokenSet)[]) delete old[k];
+  Object.assign(old, fresh);
   saveSession(s);
 }
 

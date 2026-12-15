@@ -53,6 +53,8 @@ export async function startApiServer({ port = Number(process.env.PORT ?? 4000), 
   const translateAuto = [];
   // フォロー申請への答え(authorize / reject)と、片づけた通知の記録(テストが見る)。GET /__mock/requests-log。
   const requestLog = [];
+  // マルチアカウント: ブラウザの cookie の並べかえを、断るか(test/accounts.test.ts)。
+  let sessionsDown = false;
 
   // 通知。新しい順・limit・max_id・types[]/exclude_types[] が効く。POST /__mock/notify?type=mention で新着を足し、
   // 開いている流れ(SSE)にも流す(?stream=0 なら流さない ── 切れていたあいだに来た、を試すため)。
@@ -288,8 +290,22 @@ export async function startApiServer({ port = Number(process.env.PORT ?? 4000), 
       res.end(JSON.stringify({ ...me, id: '2', username: 'nabi', acct: 'nabi', display_name: 'なび' }));
       return;
     }
+    // POST /__mock/sessions?down=1 で、ブラウザの cookie の並べかえが 404(そのアカウントのログインが、ブラウザに無い)に。
+    if (pathname === '/__mock/sessions' && method === 'POST') {
+      sessionsDown = new URL(req.url ?? '/', 'http://localhost').searchParams.get('down') === '1';
+      res.writeHead(204);
+      res.end();
+      return;
+    }
     if ((pathname === '/auth/sessions/primary' || pathname === '/auth/sessions/remove') && method === 'POST') {
       requestLog.push(`accounts ${pathname.split('/').at(-1)} ${JSON.stringify(json)}`);
+      res.writeHead(sessionsDown ? 404 : 200, { 'content-type': 'application/json' });
+      res.end(sessionsDown ? '{"error":"not_signed_in"}' : '{"ok":true}');
+      return;
+    }
+    // 足すログインは、ブラウザの cookie を添えて来る(gateway が、いまの人の横に足すため)。
+    if (pathname === '/login' && method === 'POST' && json?.mode === 'add') {
+      requestLog.push(`accounts login add cookie=[${req.headers.cookie ?? ''}]`);
       res.writeHead(200, { 'content-type': 'application/json' });
       res.end('{"ok":true}');
       return;

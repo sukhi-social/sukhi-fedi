@@ -7,11 +7,10 @@
 // 仕事で、ここは、フォームの形を gateway の形に写すだけ。ことばの切り替えだけは cookie なので /lang へ。
 
 import { config } from '../config.ts';
-import { GatewayError, gwJson } from '../gateway.ts';
+import { GatewayError, gwJson, updateMe } from '../gateway.ts';
 import { html, type SafeHtml } from '../html.ts';
 import { ok, redirect, route, type Ctx, type Reply } from '../http.ts';
 import { LOCALES, LOCALE_NAMES, type TranslationKey } from '../i18n.ts';
-import { setMe } from '../session.ts';
 import { delayWords } from '../time.ts';
 import { isAdmin, type Account } from '../types.ts';
 import { layout } from '../views/layout.ts';
@@ -281,9 +280,7 @@ route('POST', '/settings', async (ctx) => {
   if (headerFile) fd.set('header', headerFile);
 
   try {
-    const updated = await gwJson<Account>(ctx, 'PATCH', '/api/v1/accounts/update_credentials', { form: fd });
-    // 返ってきた自分を手元にひかえ直す(ナビのアイコンも、これを読む)。
-    setMe(ctx.sess(), updated);
+    await updateMe(ctx, fd);
     ctx.flash('notice', t('settings.saved'));
     return redirect('/settings');
   } catch (e) {
