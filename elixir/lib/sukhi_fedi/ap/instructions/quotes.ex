@@ -47,7 +47,7 @@ defmodule SukhiFedi.AP.Instructions.Quotes do
     with true <- is_binary(requester) and is_binary(target_uri) and is_binary(quote_post_uri),
          note_id when is_binary(note_id) <- Ids.local_note_id_from_uri(target_uri),
          %Note{domain: nil} = note <- Note |> Repo.get(note_id) |> Parts.load([:account]) do
-      if note.visibility == "public" do
+      if SukhiFedi.Visibility.shown_to_peers?(note) do
         approve(note, requester, quote_post_uri, quote_request, inbox_url)
       else
         deliver(reject_activity(note, quote_request), inbox_url)

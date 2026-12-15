@@ -11,7 +11,7 @@
 
 import { gwCookie, type CookieReply } from '../gateway.ts';
 import { html, type SafeHtml } from '../html.ts';
-import { NotFound, ok, redirect, route, type Ctx, type Reply } from '../http.ts';
+import { asQuery, NotFound, ok, redirect, route, type Ctx, type Reply } from '../http.ts';
 import { timeWords } from '../time.ts';
 import { layout } from '../views/layout.ts';
 import { explain, reauthField, reauthOf, type Auth } from './security.ts';
@@ -88,7 +88,7 @@ async function matrixPage(ctx: Ctx, o: Opts = {}): Promise<Reply> {
                 ? fold(
                     key,
                     t('matrix.signOut'),
-                    html`<form class="stack" method="post" action="/settings/matrix/devices/${encodeURIComponent(d.device_id)}/sign_out">
+                    html`<form class="stack" method="post" action="/settings/matrix/devices/${encodeURIComponent(d.device_id)}/sign_out${asQuery(me)}">
                       ${reauthField(ctx, a, key, '/settings/matrix/reauth')}
                       <div><button type="submit" class="btn px-6 py-2">${t('matrix.signOut')}</button></div>
                     </form>`
@@ -109,7 +109,7 @@ async function matrixPage(ctx: Ctx, o: Opts = {}): Promise<Reply> {
     ${fold(
       'reset',
       t('matrix.resetApprove'),
-      html`<form class="stack" method="post" action="/settings/matrix/reset">
+      html`<form class="stack" method="post" action="/settings/matrix/reset${asQuery(me)}">
         ${reauthField(ctx, a, 'reset', '/settings/matrix/reauth')}
         <div><button type="submit" class="btn px-6 py-2">${t('matrix.resetApprove')}</button></div>
       </form>`

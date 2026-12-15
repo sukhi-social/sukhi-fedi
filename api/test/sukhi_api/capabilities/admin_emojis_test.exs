@@ -17,6 +17,13 @@ defmodule SukhiApi.Capabilities.AdminEmojisTest do
       end
     end
 
+    def call(SukhiFedi.CustomEmojis, fun, [], _t) when fun in [:list_local, :list_categories] do
+      case Map.fetch(Application.get_env(:sukhi_api, :fake_list, %{}), fun) do
+        {:ok, reply} -> {:ok, reply}
+        :error -> {:error, :not_connected}
+      end
+    end
+
     # The router verifies the bearer through the same RPC door.
     def call(SukhiFedi.OAuth, fun, _args, _t) do
       case Map.fetch(Application.get_env(:sukhi_api, :fake_oauth, %{}), fun) do
@@ -29,12 +36,13 @@ defmodule SukhiApi.Capabilities.AdminEmojisTest do
   end
 
   setup do
-    prev = for k <- [:gateway_rpc_impl, :enabled_addons, :fake_oauth, :fake_import, :test_pid], into: %{}, do: {k, Application.get_env(:sukhi_api, k)}
+    prev = for k <- [:gateway_rpc_impl, :enabled_addons, :fake_oauth, :fake_import, :fake_list, :test_pid], into: %{}, do: {k, Application.get_env(:sukhi_api, k)}
 
     Application.put_env(:sukhi_api, :gateway_rpc_impl, FakeRpc)
     Application.put_env(:sukhi_api, :enabled_addons, :all)
     Application.put_env(:sukhi_api, :test_pid, self())
     Application.delete_env(:sukhi_api, :fake_import)
+    Application.delete_env(:sukhi_api, :fake_list)
 
     on_exit(fn ->
       for {k, v} <- prev do
@@ -43,6 +51,17 @@ defmodule SukhiApi.Capabilities.AdminEmojisTest do
     end)
 
     :ok
+  end
+
+  defp list_as(account, scopes) do
+    Application.put_env(:sukhi_api, :fake_oauth, %{
+      verify_bearer: {:ok, %{account: account, app: %{id: 7, name: "t"}, scopes: scopes}}
+    })
+
+    {:ok, resp} =
+      Router.handle(%{method: "GET", path: "/api/admin/emojis", query: "", headers: [{"authorization", "Bearer t"}]})
+
+    resp
   end
 
   defp account(admin?), do: %{id: 1, username: "root", is_admin: admin?}
@@ -145,5 +164,44 @@ defmodule SukhiApi.Capabilities.AdminEmojisTest do
     {:ok, resp} = post(account(true), ["admin:write"], %{emojis: [%{shortcode: "a"}]})
     assert resp.status == 503
     assert JSON.decode!(resp.body)["error"] == "gateway_not_connected"
+  end
+  describe "GET /api/admin/emojis" do
+    test "this server's emoji with their categories" do
+      Application.put_env(:sukhi_api, :fake_list, %{
+        list_local: [
+          %{
+            shortcode: "blobcat",
+            image_url: "https://media.example/blobcat.png",
+            static_url: nil,
+            category: "Cats",
+            aliases: ["neko"],
+            visible_in_picker: true,
+            registered_at: ~U[2026-12-01 09:00:00Z]
+          }
+        ],
+        list_categories: ["Cats"]
+      })
+
+      resp = list_as(account(true), ["admin:read"])
+      assert resp.status == 200
+
+      assert %{
+               "items" => [
+                 %{
+                   "shortcode" => "blobcat",
+                   "url" => "https://media.example/blobcat.png",
+                   "static_url" => "https://media.example/blobcat.png",
+                   "aliases" => ["neko"],
+                   "created_at" => "2026-12-01T09:00:00Z"
+                 }
+               ],
+               "categories" => ["Cats"]
+             } = JSON.decode!(resp.body)
+    end
+
+    test "a non-admin is turned away; an unreachable gateway is a 503" do
+      assert list_as(account(false), ["admin:read"]).status == 403
+      assert list_as(account(true), ["admin:read"]).status == 503
+    end
   end
 end

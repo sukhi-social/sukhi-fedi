@@ -33,7 +33,7 @@ defmodule SukhiFedi.Web.Admin.AnnouncementsController do
            published: checked?(params["published"]),
            starts_at: parse_dt(params["starts_at"]),
            ends_at: parse_dt(params["ends_at"])
-         }) do
+         }, conn.assigns.admin.id) do
       {:ok, _} ->
         conn
         |> Render.put_flash(:info, "おしらせを保存しました。")
@@ -50,7 +50,7 @@ defmodule SukhiFedi.Web.Admin.AnnouncementsController do
   def unpublish(conn, id), do: set_published(conn, id, false)
 
   defp set_published(conn, id, flag) do
-    case Announcements.update(id, %{published: flag}) do
+    case Announcements.update(id, %{published: flag}, conn.assigns.admin.id) do
       {:ok, _} ->
         msg = if flag, do: "公開しました。", else: "下書きに戻しました。"
         conn |> Render.put_flash(:info, msg) |> redirect("/admin/announcements")
@@ -67,7 +67,7 @@ defmodule SukhiFedi.Web.Admin.AnnouncementsController do
            content: params["content"],
            starts_at: parse_dt(params["starts_at"]),
            ends_at: parse_dt(params["ends_at"])
-         }) do
+         }, conn.assigns.admin.id) do
       {:ok, _} ->
         conn |> Render.put_flash(:info, "書きなおしました。") |> redirect("/admin/announcements")
 
@@ -80,7 +80,7 @@ defmodule SukhiFedi.Web.Admin.AnnouncementsController do
   end
 
   def delete(conn, id) do
-    case Announcements.delete(id) do
+    case Announcements.delete(id, conn.assigns.admin.id) do
       {:ok, _} ->
         conn |> Render.put_flash(:info, "消しました。") |> redirect("/admin/announcements")
 

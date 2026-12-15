@@ -53,6 +53,12 @@ export async function startApiServer({ port = Number(process.env.PORT ?? 4000), 
   const translateAuto = [];
   // フォロー申請への答え(authorize / reject)と、片づけた通知の記録(テストが見る)。GET /__mock/requests-log。
   const requestLog = [];
+  // マルチアカウント: ブラウザの cookie の並べかえを、断るか(test/accounts.test.ts)。
+  let sessionsDown = false;
+  // 並べかえ(primary)の返事を、この ms だけ遅らせる(切り替えの途中に、ほかの操作をはさむ試しのため)。
+  let sessionsDelay = 0;
+  // GET /auth/state の返事を、この ms だけ遅らせる(送る前の確かめのあいだに、切り替えをはさむ試しのため)。
+  let stateDelay = 0;
 
   // 通知。新しい順・limit・max_id・types[]/exclude_types[] が効く。POST /__mock/notify?type=mention で新着を足し、
   // 開いている流れ(SSE)にも流す(?stream=0 なら流さない ── 切れていたあいだに来た、を試すため)。
@@ -104,6 +110,8 @@ export async function startApiServer({ port = Number(process.env.PORT ?? 4000), 
   // 形は gateway の verify_credentials に合わせる(source に原文・ひとこと欄・通知のペース)。
   let me = {
     ...ME,
+    // 管理する人として見るとき(MOCK_ADMIN=1)。設定の「管理」が出る。
+    ...(process.env.MOCK_ADMIN === '1' ? { role: { id: '3', name: 'admin', permissions: '1' } } : {}),
     location: null,
     birthday: null,
     discoverable: false,
@@ -300,6 +308,58 @@ export async function startApiServer({ port = Number(process.env.PORT ?? 4000), 
     const method = req.method ?? 'GET';
     let json = null;
     try { json = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { /* JSON でない */ }
+
+    // マルチアカウント(test/accounts.test.ts)。コードが nabi で始まれば、二人目(nabi)のトークンを出す。
+    // verify_credentials は、そのトークンで来たら nabi を返す。ブラウザの cookie の並べかえと、取り消しは、呼びを残すだけ。
+    const bearer = String(req.headers.authorization ?? '').replace(/^Bearer /, '');
+    if (pathname === '/oauth/token' && method === 'POST' && String(json?.code ?? '').startsWith('nabi')) {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ access_token: 'mock-nabi', scope: 'read write push', created_at: 0 }));
+      return;
+    }
+    if (pathname === '/api/v1/accounts/verify_credentials' && method === 'GET' && bearer === 'mock-nabi') {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ ...me, id: '2', username: 'nabi', acct: 'nabi', display_name: 'なび' }));
+      return;
+    }
+    // POST /__mock/sessions?down=1 で、ブラウザの cookie の並べかえが 404(そのアカウントのログインが、ブラウザに無い)に。
+    if (pathname === '/__mock/sessions' && method === 'POST') {
+      const q = new URL(req.url ?? '/', 'http://localhost').searchParams;
+      sessionsDown = q.get('down') === '1';
+      sessionsDelay = Number(q.get('delay') ?? 0) || 0;
+      stateDelay = Number(q.get('state_delay') ?? 0) || 0;
+      res.writeHead(204);
+      res.end();
+      return;
+    }
+    if ((pathname === '/auth/sessions/primary' || pathname === '/auth/sessions/remove') && method === 'POST') {
+      requestLog.push(`accounts ${pathname.split('/').at(-1)} ${JSON.stringify(json)}`);
+      if (pathname.endsWith('/primary')) requestLog.push(`accounts primary-cookie [${req.headers.cookie ?? ''}]`);
+      if (sessionsDelay && pathname.endsWith('/primary')) await new Promise((r) => setTimeout(r, sessionsDelay));
+      res.writeHead(sessionsDown ? 404 : 200, { 'content-type': 'application/json' });
+      res.end(sessionsDown ? '{"error":"not_signed_in"}' : '{"ok":true}');
+      return;
+    }
+    // 足す加入も、ブラウザの cookie を添えて来る。gateway は、いまの人の横に足した session_tokens を返す。
+    if (pathname === '/signup/session' && method === 'POST' && json?.mode === 'add') {
+      requestLog.push(`accounts signup add cookie=[${req.headers.cookie ?? ''}]`);
+      res.writeHead(200, { 'content-type': 'application/json', 'set-cookie': 'session_tokens=tok_new; Path=/; HttpOnly' });
+      res.end('{"ok":true}');
+      return;
+    }
+    // 足すログインは、ブラウザの cookie を添えて来る(gateway が、いまの人の横に足すため)。
+    if (pathname === '/login' && method === 'POST' && json?.mode === 'add') {
+      requestLog.push(`accounts login add cookie=[${req.headers.cookie ?? ''}]`);
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end('{"ok":true}');
+      return;
+    }
+    if (pathname === '/oauth/revoke' && method === 'POST') {
+      requestLog.push(`accounts revoke ${json?.token ?? ''}`);
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end('{}');
+      return;
+    }
 
     // 画像の置き場(POST /api/v1/media)。届いた名前・大きさ・alt を、requestLog に「media 名前 大きさ alt」と残す(テストが見る)。
     if (pathname === '/api/v1/media' && method === 'POST') {
@@ -856,7 +916,10 @@ export async function startApiServer({ port = Number(process.env.PORT ?? 4000), 
     };
     if (pathname === '/auth/state' || pathname.startsWith('/settings/')) {
       const signedIn = /(?:^|;\s*)session_token=mock\b/.test(req.headers.cookie ?? '');
-      if (pathname === '/auth/state' && method === 'GET') return reply(200, security.state(signedIn));
+      if (pathname === '/auth/state' && method === 'GET') {
+        if (stateDelay) await new Promise((r) => setTimeout(r, stateDelay));
+        return reply(200, security.state(signedIn));
+      }
       if (!signedIn) return reply(401, { error: 'unauthorized' });
       const [status, body] = security.handle(method, pathname, json ?? {});
       return reply(status, body);

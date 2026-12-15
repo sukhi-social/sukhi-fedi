@@ -49,7 +49,7 @@ defmodule SukhiFedi.Web.NoteController do
          %Account{id: aid} <- SukhiFedi.Accounts.by_local_username(username),
          %Note{} = note <- Repo.get(Note, note_id),
          true <- note.account_id == aid,
-         true <- note.visibility == "public" do
+         true <- SukhiFedi.Visibility.shown_to_peers?(note) do
       note = Parts.load(note, [:media])
       send_json(conn, 200, note_to_ap(note, actor_uri, username))
     else
@@ -67,7 +67,7 @@ defmodule SukhiFedi.Web.NoteController do
          %Account{id: aid} <- SukhiFedi.Accounts.by_local_username(username),
          %Note{} = note <- Repo.get(Note, note_id),
          true <- note.account_id == aid,
-         true <- note.visibility == "public" do
+         true <- SukhiFedi.Visibility.shown_to_peers?(note) do
       note_uri = note.ap_id
       items = Replies.public_reply_uris([note_uri])
 

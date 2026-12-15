@@ -70,9 +70,9 @@ test('アプリから端末のサインアウトを頼まれて来たら、そ�
   const page = await text('/settings/matrix?action=org.matrix.device_delete&device_id=LAPTOPABCD');
   assert.match(page, /@kuro:sukhi\.test/);
   assert.match(page, /Element Desktop/);
-  assert.match(page, /<details open><summary class="chip">[^<]*<\/summary><form class="stack" method="post" action="\/settings\/matrix\/devices\/LAPTOPABCD\/sign_out">/);
+  assert.match(page, /<details open><summary class="chip">[^<]*<\/summary><form class="stack" method="post" action="\/settings\/matrix\/devices\/LAPTOPABCD\/sign_out\?as=[^"]+">/);
   assert.doesNotMatch(page, /<details open><summary class="chip">[^<]*<\/summary><form class="stack" method="post" action="\/settings\/matrix\/devices\/PHONEABCDE/);
-  assert.match(page, /formaction="\/settings\/matrix\/reauth"/);
+  assert.match(page, /formaction="\/settings\/matrix\/reauth\?as=[^"]+"/);
 });
 
 test('サインアウト: 本人確認が違えば止まり、通れば一覧から消える', async () => {
@@ -92,7 +92,7 @@ test('サインアウト: 本人確認が違えば止まり、通れば一覧か
 
 test('鍵の作りなおし: アプリから来たら開いていて、本人確認が通れば許す', async () => {
   const page = await text('/settings/matrix?action=org.matrix.cross_signing_reset');
-  assert.match(page, /<details open><summary class="chip">[^<]*<\/summary><form class="stack" method="post" action="\/settings\/matrix\/reset">/);
+  assert.match(page, /<details open><summary class="chip">[^<]*<\/summary><form class="stack" method="post" action="\/settings\/matrix\/reset\?as=[^"]+">/);
 
   const bad = await go('/settings/matrix/reset', { form: { reauth_code: '111111' } });
   assert.equal(bad.status, 422);

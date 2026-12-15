@@ -28,9 +28,10 @@ defmodule SukhiDelivery.Outbox.Handlers.Notes do
     only: [
       actor_for: 1,
       followers_inboxes: 1,
+      delivered_inboxes: 1,
       inbox_for_actor_uri: 1,
+      inboxes_for_actor_uris: 1,
       note_ap_id: 2,
-      note_author_inbox: 1,
       note_author_inbox: 2,
       note_author_uri: 2,
       parse_id: 1,
@@ -50,12 +51,9 @@ defmodule SukhiDelivery.Outbox.Handlers.Notes do
         # 返信は親の書いた人に、本文の @メンションはその人自身に届くように
         # ── これまではフォロワー+リレーだけで、フォローし合っていない
         # 相手には(返信もメンションも)何も届いていなかった。
-        reply_inbox = note_author_inbox(p["in_reply_to_ap_id"])
+        reply_inbox = reply_inbox_for(p)
 
-        mention_inboxes =
-          (p["mention_actor_uris"] || [])
-          |> Enum.map(&inbox_for_actor_uri/1)
-          |> Enum.reject(&is_nil/1)
+        mention_inboxes = inboxes_for_actor_uris(p["mention_actor_uris"] || [])
 
         # Followers on a host that declared Pull Federation are told to pull
         # (`Route`); everyone else, and every reply/mention/relay target, is
@@ -123,13 +121,17 @@ defmodule SukhiDelivery.Outbox.Handlers.Notes do
         :no_actor
 
       %{actor_uri: actor_uri} ->
-        recipients =
-          (followers_inboxes(actor_uri) ++
-             relays_for(p) ++ group_update_inboxes(p["audience_cc"], p["audience"]))
-          |> Enum.uniq()
-
         ap_id = p["ap_id"] || note_ap_id(actor_uri, p["note_id"])
         activity_id = "#{ap_id}#update-#{update_tag(p)}"
+
+        # Everyone who got the Create gets the edit, not only today's
+        # followers (`Recipients.delivered_inboxes/1`).
+        recipients =
+          (followers_inboxes(actor_uri) ++
+             relays_for(p) ++
+             group_update_inboxes(p["audience_cc"], p["audience"]) ++
+             delivered_inboxes("#{ap_id}/activity"))
+          |> Enum.uniq()
 
         translator_payload =
           %{
@@ -169,6 +171,17 @@ defmodule SukhiDelivery.Outbox.Handlers.Notes do
   def relays_for(%{"visibility" => v}) when v not in [nil, "public"], do: []
   def relays_for(_), do: relay_inboxes()
 
+  # 返信を親の書いた人に届けるのは、宛先に公開が入るときだけ。フォロワー
+  # 限定の返信は `to` がフォロワーだけなので、親の書いた人には @ で名指し
+  # たときにだけ届く(Mastodon と同じ)。親の書いた人は案内人が名指す
+  # (`in_reply_to_author_id`)。URL からの推測は、書いた人がわからない
+  # とき(その鍵の無い古い行、写しの無い親)だけに残す。
+  @doc false
+  def reply_inbox_for(%{"visibility" => v}) when v not in [nil, "public", "unlisted"], do: []
+
+  def reply_inbox_for(p),
+    do: note_author_inbox(p["in_reply_to_ap_id"], p["in_reply_to_author_id"])
+
   defp group_update_inboxes(true, audience), do: List.wrap(inbox_for_actor_uri(audience))
   defp group_update_inboxes(_, _), do: []
 
@@ -176,13 +189,20 @@ defmodule SukhiDelivery.Outbox.Handlers.Notes do
   defp update_tag(%{"quote_of_ap_id" => q}) when is_binary(q), do: "quote"
   defp update_tag(_), do: "quote-removed"
 
-  def deleted(%{"account_id" => account_id, "ap_id" => ap_id} = _p) do
+  def deleted(%{"account_id" => account_id, "ap_id" => ap_id} = p) do
     case actor_for(account_id) do
       nil ->
         :no_actor
 
       %{actor_uri: actor_uri} ->
-        recipients = followers_inboxes(actor_uri) ++ relay_inboxes()
+        # Whoever holds a copy: today's followers, and every inbox the
+        # Create reached, so the reply's parent author, the people it
+        # mentioned and its group forget it too. Relays only for a note
+        # that went to them.
+        recipients =
+          (followers_inboxes(actor_uri) ++
+             relays_for(p) ++ delivered_inboxes("#{ap_id}/activity"))
+          |> Enum.uniq()
         activity_id = "#{ap_id}#delete"
 
         # A Delete always goes by push, to everyone. Take the Create out of
@@ -244,11 +264,7 @@ defmodule SukhiDelivery.Outbox.Handlers.Notes do
       %{actor_uri: actor_uri} ->
         recipient_uris = p["recipient_actor_uris"] || []
 
-        inboxes =
-          recipient_uris
-          |> Enum.map(&inbox_for_actor_uri/1)
-          |> Enum.reject(&is_nil/1)
-          |> Enum.uniq()
+        inboxes = recipient_uris |> inboxes_for_actor_uris() |> Enum.uniq()
 
         ap_id = note_ap_id(actor_uri, note_id)
         activity_id = "#{ap_id}/activity"

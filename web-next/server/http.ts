@@ -14,8 +14,8 @@ import { themedManifest } from './theme.ts';
 import { locate, locateIn } from './assets.ts';
 import { detectLocale, makeT, type Locale, type T } from './i18n.ts';
 import { validTz } from './time.ts';
-import { createSession, getSession, saveSession, setMe, type Session } from './session.ts';
-import type { Account } from './types.ts';
+import { createSession, getSession, saveSession, setMe, settle, type Session } from './session.ts';
+import type { Account, TokenSet } from './types.ts';
 import { SafeHtml } from './html.ts';
 
 // ── 返事 ─────────────────────────────────────────────────────────
@@ -35,6 +35,30 @@ export function ok(body: SafeHtml | string, status = 200, headers: Record<string
     headers: { 'content-type': 'text/html; charset=utf-8', ...headers },
     body: String(body)
   };
+}
+
+// ── 見ていたアカウント ──────────────────────────────────────────
+// アカウントを入れ替えて使うので、開いたままの頁の形(<form>)が、別の人のときに送られることがある
+// (別のタブで切り替えた)。ログインと安全のように、変えるのが「その人」でなければならない形は、
+// 行き先に ?as=<見ていた人の id> を付ける。いまの人と違えば、送らずに戻す(下の dispatch で一か所)。
+export function asQuery(me: { id: string }): string {
+  return `?as=${encodeURIComponent(me.id)}`;
+}
+
+// いまの人の id。入っていない・読めないときは ''(どの ?as= とも合わない)。
+async function nowShown(ctx: Ctx): Promise<string> {
+  if (!ctx.session?.token) return '';
+  return (await ctx.me().catch(() => null))?.id ?? '';
+}
+
+function shownElsewhere(ctx: Ctx): Reply {
+  const message = ctx.t('accounts.changedElsewhere');
+  if (/json/.test(ctx.req.headers['content-type'] ?? '')) {
+    return { status: 409, headers: { 'content-type': 'application/json; charset=utf-8' }, body: JSON.stringify({ error: 'account_changed', message }) };
+  }
+  ctx.flash('error', message);
+  // その設定の頁へ(/settings/security/totp/setup → /settings/security)。
+  return redirect(/^\/settings\/[a-z]+/.exec(ctx.url.pathname)?.[0] ?? '/settings');
 }
 
 export function redirect(to: string, status = 303): Reply {
@@ -86,9 +110,12 @@ export function parseCookies(header: string | undefined): Record<string, string>
   return out;
 }
 
+// `token` は、切れたトークン(gw が送ったもの)。外すのは、その人だけ(gateway.ts の letGo)。
 export class Unauthorized extends Error {
-  constructor() {
+  readonly token?: TokenSet;
+  constructor(token?: TokenSet) {
     super('unauthorized');
+    this.token = token;
   }
 }
 
@@ -143,8 +170,16 @@ async function makeCtx(req: IncomingMessage, params: Record<string, string>): Pr
       const young = s.meAt !== undefined && Date.now() - s.meAt < config.meTtlMs;
       if (s.me && young && !opts?.fresh) return s.me;
       const { gwJson } = await import('./gateway.ts');
+      const token = s.token;
       try {
-        setMe(s, await gwJson<Account>(ctx, 'GET', '/api/v1/accounts/verify_credentials'));
+        const me = await gwJson<Account>(ctx, 'GET', '/api/v1/accounts/verify_credentials');
+        setMe(s, me, token);
+        // 入りなおしたときに「自分」が読めなかったら、控えに同じ人が残っている(auth.ts の settle が見分けられなかった)。
+        // 読めたいま、片づける。
+        if (s.token === token && s.others?.some((o) => o.me?.id === me.id)) {
+          const { revokeSeats } = await import('./gateway.ts');
+          await revokeSeats(ctx, settle(s));
+        }
       } catch (e) {
         if (e instanceof Unauthorized || !s.me) throw e;
         // 古いひかえのまま。次の機会にまた試す。
@@ -458,18 +493,24 @@ export function serve(port: number): ReturnType<typeof createServer> {
         reply = errorPage(ctx, pathKnown ? 405 : 404);
       } else if (req.method === 'POST' && !sameOrigin(req)) {
         reply = errorPage(ctx, 403);
+      } else if (req.method === 'POST' && ctx.url.searchParams.has('as') && (await nowShown(ctx)) !== ctx.url.searchParams.get('as')) {
+        reply = shownElsewhere(ctx);
       } else {
         try {
           reply = await matched.route.handler(ctx);
         } catch (e) {
           if (e instanceof Unauthorized) {
+            // いまのアカウントのログインが切れた。外して、ほかのアカウントが残っていれば、その人でおうちへ
+            // (切れた人は、ひとこと添えて知らせる。もう一度使うなら「アカウントを追加」から)。
             const s = ctx.session;
-            if (s) {
-              s.token = undefined;
-              s.me = undefined;
-              saveSession(s);
+            const { letGo } = await import('./gateway.ts');
+            const gone = await letGo(ctx, e);
+            if (s?.token) {
+              if (gone?.me) ctx.flash('notice', ctx.t('accounts.expired', { acct: gone.me.acct }));
+              reply = redirect('/');
+            } else {
+              reply = redirect('/login?again=true');
             }
-            reply = redirect('/login?again=true');
           } else if (e instanceof NotFound) {
             reply = errorPage(ctx, 404);
           } else {
@@ -482,6 +523,11 @@ export function serve(port: number): ReturnType<typeof createServer> {
       status = reply.status;
       const headers: Record<string, string | string[]> = { ...reply.headers, vary: 'X-Up-Version, Cookie' };
       if (ctx.cookies.length) headers['set-cookie'] = ctx.cookies;
+      // この返事を作り終えたときの、いまの人(入っていなければ空)。頁の断片(「もっと読む」など)にも付くので、
+      // 返事のあいだにログインが切れて控えの人に替わったことを、pwa.js が <main> の無い返事でも気づける。
+      // 「自分」をまだ読めていないあいだは付けない(分からないものを、替わったと言わない)。
+      const holder = ctx.session;
+      if (holder && (!holder.token || holder.me)) headers['x-sukhi-me'] = holder.me?.id ?? '';
       if (reply.stream) {
         // 流す返事は、長さを持たない。HEAD には、はじめから「もう居ない」と伝えて、すぐ手を放させる。
         if (!headers['cache-control']) headers['cache-control'] = 'no-store';
