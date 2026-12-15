@@ -95,6 +95,23 @@ export const feedback = {
   handled: (id) => adminCall('POST', `/api/admin/feedback/${encodeURIComponent(id)}/handled`, {})
 };
 
+// 利用者。一覧は、絞り(all / suspended / admins)と、ユーザー名の頭で。
+const FILTERS = { suspended: 'suspended=true', admins: 'is_admin=true' };
+
+export const accounts = {
+  list: (filter = 'all', username = '') => {
+    const q = ['per_page=100'];
+    if (FILTERS[filter]) q.push(FILTERS[filter]);
+    if (username.trim()) q.push(`username=${encodeURIComponent(username.trim())}`);
+    return adminCall('GET', `/api/admin/accounts?${q.join('&')}`);
+  },
+  show: (id) => adminCall('GET', `/api/admin/accounts/${encodeURIComponent(id)}`),
+  suspend: (id, reason) => adminCall('POST', `/api/admin/accounts/${encodeURIComponent(id)}/suspend`, { reason }),
+  unsuspend: (id) => adminCall('POST', `/api/admin/accounts/${encodeURIComponent(id)}/unsuspend`, {}),
+  promote: (id) => adminCall('POST', `/api/admin/accounts/${encodeURIComponent(id)}/promote`, {}),
+  demote: (id) => adminCall('POST', `/api/admin/accounts/${encodeURIComponent(id)}/demote`, {})
+};
+
 // 失敗を、そっと言える一文に。
 export function sayError(e) {
   if (!(e instanceof ApiError)) return 'うまくいきませんでした。';

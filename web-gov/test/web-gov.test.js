@@ -198,3 +198,22 @@ test('フィードバック: hash から。読んだものとまだのもの、�
   expect(f.mock.calls[1][0]).toBe('/api/admin/feedback/7/handled');
   expect(f.mock.calls[1][1].method).toBe('POST');
 });
+
+test('利用者: hash から。絞りとユーザー名は、問い合わせに', async () => {
+  expect(parse('#/accounts')).toEqual({ name: 'accounts', filter: 'all' });
+  expect(parse('#/accounts/suspended')).toEqual({ name: 'accounts', filter: 'suspended' });
+  expect(parse('#/accounts/admins')).toEqual({ name: 'accounts', filter: 'admins' });
+  expect(parse('#/accounts/id/019a-2')).toEqual({ name: 'account', id: '019a-2' });
+  const f = vi.fn(async () => new Response(JSON.stringify({ items: [], pagination: { total: 0 } }), { status: 200 }));
+  vi.stubGlobal('fetch', f);
+  vi.stubGlobal('sessionStorage', { getItem: () => 'tok', setItem() {}, removeItem() {} });
+  const { accounts } = await import('../src/api.js');
+  await accounts.list('suspended', ' ali ce ');
+  expect(f.mock.calls[0][0]).toBe('/api/admin/accounts?per_page=100&suspended=true&username=ali%20ce');
+  await accounts.list();
+  expect(f.mock.calls[1][0]).toBe('/api/admin/accounts?per_page=100');
+  await accounts.unsuspend('a1');
+  expect(f.mock.calls[2][0]).toBe('/api/admin/accounts/a1/unsuspend');
+  await accounts.promote('a1');
+  expect(f.mock.calls[3][0]).toBe('/api/admin/accounts/a1/promote');
+});

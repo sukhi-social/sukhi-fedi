@@ -43,6 +43,11 @@ export function parse(hash) {
   if (h === '/reports/resolved') return { name: 'reports', status: 'resolved' };
   if (h === '/feedback') return { name: 'feedback', handled: false };
   if (h === '/feedback/handled') return { name: 'feedback', handled: true };
+  if (h === '/accounts') return { name: 'accounts', filter: 'all' };
+  if (h === '/accounts/suspended') return { name: 'accounts', filter: 'suspended' };
+  if (h === '/accounts/admins') return { name: 'accounts', filter: 'admins' };
+  const ac = h.match(/^\/accounts\/id\/([^/]+)$/);
+  if (ac) return { name: 'account', id: decodeURIComponent(ac[1]) };
   const r = h.match(/^\/reports\/([^/]+)$/);
   if (r) return { name: 'report', id: decodeURIComponent(r[1]) };
   return { name: 'public' };
