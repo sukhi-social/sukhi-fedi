@@ -8,10 +8,9 @@
 //
 // このファイルは、write.ts の `/statuses/:id/:verb` より前に読まれる(上から先に当たった道が受ける)。
 
-import { GatewayError, gwJson } from '../gateway.ts';
+import { GatewayError, gwJson, updateMe } from '../gateway.ts';
 import { html, type SafeHtml } from '../html.ts';
 import { ok, redirect, route, type Ctx, type Reply } from '../http.ts';
-import { setMe } from '../session.ts';
 import { baseLang, prefsOf, translationEnabled, warmTranslation } from '../translate.ts';
 import type { Account, Status } from '../types.ts';
 import { layout } from '../views/layout.ts';
@@ -192,8 +191,7 @@ route('POST', '/settings/translation', async (ctx) => {
   if (key) fd.set('translate_deepl_key', key);
 
   try {
-    const updated = await gwJson<Account>(ctx, 'PATCH', '/api/v1/accounts/update_credentials', { form: fd });
-    setMe(ctx.sess(), updated);
+    await updateMe(ctx, fd);
     ctx.flash('notice', t('settings.saved'));
     return redirect('/settings/translation');
   } catch (e) {
@@ -216,8 +214,7 @@ route('POST', '/settings/translation/key-clear', async (ctx) => {
   const fd = new FormData();
   fd.set('translate_deepl_key_clear', 'true');
   try {
-    const updated = await gwJson<Account>(ctx, 'PATCH', '/api/v1/accounts/update_credentials', { form: fd });
-    setMe(ctx.sess(), updated);
+    await updateMe(ctx, fd);
     ctx.flash('notice', t('translate.set.keyCleared'));
     return redirect('/settings/translation');
   } catch (e) {

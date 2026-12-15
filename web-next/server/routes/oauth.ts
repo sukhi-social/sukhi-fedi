@@ -14,7 +14,7 @@
 import { config } from '../config.ts';
 import { gwBrowser } from '../gateway.ts';
 import { ok, redirect, route, type Ctx, type Reply } from '../http.ts';
-import { saveSession } from '../session.ts';
+import { heldAccounts, saveSession } from '../session.ts';
 import { consentPage, CONSENT_CSP, deniedPage, pickPage, problemPage, type Asked } from '../views/oauth.ts';
 
 const API = '/api/v1/sukhi/oauth/authorize';
@@ -34,13 +34,21 @@ type Problem = { error?: string; error_description?: string };
 // トップへ返してしまう ── 札はあっても、ブラウザの session cookie は無い。札を外して、入りなおす。
 // 戻る先(session.next)を置くのは、外のアプリの問いだけ。自分(この郵便局)が入るときの問いは、
 // 入ったあとの /check が、新しい state でやりなおす ── 古い state の問いに戻ると、戻りで食いちがう。
+// マルチアカウント: この郵便局でもう入っている人は、外さずに「もうひとつのアカウントで入る」へ(/login?add=true)。
+// 入ったあとは、その人がいまの人になり、前の人は控えに残る(戻りの /app/callback)。
 function toLogin(ctx: Ctx, asked: URLSearchParams): Reply {
   const s = ctx.sess();
   if (!ownHost(asked.get('redirect_uri'))) s.next = `/oauth/authorize?${asked}`;
-  s.token = undefined;
-  s.me = undefined;
   saveSession(s);
-  return redirect('/login?again=true');
+  return redirect(s.token ? '/login?add=true' : '/login?again=true');
+}
+
+// 自分(この郵便局)が入るときに「どのアカウントで?」と聞かれたら: もう持っている人を除いて、一人だけ残るなら、その人
+// (いま足した人)。迷うとき(残りが無い・二人以上)は、頁で選んでもらう。
+function newcomer(ctx: Ctx, accounts: { id: number | string; username: string }[]): string | null {
+  const held = new Set(heldAccounts(ctx.session).map((a) => a.username));
+  const fresh = accounts.filter((a) => !held.has(a.username));
+  return fresh.length === 1 ? String(fresh[0].id) : null;
 }
 
 function ownHost(uri: string | null): boolean {
@@ -78,8 +86,11 @@ route('GET', '/oauth/authorize', async (ctx) => {
   switch (d.decision) {
     case 'login':
       return toLogin(ctx, asked);
-    case 'pick':
+    case 'pick': {
+      const id = ownHost(asked.get('redirect_uri')) && !asked.has('choose') ? newcomer(ctx, d.accounts) : null;
+      if (id) return redirect(`/oauth/authorize?${new URLSearchParams([...asked, ['choose', id]])}`);
       return ok(pickPage(ctx, d.accounts, withoutChoose(asked)));
+    }
     case 'consent': {
       const q = (k: string) => asked.get(k) ?? '';
       const form: Asked = { client_id: q('client_id'), redirect_uri: q('redirect_uri'), scope: q('scope') || 'read', state: q('state'), code_challenge: q('code_challenge'), code_challenge_method: q('code_challenge_method') };

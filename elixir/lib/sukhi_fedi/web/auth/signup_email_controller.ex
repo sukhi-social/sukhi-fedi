@@ -72,13 +72,20 @@ defmodule SukhiFedi.Web.Auth.SignupEmailController do
     with {:ok, email} <- EmailAuth.verify_signup_proof(proof),
          %Account{} = account <- EmailAuth.login_account_by_email(email) do
       conn
-      |> SessionCookie.mint(account)
+      |> mint(account, conn.body_params["mode"] == "add")
       |> json(200, %{ok: true})
     else
       {:error, :invalid_proof} -> json(conn, 422, %{error: "email_proof_invalid"})
       nil -> json(conn, 404, %{error: "no_account"})
     end
   end
+
+  # `mode: "add"` keeps the browser's current sign-in primary and adds this
+  # account beside it — the same convention as the login doors. web-next
+  # sends it when the browser already holds another account (a signup
+  # form finished after another tab signed in), then promotes as it likes.
+  defp mint(conn, account, true), do: SessionCookie.mint_additional(conn, account)
+  defp mint(conn, account, false), do: SessionCookie.mint(conn, account)
 
   # Optional "ja" / "ko" / "en": the language picked on the page, so the mail
   # reads in it. Missing or unknown → the bilingual mail.
