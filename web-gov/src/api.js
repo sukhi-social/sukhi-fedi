@@ -161,6 +161,9 @@ export const emojis = {
 // サーバーの様子: 投稿が届いていない先と、走っている作業。
 export const reach = () => adminCall('GET', '/api/admin/reach');
 export const work = () => adminCall('GET', '/api/admin/work');
+// フォロー先の過去の投稿(backfill)の進み具合と、Pull Federation でやりとりしている相手。
+export const backfill = () => adminCall('GET', '/api/admin/backfill');
+export const pullPeers = () => adminCall('GET', '/api/admin/pull_peers');
 
 // 失敗を、そっと言える一文に。
 export function sayError(e) {

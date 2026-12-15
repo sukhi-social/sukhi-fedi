@@ -51,7 +51,7 @@ defmodule SukhiFedi.Web.Admin.GovTest do
     assert Gov.moved("/admin/bubble_instances") == {:screen, "https://gov.example/#/connect/bubble"}
     assert Gov.moved("/admin/relays") == {:screen, "https://gov.example/#/connect/relays"}
     assert Gov.moved("/admin/map_peers") == {:screen, "https://gov.example/#/connect/map"}
-    assert Gov.moved("/admin/backfill") == {:not_yet, "https://gov.example/"}
+    assert Gov.moved("/admin/backfill") == {:screen, "https://gov.example/#/health"}
   end
 
   test "数字の頁は gov に画面が無い。行き先は gov の入口" do
@@ -85,11 +85,6 @@ defmodule SukhiFedi.Web.Admin.GovTest do
     html = layout({:numbers, "https://gov.example/"})
     assert html =~ ~s(href="https://gov.example/")
     assert html =~ "/api/admin/pull_federation"
-  end
-
-  test "layout: gov にまだ無い頁は、ここで見るように言う" do
-    html = layout({:not_yet, "https://gov.example/"})
-    assert html =~ "まだありません"
-    refute html =~ "次のリリースで閉じます"
+    assert html =~ "困っている相手"
   end
 end

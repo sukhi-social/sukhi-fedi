@@ -158,7 +158,7 @@
 すべて api ノードの capability として、`GatewayRpc` で既存の文脈モジュールを呼ぶだけ。新しい業務ロジックは書かない。
 
 1. 読むだけ: `GET /api/admin/invite_codes`、`relays`、`bubble_instances`、`map_peers`(と、足す候補の `known_hosts` / `known_domains`)、`emojis`。
-   様子の口は、`/admin` の数字をそのまま出さず、§3b の形にまとめたものを返す: `GET /api/admin/today`(待っていることの列。件数といちばん古い日時)、`GET /api/admin/reach`(届いていない相手ごとのまとめ)、`GET /api/admin/work`(走っている作業)。言い直し(「いつもと違う」の判定)はサーバー側の一か所に置き、gov は描くだけにする。
+   様子の口は、`/admin` の数字をそのまま出さず、§3b の形にまとめたものを返す: `GET /api/admin/today`(待っていることの列。件数といちばん古い日時)、`GET /api/admin/reach`(届いていない相手ごとのまとめ)、`GET /api/admin/work`(走っている作業)、`GET /api/admin/backfill`(フォロー先の過去の投稿の進み具合。取り終えた人は数だけ)、`GET /api/admin/pull_peers`(Pull Federation の相手ごとの、続いている失敗)。言い直し(「いつもと違う」の判定)はサーバー側の一か所に置き、gov は描くだけにする。
    決める画面の文脈: `GET /api/admin/domain_blocks/:domain/impact`(こちらとのつながりの数、その相手についての通報の数)、通報の詳細に過去の通報と処置。
    生の数字の取り出し口(§3b の最後): `GET /api/admin/pull_federation`(`/admin/pull_federation.json` と同じ `PullFederation.Stats` の JSON。スクリプトの移り先)と、`GET /api/admin/wt_relay`(`WtRelayTelemetry.snapshot/0`)。gov の画面には出さず、運用する人とスクリプトのために置く。
 2. 変える: invite_codes の発行、relays の購読・解除、bubble と map_peers の追加・削除。
@@ -173,7 +173,7 @@
 2. つながる: インスタンスのブロック → bubble → リレー → 地図のピア。
 3. 迎える: 招待コード。
 4. 告げる: お知らせ → 絵文字(一覧と取り込み)。
-5. 様子: きょうのこと → 届いていない相手 → 走っている作業。
+5. 様子: きょうのこと → 届いていない相手 → 走っている作業 → フォロー先の過去の投稿 → Pull Federation で困っている相手。
 
 ただし「きょうのこと」は、棚が一つでもそろった時点で、入口の頁として先に置く(申し込みと通報から)。
 

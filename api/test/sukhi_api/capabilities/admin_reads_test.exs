@@ -298,4 +298,103 @@ defmodule SukhiApi.Capabilities.AdminReadsTest do
       assert {503, %{"error" => _}} = get("/api/admin/pull_federation")
     end
   end
+
+  describe "GET /api/admin/backfill" do
+    test "how many in each state, and the accounts not done yet, as they are" do
+      at = ~U[2026-12-15 10:00:00Z]
+
+      answer(%{
+        {SukhiFedi.Federation.OutboxBackfill, :progress} => %{
+          counts: %{done: 40, running: 1, pending: 2, failed: 1, untouched: 3},
+          unfinished: [
+            %{
+              username: "hana",
+              domain: "example.org",
+              actor_uri: "https://example.org/users/hana",
+              state: "failed",
+              mirrored: 0,
+              attempted_at: at,
+              error: "outbox_unreachable"
+            },
+            %{
+              username: "mori",
+              domain: "example.net",
+              actor_uri: "https://example.net/users/mori",
+              state: "untouched",
+              mirrored: 0,
+              attempted_at: nil,
+              error: nil
+            }
+          ]
+        }
+      })
+
+      assert {200, body} = get("/api/admin/backfill")
+      assert body["counts"] == %{"done" => 40, "running" => 1, "pending" => 2, "failed" => 1, "untouched" => 3}
+
+      assert [
+               %{
+                 "username" => "hana",
+                 "state" => "failed",
+                 "attempted_at" => "2026-12-15T10:00:00Z",
+                 "error" => "outbox_unreachable"
+               },
+               %{"username" => "mori", "state" => "untouched", "attempted_at" => nil}
+             ] = body["unfinished"]
+
+      assert_received {:rpc, SukhiFedi.Federation.OutboxBackfill, :progress, []}
+    end
+
+    test "an unreachable gateway is a 503" do
+      answer(%{})
+      assert {503, %{"error" => _}} = get("/api/admin/backfill")
+    end
+  end
+
+  describe "GET /api/admin/pull_peers" do
+    test "busiest first, every count present, and a failure only while it is failing" do
+      answer(%{
+        {SukhiFedi.PullFederation.Stats, :peers} => [
+          %{
+            host: "a.example",
+            capable: true,
+            last_at: ~N[2026-12-15 09:30:00],
+            counts: %{"notify_sent" => 120, "notify_failed" => 3, "pull_ok" => 40},
+            notify: %{failures: 4, last_error: "timeout"},
+            pull: %{failures: 0, last_error: nil}
+          },
+          %{
+            host: "b.example",
+            capable: false,
+            last_at: ~N[2026-12-14 20:00:00],
+            counts: %{"stream_served" => 5},
+            notify: nil,
+            pull: nil
+          }
+        ]
+      })
+
+      assert {200, [a, b]} = get("/api/admin/pull_peers")
+
+      assert %{
+               "host" => "a.example",
+               "capable" => true,
+               "last_at" => "2026-12-15T09:30:00Z",
+               "notify" => %{"failures" => 4, "last_error" => "timeout"},
+               "pull" => nil
+             } = a
+
+      assert a["counts"]["notify_sent"] == 120
+      assert a["counts"]["activities_applied"] == 0
+      assert %{"host" => "b.example", "capable" => false, "notify" => nil, "pull" => nil} = b
+      assert b["counts"]["stream_served"] == 5
+
+      assert_received {:rpc, SukhiFedi.PullFederation.Stats, :peers, [30]}
+    end
+
+    test "an unreachable gateway is a 503" do
+      answer(%{})
+      assert {503, %{"error" => _}} = get("/api/admin/pull_peers")
+    end
+  end
 end

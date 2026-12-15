@@ -82,7 +82,7 @@
       <a href="#/connect" aria-current={route.name === 'connect' ? 'page' : undefined}>ほかのサーバー</a>
       <a href="#/suspensions" aria-current={route.name === 'suspensions' ? 'page' : undefined}>配送のお休み</a>
       <span class="label">様子</span>
-      <a href="#/health" aria-current={route.name === 'health' ? 'page' : undefined}>届かない先・作業</a>
+      <a href="#/health" aria-current={route.name === 'health' ? 'page' : undefined}>サーバーの様子</a>
     </nav>
   {/if}
   <main class="main">
