@@ -57,9 +57,9 @@
 
 ### 最小の一歩
 
-1. **`delivery` を `sukhi_fedi` に依存させる**(mix の path 依存を一本足す)。これで配達側から案内人のモジュールが見える。ジョブの worker 名もモジュール名も変えない。
-2. 写しの中で、守りに関わる **`ActorFetcher` を最初に消す**。`SukhiFedi.Federation.ActorFetcher`(`HttpFetch` を通る)を呼ぶようにする。これで外向き HTTP の守りが一か所に戻る。
-3. `note.created` の中身に **親の投稿の書き手の id を足し**、`note_author_inbox/2`(id があれば accounts から inbox を引く)を使う。古い中身の行のために、id が無いときの今の推測は残す。
+1. **配達側は actor の文書を取りに行かない。** 受け手の inbox は、案内人が `Fedi.HttpFetch` で取って `accounts` に置いたものを読むだけにする。これで `ActorFetcher` の写しが消え、外向き HTTP の守りが一か所に戻る(#261)。path 依存にする案もあったが、配達のビルドに libhosi が入り、別の配達イメージと lock ファイルも動く。配達が欲しいのは inbox だけなので、読むだけのほうが小さい。
+2. `note.created` の中身に **親の投稿の書き手の id を足し**、`note_author_inbox/2`(id があれば accounts から inbox を引く)を使う。古い中身の行のために、id が無いときの今の推測は残す(#261)。
+3. 残る配達側の文書取得は、FEP-8fcf のフォロワー集合の読み取り(`FollowerSyncWorker`)。URL は送り手のヘッダから来るのに、`UrlGuard.safe?/1` も通っていない。これを案内人の取得に寄せるのが次の一歩。
 
 ここまでで、残りの写し(Account の写し、PullPeer、Keys、ActorJson、`SukhiShared.Store`、使われていない `SukhiDelivery.Repo`)は、急がず一つずつ消せる形になる。
 
@@ -227,7 +227,7 @@ core が呼んでいる読む側の関数(`blocked?/2`、`domain_blocked_by?/2`�
 
 ## 進める順の案
 
-- **1 の一歩目と二歩目**(path 依存と ActorFetcher)を最初に。守りが二か所あるのが一番危ないので。返信先の id を足すのも同じ PR か、すぐ次に。
+- **1 の一歩目と二歩目**(配達は accounts の inbox を読む、返信先の id)を最初に。守りが二か所あるのが一番危ないので(#261)。フォロワー集合の読み取りがすぐ次。
 - **3 の小さい方**(admin.* を outbox に書かない)は、どれとも独立で軽い。
 - **2**(`RpcGate` を直接呼ぶ)は一つのファイルで済む。
 - **4** と **3 の本筋** は store の扱いに触るので、ecto_hosi の側を見ながら。
