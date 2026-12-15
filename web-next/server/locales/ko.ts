@@ -273,8 +273,8 @@ export const ko: Dict = {
   'settings.noneHere': '없어요.',
   'settings.release': '해제',
   'settings.admin': '관리',
-  'settings.adminDesc': '이 인스턴스의 관리 페이지에 들어갈 수 있어요.',
-  'settings.adminEnter': '관리 페이지로',
+  'settings.adminDesc': '관리 화면은 gov(별도의 창구)에 있어요. 들어갈 때 gov에서 한 번 더 로그인해요.',
+  'settings.adminEnter': 'gov로',
   // 계정 선택 창(관리 화면 입구).
   'adminPicker.title': '어느 계정으로 들어갈까요',
   'adminPicker.hint': '관리 페이지에 들어갈 수 있는 계정에만 표시가 붙어요.',

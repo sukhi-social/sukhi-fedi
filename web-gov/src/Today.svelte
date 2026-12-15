@@ -41,8 +41,8 @@
             </a>
           {:else}
             <div class="app">
-              <span class="row"><b>{i.label} {i.count} 件</b>{#if i.oldest}<span class="tag wait">いちばん古いのは{i.oldest}</span>{/if}</span>
-              <span class="meta">見る画面は、これから作ります</span>
+              <span class="row"><b>{i.label}{#if i.count != null} {i.count} 件{/if}</b>{#if i.oldest}<span class="tag wait">いちばん古いのは{i.oldest}</span>{/if}</span>
+              <span class="meta">{i.note ?? '見る画面は、これから作ります'}</span>
             </div>
           {/if}
         </li>

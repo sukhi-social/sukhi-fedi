@@ -69,6 +69,7 @@ defmodule SukhiFedi.Web.Admin.Render do
       page_title: assigns[:page_title] || "Admin",
       admin: conn.assigns[:admin],
       current_path: conn.request_path,
+      gov: SukhiFedi.Web.Admin.Gov.moved(conn.request_path),
       flash: get_session(conn, :flash) || %{}
     ]
 

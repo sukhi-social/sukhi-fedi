@@ -272,8 +272,8 @@ export const ja = {
   'settings.noneHere': 'いません。',
   'settings.release': '解除',
   'settings.admin': '管理',
-  'settings.adminDesc': 'このインスタンスの管理ページに入れます。',
-  'settings.adminEnter': '管理ページへ',
+  'settings.adminDesc': '管理の画面は gov(別の窓口)にあります。入るときは、gov でもう一度ログインします。',
+  'settings.adminEnter': 'gov へ',
   // アカウント選択の窓(管理画面の入口)。
   'adminPicker.title': 'どのアカウントで入りますか',
   'adminPicker.hint': '管理ページに入れるのは、印のついたアカウントだけです。',

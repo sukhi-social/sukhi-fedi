@@ -105,7 +105,11 @@ both stores.
 ## web-gov
 
 `web-gov/` is a static Svelte 5 page (no server of its own). Without a token it shows
-only the public window (who looks, which day). Logging in adds the greeter's tools.
+only the public window (who looks, which day). Logging in adds the greeter's tools,
+and the rest of the admin screens: きょうのこと, reports, accounts, feedback,
+つながる (blocks, bubble, relays, map), invites, announcements, emoji and 様子. These
+replace the gateway's old `/admin`, which now points each page at gov and closes in the
+next release ([GOV_PLAN.ja.md](GOV_PLAN.ja.md)). web-next's 設定 → 管理 links here.
 
 Login is OAuth authorization code **with PKCE (S256)**, as a public client: no secret
 is shipped to the browser. The page sends the visitor to `/oauth/authorize` on
@@ -160,6 +164,8 @@ pnpm build
    certificate that covers `*.sukhi.social`. The config lists `X25519MLKEM768` first, or
    Cloudflare gets a 525.
 4. `JOIN_GREETER` and `JOIN_CHECK_DAYS` ([`ENV.md`](ENV.md)) set on the gateway.
+5. If gov is not at `gov.<your domain>`, set `GOV_URL` on the gateway and on web-next
+   ([`ENV.md`](ENV.md)) so their links to gov go to the right place.
 
 CORS: the gateway already answers `*` with the `Authorization` header, so nothing to add.
 

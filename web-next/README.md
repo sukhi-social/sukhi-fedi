@@ -25,6 +25,7 @@ pnpm test
 | `GATEWAY_URL` | gateway のもと |
 | `PUBLIC_ORIGIN` | ブラウザから見えるこのサイトの origin(OAuth の戻り先になる) |
 | `COOKIE_SECURE=1` | https の裏に置くとき |
+| `GOV_URL` | 管理の画面(web-gov)のもと。設定の「管理」がここへのリンクになる(既定は `PUBLIC_ORIGIN` の名前の頭に `gov.` を付けたもの) |
 | `SITE_NAME` | ナビ・入口の帯・`<title>` の末尾に出るサイトの名前(既定 `sukhi-fedi`) |
 | `SITE_LOGO` | その横のロゴ画像。`/…` のパスか `https://…` の URL(既定 `/favicon.png`)。ほかの書きかたは既定に戻す。image を焼きなおさずに替えるには、`data/brand/` にファイルを置き(コンテナなら `/app/data/brand/`)、`/brand/<ファイル名>` を書く |
 | `SITE_THEME` | 見た目のテーマ。`about`(既定。about.sukhi.social の色)か `ink`(紙とインク。web にあった見た目)。知らない名前は `about`。頁の `<html data-theme>`・`theme-color`・manifest の色が、いっしょに替わる(`server/theme.ts`) |
@@ -53,7 +54,7 @@ public/          css(sukhi-web-next から借用)・app.js(Unpoly・Alpine)・pw
 mock/            偽の gateway(sukhi-web-next/shots の mock を借用)
 ```
 
-- `/admin`(管理ページ。設定の「管理ページへ」が、トークンをサーバ側で /admin/login に置いて cookie を渡す)・`/oauth/` `/api/` `/terms` `/privacy` `/static/` `/uploads/` `/proxy/` `/.well-known/` などは、gateway にそのまま通す。
+- `/admin`(古い管理ページ。次のリリースで閉じる。管理の画面は gov で、設定の「管理」は `GOV_URL` へのリンク)・`/oauth/` `/api/` `/terms` `/privacy` `/static/` `/uploads/` `/proxy/` `/.well-known/` などは、gateway にそのまま通す。
   この郵便局が、同じ origin の前に立つ前提。
 - Unpoly は、いつも `<main>` を差し替える。入る・出る・ことば替えだけは、ふつうのフォーム(フルリロード)。
 - **関所(`/check`)**: anubis が PoW を解かせるのは `GET /check` だけ(`config/anubis/botPolicies.yaml`)。

@@ -33,6 +33,11 @@ end
 config :sukhi_fedi, :metrics_token, System.get_env("METRICS_TOKEN")
 config :sukhi_fedi, :gitops_status_path, System.get_env("GITOPS_STATUS_PATH")
 
+# Where gov (web-gov, the admin screens) lives. Unset → `https://gov.<DOMAIN's
+# host>`. Every `/admin` page links to the same screen there
+# (`SukhiFedi.Web.Admin.Gov`, docs/GOV_PLAN.ja.md step 4).
+config :sukhi_fedi, :gov_url, System.get_env("GOV_URL")
+
 # Translating posts for the reader (docs/TRANSLATION.md). The server's own
 # translator is a LibreTranslate instance the operator runs — unset means there
 # is none (people with their own DeepL key can still translate). It is the
