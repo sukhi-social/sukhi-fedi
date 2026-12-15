@@ -48,6 +48,8 @@ export function parse(hash) {
   if (h === '/accounts/admins') return { name: 'accounts', filter: 'admins' };
   const ac = h.match(/^\/accounts\/id\/([^/]+)$/);
   if (ac) return { name: 'account', id: decodeURIComponent(ac[1]) };
+  const c = h.match(/^\/connect(?:\/(blocks|bubble|relays|map))?$/);
+  if (c) return { name: 'connect', tab: c[1] ?? 'blocks' };
   const r = h.match(/^\/reports\/([^/]+)$/);
   if (r) return { name: 'report', id: decodeURIComponent(r[1]) };
   return { name: 'public' };
@@ -103,3 +105,43 @@ const ACTIONS = {
   account_demoted: '管理する人から外しました'
 };
 export const actionText = (a) => ACTIONS[a] ?? a;
+
+// インスタンスのブロックの重さ。severity のことばを、何が起きるかで。
+export const SEVERITY = {
+  suspend: { label: '切る', what: 'このサーバーとのやりとりを、すべて止めます。フォローも外れます。' },
+  silence: { label: '目立たなくする', what: 'フォローしている人には届きますが、公開のタイムラインには出しません。' },
+  noop: { label: '記録だけ', what: '何も止めません。理由を残しておくだけです。' }
+};
+export const severityText = (s) => SEVERITY[s]?.label ?? s;
+
+// ブロックする前に読む「何が切れるか」(/api/admin/domain_blocks/impact)を、文に。
+export function impactLines(i) {
+  if (!i) return [];
+  const lines = [];
+  if (i.block) lines.push(`もう「${severityText(i.block.severity)}」にしています${i.block.reason ? `(理由: ${i.block.reason})` : ''}。`);
+  if (i.known_accounts === 0) {
+    lines.push('このサーバーの人は、まだ一人も見かけていません。');
+    return lines;
+  }
+  lines.push(`このサーバーの人を、${i.known_accounts} 人知っています。`);
+  lines.push(
+    i.we_follow?.people > 0
+      ? `ここの ${i.we_follow.people} 人が、あちらの人をフォローしています(${i.we_follow.follows} 件)。`
+      : 'ここの人で、あちらをフォローしている人はいません。'
+  );
+  lines.push(
+    i.they_follow?.people > 0
+      ? `ここの ${i.they_follow.people} 人が、あちらからフォローされています(${i.they_follow.follows} 件)。`
+      : 'あちらから、ここの人へのフォローはありません。'
+  );
+  if (i.reports?.total > 0) lines.push(`あちらの人への通報が ${i.reports.total} 件あります(うち未処理 ${i.reports.open} 件)。`);
+  return lines;
+}
+
+// bubble・地図に載せたサーバーの、届くかどうか。
+const REACH = { reachable: '届いています', failing: '届かないことがあります', gone_quiet: '静かになりました', unknown: 'まだ確かめていません' };
+export const reachText = (r) => REACH[r] ?? r;
+
+// リレーの返事。
+const RELAY = { pending: '返事待ち', accepted: '受け入れられました', rejected: '断られました' };
+export const relayText = (s) => RELAY[s] ?? s;

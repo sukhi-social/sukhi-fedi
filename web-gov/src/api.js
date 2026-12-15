@@ -112,6 +112,32 @@ export const accounts = {
   demote: (id) => adminCall('POST', `/api/admin/accounts/${encodeURIComponent(id)}/demote`, {})
 };
 
+// つながる: インスタンスのブロック、bubble、リレー、地図のピア。
+const qd = (d) => `domain=${encodeURIComponent(d)}`;
+
+export const blocks = {
+  list: () => adminCall('GET', '/api/admin/domain_blocks?per_page=100'),
+  impact: (domain) => adminCall('GET', `/api/admin/domain_blocks/impact?${qd(domain)}`),
+  add: (domain, severity, reason) => adminCall('POST', '/api/admin/domain_blocks', { domain, severity, reason }),
+  remove: (domain) => adminCall('DELETE', `/api/admin/domain_blocks?${qd(domain)}`)
+};
+
+const peerList = (base) => ({
+  list: () => adminCall('GET', base),
+  candidates: (q = '') => adminCall('GET', `${base}/candidates?q=${encodeURIComponent(q.trim())}`),
+  add: (domain) => adminCall('POST', base, { domain }),
+  remove: (domain) => adminCall('DELETE', `${base}?${qd(domain)}`)
+});
+
+export const bubble = peerList('/api/admin/bubble_instances');
+export const mapPeers = peerList('/api/admin/map_peers');
+
+export const relays = {
+  list: () => adminCall('GET', '/api/admin/relays'),
+  follow: (url) => adminCall('POST', '/api/admin/relays', { url }),
+  leave: (id) => adminCall('DELETE', `/api/admin/relays/${encodeURIComponent(id)}`)
+};
+
 // 失敗を、そっと言える一文に。
 export function sayError(e) {
   if (!(e instanceof ApiError)) return 'うまくいきませんでした。';
@@ -136,6 +162,19 @@ export function sayError(e) {
       return 'このトークンの人は、管理する人ではありません。';
     case 'insufficient_scope':
       return 'このトークンには、この操作の力がありません(admin:read と admin:write が要ります)。';
+    case 'domain_block_not_found':
+      return 'このサーバーは、もうブロックしていません。';
+    case 'bubble_instance_not_found':
+    case 'map_peer_not_found':
+      return 'このサーバーは、もう載っていません。';
+    case 'unsafe_url':
+      return 'このアドレスには、つなげません(公開された https のアドレスにしてください)。';
+    case 'relay_unreachable':
+      return 'リレーに、たずねられませんでした。アドレスを確かめてください。';
+    case 'relay_no_inbox':
+      return 'このアドレスは、リレーではないようです(受け取り口がありません)。';
+    case 'already_subscribed':
+      return 'このリレーは、もうフォローしています。';
     case 'rate_limited':
       return 'すこし多いようです。待ってから、もう一度。';
   }

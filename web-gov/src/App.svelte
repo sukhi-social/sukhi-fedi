@@ -13,6 +13,7 @@
   import Feedback from './Feedback.svelte';
   import Accounts from './Accounts.svelte';
   import Account from './Account.svelte';
+  import Connect from './Connect.svelte';
 
   let hash = $state(location.hash);
   let auth = $state(token.get());
@@ -69,7 +70,8 @@
       <a href="#/reports" aria-current={route.name === 'reports' || route.name === 'report' ? 'page' : undefined}>通報</a>
       <a href="#/accounts" aria-current={route.name === 'accounts' || route.name === 'account' ? 'page' : undefined}>利用者</a>
       <a href="#/feedback" aria-current={route.name === 'feedback' ? 'page' : undefined}>フィードバック</a>
-      <span class="label">守る</span>
+      <span class="label">つながる</span>
+      <a href="#/connect" aria-current={route.name === 'connect' ? 'page' : undefined}>ほかのサーバー</a>
       <a href="#/suspensions" aria-current={route.name === 'suspensions' ? 'page' : undefined}>配送のお休み</a>
     </nav>
   {/if}
@@ -82,6 +84,8 @@
       <Reports status={route.status} onexpired={() => close('ログインが、切れました。もう一度、ひらいてください。')} />
     {:else if route.name === 'report'}
       <Report id={route.id} onexpired={() => close('ログインが、切れました。もう一度、ひらいてください。')} />
+    {:else if route.name === 'connect'}
+      <Connect tab={route.tab} onexpired={() => close('ログインが、切れました。もう一度、ひらいてください。')} />
     {:else if route.name === 'accounts'}
       <Accounts filter={route.filter} onexpired={() => close('ログインが、切れました。もう一度、ひらいてください。')} />
     {:else if route.name === 'account'}
