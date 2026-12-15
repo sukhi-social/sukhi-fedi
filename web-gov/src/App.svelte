@@ -17,6 +17,7 @@
   import Invites from './Invites.svelte';
   import Announcements from './Announcements.svelte';
   import Emojis from './Emojis.svelte';
+  import Health from './Health.svelte';
 
   let hash = $state(location.hash);
   let auth = $state(token.get());
@@ -80,6 +81,8 @@
       <span class="label">つながる</span>
       <a href="#/connect" aria-current={route.name === 'connect' ? 'page' : undefined}>ほかのサーバー</a>
       <a href="#/suspensions" aria-current={route.name === 'suspensions' ? 'page' : undefined}>配送のお休み</a>
+      <span class="label">様子</span>
+      <a href="#/health" aria-current={route.name === 'health' ? 'page' : undefined}>届かない先・作業</a>
     </nav>
   {/if}
   <main class="main">
@@ -91,6 +94,8 @@
       <Reports status={route.status} onexpired={() => close('ログインが、切れました。もう一度、ひらいてください。')} />
     {:else if route.name === 'report'}
       <Report id={route.id} onexpired={() => close('ログインが、切れました。もう一度、ひらいてください。')} />
+    {:else if route.name === 'health'}
+      <Health onexpired={() => close('ログインが、切れました。もう一度、ひらいてください。')} />
     {:else if route.name === 'announcements'}
       <Announcements onexpired={() => close('ログインが、切れました。もう一度、ひらいてください。')} />
     {:else if route.name === 'emojis'}

@@ -1,12 +1,13 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <script>
-  import { today, ApiError, sayError } from './api.js';
+  import { today, reach, work, ApiError, sayError } from './api.js';
   import { config } from './config.js';
-  import { todayItem } from './format.js';
+  import { todayItem, healthSymptoms } from './format.js';
 
   let { onexpired } = $props();
   let items = $state(null);
   let error = $state('');
+  let symptoms = $state([]);
 
   $effect(() => {
     today()
@@ -15,6 +16,8 @@
         if (e instanceof ApiError && e.status === 401) return onexpired();
         error = sayError(e);
       });
+    // サーバーの様子は、おまけ。読めなければ黙って出さない。
+    Promise.all([reach().catch(() => null), work().catch(() => null)]).then(([r, w]) => (symptoms = healthSymptoms(r, w)));
   });
 </script>
 
@@ -45,5 +48,12 @@
         </li>
       {/each}
     </ul>
+  {/if}
+  {#if symptoms.length}
+    <h2>サーバーの様子</h2>
+    <a class="app" href="#/health">
+      {#each symptoms as s}<span>{s}</span>{/each}
+      <span class="meta">くわしく見る</span>
+    </a>
   {/if}
 </section>

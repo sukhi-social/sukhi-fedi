@@ -158,6 +158,10 @@ export const emojis = {
   import: (list, dryRun) => adminCall('POST', '/api/admin/emojis', { emojis: list, dry_run: !!dryRun })
 };
 
+// サーバーの様子: 投稿が届いていない先と、走っている作業。
+export const reach = () => adminCall('GET', '/api/admin/reach');
+export const work = () => adminCall('GET', '/api/admin/work');
+
 // 失敗を、そっと言える一文に。
 export function sayError(e) {
   if (!(e instanceof ApiError)) return 'うまくいきませんでした。';
