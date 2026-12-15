@@ -362,8 +362,10 @@ defmodule SukhiFedi.Matrix.Client do
   end
 
   # The next token is the newest record anything in the answer came from, so
-  # nothing here comes back on the next sync.
+  # nothing here comes back on the next sync; and at least the moment the
+  # sync began, so a user with nothing yet still gets a token to wait on.
   defp initial_sync(who) do
+    began = Ecto.UUID.generate(version: 7, precision: :monotonic)
     memberships = Store.memberships(who.user_id)
 
     timelines =
@@ -382,7 +384,7 @@ defmodule SukhiFedi.Matrix.Client do
     invites = invites(memberships, nil)
     records = Enum.flat_map(timelines, fn {_, {_, timeline}} -> timeline end) ++ Enum.map(invites, &elem(&1, 1))
 
-    next = newest_token(records, nil) |> newer(data_at)
+    next = newest_token(records, nil) |> newer(data_at) |> newer(began)
     body(next, joined, invited_rooms(invites), %{}, global)
   end
 

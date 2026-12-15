@@ -96,7 +96,9 @@ defmodule SukhiFedi.Matrix.AccountDataTest do
   end
 
   test "a waiting sync wakes when another device writes account data" do
+    # with no rooms and no data yet, there is still a token to wait on
     assert {200, first} = Client.sync(@alice, %{})
+    assert first["next_batch"] != ""
 
     waiting = Task.async(fn -> Client.sync(@alice, %{"since" => first["next_batch"], "timeout" => "10000"}) end)
     Process.sleep(100)
