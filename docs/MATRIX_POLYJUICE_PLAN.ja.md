@@ -116,6 +116,7 @@ Matrix.Room ──► Matrix.Rules.check/3, resolve/3 ──► 主 (答えを�
 - もう一つの道: Dockerfile に OCaml の build 段を足して、そこで sara2c を走らせる。image の build が重くなり、cotta と saralib-std の版を image の側でも固定する手間が増える。
 - **した(2026-12-15):** `elixir/Dockerfile` と `combined/Dockerfile` に `sara-matrix` 段を足した。Alpine(musl)で `gen/serve.c` をコンパイルし、`runtime/test.sh` が通ってから実行ファイルを残す。
   image では `/opt/sukhi/bin/matrix-stateres` に置き、`MATRIX_SARA_BIN` を既定でそこに向ける。動くのは matrix アドオンが有効なときだけ(影として)。`MATRIX_SARA_BIN=`(空)で止まる。
+  musl の `<stddef.h>` には C23 の `unreachable()` がないので、`cc.sh` が先に `runtime/c23.h` を読ませる(生成物の C は触らない。sara2c の側で足せば要らなくなる)。
   CI(`sara.yml`)はこの段だけを docker で作って確かめる。生成物と sara の元が合っているかの確かめ(`check-gen.sh`)は、まだ CI にない。
 
 ## 4. 段階
