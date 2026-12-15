@@ -12,10 +12,15 @@ defmodule SukhiFedi.Announcements do
       time window), each tagged with whether that reader has dismissed
       it; `dismiss/2` records "I've seen this".
 
-    * **the admin** — `list_all/0`, `create/1`, `update/2`, `delete/1`
+    * **the admin** — `list_all/0`, `create/2`, `update/3`, `delete/2`
       manage the set, drafts included. Authoring is admin-gated one
-      layer up (`SukhiApi.Capabilities.Admin`); this module trusts its
-      caller, the same way `Lists` trusts the viewer id handed to it.
+      layer up (`SukhiApi.Capabilities.Admin`, `/admin`); this module
+      trusts its caller, the same way `Lists` trusts the viewer id handed
+      to it. Each change takes the admin's id and writes an
+      `admin_audits` row in the same transaction, like the other admin
+      actions: `announcement_created`, `announcement_updated`,
+      `announcement_published`, `announcement_unpublished`,
+      `announcement_deleted`, with the announcement's id in `metadata`.
 
   Publishing is a flag, not a separate verb: set `published: true` and,
   if no `published_at` was given, we stamp it now so the reader-facing
@@ -26,7 +31,8 @@ defmodule SukhiFedi.Announcements do
 
   import Ecto.Query
 
-  alias SukhiFedi.{AccountRepo, Repo}
+  alias Ecto.Multi
+  alias SukhiFedi.{AccountRepo, Audit, Repo}
   alias SukhiFedi.Schema.Announcement
   alias SukhiFedi.Views.AnnouncementDismissal
 
@@ -113,27 +119,59 @@ defmodule SukhiFedi.Announcements do
     end
   end
 
-  @spec create(map()) :: {:ok, Announcement.t()} | {:error, Ecto.Changeset.t()}
-  def create(attrs) do
-    %Announcement{}
-    |> Announcement.changeset(stamp_published(stringify(attrs)))
-    |> AccountRepo.insert()
+  @spec create(map(), binary()) :: {:ok, Announcement.t()} | {:error, Ecto.Changeset.t()}
+  def create(attrs, by_id) when is_uuid(by_id) do
+    changeset = Announcement.changeset(%Announcement{}, stamp_published(stringify(attrs)))
+
+    Multi.new()
+    |> Multi.insert(:announcement, changeset)
+    |> audit("announcement_created", by_id)
+    |> commit()
   end
 
-  @spec update(String.t(), map()) ::
+  @spec update(String.t(), map(), binary()) ::
           {:ok, Announcement.t()} | {:error, :not_found | Ecto.Changeset.t()}
-  def update(id, attrs) do
+  def update(id, attrs, by_id) when is_uuid(by_id) do
     with {:ok, ann} <- get(id) do
-      ann
-      |> Announcement.changeset(stamp_published(stringify(attrs), ann))
-      |> AccountRepo.update()
+      changeset = Announcement.changeset(ann, stamp_published(stringify(attrs), ann))
+
+      Multi.new()
+      |> Multi.update(:announcement, changeset)
+      |> audit(update_action(ann, changeset), by_id)
+      |> commit()
     end
   end
 
-  @spec delete(String.t()) :: {:ok, Announcement.t()} | {:error, :not_found}
-  def delete(id) do
+  @spec delete(String.t(), binary()) :: {:ok, Announcement.t()} | {:error, :not_found}
+  def delete(id, by_id) when is_uuid(by_id) do
     with {:ok, ann} <- get(id) do
-      AccountRepo.delete(ann)
+      Multi.new()
+      |> Multi.delete(:announcement, ann)
+      |> audit("announcement_deleted", by_id)
+      |> commit()
+    end
+  end
+
+  # Turning published on or off is the change worth naming; anything else
+  # (the text, the window) is an edit.
+  defp update_action(%Announcement{published: was}, changeset) do
+    case Ecto.Changeset.fetch_change(changeset, :published) do
+      {:ok, true} when was != true -> "announcement_published"
+      {:ok, false} when was == true -> "announcement_unpublished"
+      _ -> "announcement_updated"
+    end
+  end
+
+  defp audit(multi, action, by_id) do
+    Audit.add_multi(multi, fn %{announcement: a} ->
+      %{action: action, admin_account_id: by_id, metadata: %{announcement_id: a.id}}
+    end)
+  end
+
+  defp commit(multi) do
+    case AccountRepo.transaction(multi) do
+      {:ok, %{announcement: a}} -> {:ok, a}
+      {:error, _step, reason, _} -> {:error, reason}
     end
   end
 
