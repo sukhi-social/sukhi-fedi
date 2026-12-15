@@ -69,6 +69,7 @@
     .note { margin: 10px 0 0; padding: 8px 12px; background: #f4f4f1; border-radius: 4px; font-size: 13px; }
     td.note { margin: 0; border-radius: 0; }
     details > summary { cursor: pointer; margin-bottom: 8px; }
+    .gov-moved { margin: 0 0 16px; padding: 10px 14px; border-radius: 4px; background: #e8f0fe; border-left: 4px solid var(--accent); }
   </style>
 </head>
 <body>
@@ -94,6 +95,14 @@
   </header>
 <% end %>
 <main>
+<%= if gov do %>
+  <% {kind, url} = gov %>
+  <%= if kind == :numbers do %>
+  <p class="gov-moved" lang="ja">管理の画面は <a href="<%= h(url) %>">gov</a> に移りました。この頁の数字は gov には出しません。<code>/api/admin/pull_federation</code>・<code>/api/admin/wt_relay</code>・<code>/api/metrics</code> と <code>sukhi</code> シェルで読めます。この /admin は、次のリリースで閉じます。</p>
+  <% else %>
+  <p class="gov-moved" lang="ja">管理の画面は gov に移りました。<a href="<%= h(url) %>">gov でこの画面を開く</a>。この /admin は、次のリリースで閉じます。</p>
+  <% end %>
+<% end %>
 <%= if Map.get(flash, :message) do %>
   <div class="flash <%= flash.level %>"><%= h(flash.message) %></div>
 <% end %>

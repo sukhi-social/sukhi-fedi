@@ -114,7 +114,9 @@ topology; only the process count differs.
 **Web fronts.** The pages people read (web-next, web-board, web-room…) are
 separate processes. The gateway has no UI of its own beyond the legal pages,
 the public preview a crawler gets for a profile or a note, `/map`, the setup
-page, `/admin` and the nodeinfo monitor: sign-in, the OAuth account picker and
+page, `/admin` (closing: the admin screens are now web-gov, a separate
+front at `gov.<domain>` that reads and writes through `/api/admin/*`) and
+the nodeinfo monitor: sign-in, the OAuth account picker and
 consent page (`/oauth/authorize`, which asks `GET /api/v1/sukhi/oauth/authorize`
 what to show) are the front's. Either the front sits in front of the gateway
 (production), or the gateway sits in front and forwards GETs to the fronts
@@ -478,7 +480,7 @@ HTTP-signature-only handling. A *good* one is passed down as
 the author signed these exact bytes, whoever carried them.
 
 **Relays.** A relay subscription is an outbound `Follow` of `as:Public`
-(`SukhiFedi.Relays`, managed at `/admin/relays`, signed by the admin
+(`SukhiFedi.Relays`, managed in gov under つながる → relays, signed by the admin
 who joined — this server has no instance actor). Once the relay answers
 `Accept`, its inbox joins the outbound fan-out
 (`Relays.get_active_inbox_urls/0`, read by the delivery node) and its

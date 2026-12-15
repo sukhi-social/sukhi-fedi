@@ -20,14 +20,15 @@ top — those win.
 |---|---|---|---|
 | **`DOMAIN`** | **yes** (prod) | `localhost:4000` (dev) | Public hostname, no scheme, no port. Stamped into ActivityPub IDs and HTTP-Sig `keyId`. **Changing this after users exist strands their fediverse identity** — set it right before the first signup. |
 | `INSTANCE_TITLE` | no | — | Deprecated; set `site_name` in the required `SUKHI_INSTANCE_CONFIG` file. |
-| `GITOPS_STATUS_PATH` | no | `/run/sukhi-gitops/status.json` | `sukhi-gitops-sync` が書く状態ファイル。読むだけ。無ければ `/admin/system` に「更新」欄を出さない。 |
+| `GOV_URL` | no | `https://gov.<DOMAIN>` | Where the admin screens (web-gov) live. Read by the gateway (`/admin` points each page at the same gov screen) and by web-next (設定 → 管理 links here; web-next derives its default from `PUBLIC_ORIGIN`'s host). Set it only when gov is not on the `gov.` subdomain. See [`JOIN.md`](JOIN.md#web-gov). |
+| `GITOPS_STATUS_PATH` | no | `/run/sukhi-gitops/status.json` | `sukhi-gitops-sync` が書く状態ファイル。読むだけ。無ければ「更新」の欄を出さない。今は `/admin/system`(次のリリースで閉じる)にだけ出していて、gov にはまだ出していない。 |
 
 ## Distributed Erlang (gateway ↔ api)
 
 | Var | Required | Default | Notes |
 |---|---|---|---|
 | **`ERLANG_COOKIE`** / `RELEASE_COOKIE` | **yes** (prod) | `sukhi_fedi_dev_cookie` | Shared secret between `gateway` and `api`. **The default is a published string.** Anyone reachable on the EPMD port (4369) with the default cookie can execute arbitrary BEAM code (= RCE). Generate with `openssl rand -hex 32`. |
-| **`SECRET_KEY_BASE`** | **yes** (prod) | — | Cookie-signing key for the `/admin` web UI session. Must be stable across deploys — rotating invalidates every logged-in admin session and forces re-login. Generate with `openssl rand -hex 64`. Treat as secret. |
+| **`SECRET_KEY_BASE`** | **yes** (prod) | — | The gateway's signing secret: mail sign-in, two-step sign-in and the translation key are derived from it, and it signs the `/admin` session until `/admin` closes. Must be stable across deploys — rotating breaks those in flight. Generate with `openssl rand -hex 64`. Treat as secret. |
 | `RELEASE_DISTRIBUTION` | yes | — | Set to `name`. Wired into compose / Kamal already. |
 | `RELEASE_NODE` | yes | — | `gateway@elixir` on gateway, `api@api` on api. Wired into compose / Kamal already. |
 | `PLUGIN_NODES` | no | empty | Gateway only. Comma list of `<name>@<host>` Erlang nodes hosting plugin capabilities. Default `api@api`. |

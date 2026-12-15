@@ -34,7 +34,7 @@ files are complementary: TODO is "do this", OPEN_QUESTIONS is
       から `Federation.OutboxBackfill` を enqueue し、相手 outbox を
       **signed fetch** で辿って `public`/`unlisted` の Create を
       `notes` に取り込む。既存の follow は起動のたび
-      `pending_existing/0` が拾い直す。進行状態は `/admin/backfill`。
+      `pending_existing/0` が拾い直す。進行状態は gov の「様子」。
       手で今すぐ流すなら `SukhiFedi.Release.run_script("backfill_followed_outboxes")`
 - [ ] **Inbound `manuallyApprovesFollowers` の保存.**
       `RemoteAccounts.upsert_from_actor_json/1` で
@@ -253,6 +253,11 @@ PEM modulus も bit-identical。手前のヘッダ最小化 (v0.1.72) も効か�
         5. 通ったら本番
 
 ## Admin frontend (work in progress — paused mid-implementation)
+
+> **Superseded.** The admin screens moved to web-gov (`gov.<domain>`, over
+> `/api/admin/*`); see [docs/GOV_PLAN.ja.md](docs/GOV_PLAN.ja.md). `/admin`
+> now points every page at gov and closes in the next release. The notes
+> below are kept as history.
 
 Server-rendered HTML admin UI for the gateway. Stack chosen: **htmx +
 Plug.Router + EEx** (not Phoenix LiveView — Phoenix/Endpoint isn't in

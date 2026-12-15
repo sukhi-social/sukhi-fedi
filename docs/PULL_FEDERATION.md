@@ -107,7 +107,7 @@ outbound HTTP and writes narrow projections.
 | Origin side | `GET /pull/v1/stream` (`Serve`, `Gate`) | `Route.split` (push vs. notify per follower host), `Log.append`, `NotifyWorker`, `Fallback`, `PruneWorker` |
 | Follower side | `POST /pull/v1/notify` (`Notify`), `Puller`, `Pull` | – |
 | Applying | every pulled item goes through `AP.Ingest.run`, the same admission path as the inbox | – |
-| Metrics | `PullFederation.Stats`, `/admin/pull_federation` | `SukhiShared.PullStats` flusher |
+| Metrics | `PullFederation.Stats`, `/api/admin/pull_federation` | `SukhiShared.PullStats` flusher |
 
 Tables (migration `20261024000001_create_pull_federation`):
 `peer_capabilities`, `pull_heads`, `pull_log`, `pull_peers`
@@ -146,11 +146,14 @@ Everything else is pushed exactly as before:
 ## 6. Metrics
 
 `SukhiShared.PullStats` counts in ETS and flushes hourly rows to
-`pull_stats` and per-host rows to `pull_peer_stats`; the admin page
-`/admin/pull_federation` (also `.json`) shows POSTs avoided, notify
-sent/failed, fallbacks, pulls ok/failed/declined, publish-to-apply lag,
-the busiest peers and their breaker state. The dashboard shows
-"POSTs avoided (24 h)". Rows older than the metrics retention are
+`pull_stats` and per-host rows to `pull_peer_stats`;
+`GET /api/admin/pull_federation` (admin token, `admin:read`) returns POSTs
+avoided, notify sent/failed, fallbacks, pulls ok/failed/declined,
+publish-to-apply lag, the busiest peers and their breaker state. gov does
+not draw these numbers: it says what a person would notice (a server we
+cannot reach) and leaves the counts to this endpoint and `/api/metrics`.
+The old `/admin/pull_federation` page (and its `.json`) still answers
+until `/admin` closes. Rows older than the metrics retention are
 pruned by `Metrics.prune`.
 
 ## 7. Replacing the notification
