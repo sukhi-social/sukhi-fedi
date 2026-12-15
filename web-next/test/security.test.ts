@@ -58,7 +58,7 @@ test('設定の頁から、ログインと安全・引っ越しへ行ける', as
 test('cookie が無い人には、フォームを出さずに「入りなおして」', async () => {
   const page = await text('/settings/security', { signedIn: false });
   assert.match(page, /href="\/login"/);
-  assert.doesNotMatch(page, /action="\/settings\/security\/email"/);
+  assert.doesNotMatch(page, /action="\/settings\/security\/email[?"]/);
 });
 
 test('開く: メール・パスキー・端末が並び、あいことばの無い人には確認コードの欄', async () => {
@@ -83,11 +83,11 @@ test('メールを変える: 本人確認が違えば止まり、通ればコー
   assert.equal(sent.status, 303);
   const loc = sent.headers.get('location')!;
   assert.match(loc, /step=email/);
-  assert.match(await text(loc), /action="\/settings\/security\/email\/confirm"/);
+  assert.match(await text(loc), /action="\/settings\/security\/email\/confirm(\?as=[^"]*)?"/);
 
   const wrong = await go('/settings/security/email/confirm', { form: { code: '999999' } });
   assert.equal(wrong.status, 422);
-  assert.match(await wrong.text(), /action="\/settings\/security\/email\/confirm"/);
+  assert.match(await wrong.text(), /action="\/settings\/security\/email\/confirm(\?as=[^"]*)?"/);
 
   const done = await go('/settings/security/email/confirm', { form: { code: '123456' } });
   assert.equal(done.status, 303);
