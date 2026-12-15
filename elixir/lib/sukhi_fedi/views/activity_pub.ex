@@ -60,7 +60,13 @@ defmodule SukhiFedi.Views.ActivityPub do
     "matrix-room",
     "matrix-event",
     "matrix-state",
-    "matrix-account-data"
+    "matrix-account-data",
+    "matrix-device-keys",
+    "matrix-one-time-key",
+    "matrix-fallback-key",
+    "matrix-cross-signing-key",
+    "matrix-key-signature",
+    "matrix-to-device"
   ]
 
   attribute(:type, :keyword, values: @types, record_type: true)

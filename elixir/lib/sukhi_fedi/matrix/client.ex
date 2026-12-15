@@ -19,7 +19,7 @@ defmodule SukhiFedi.Matrix.Client do
 
   alias SukhiFedi.Matrix
   alias SukhiFedi.Matrix.{Room, Store, Wake}
-  alias SukhiFedi.Matrix.Client.{AccountData, Auth, Profile}
+  alias SukhiFedi.Matrix.Client.{AccountData, Auth, Keys, Profile}
   alias SukhiFedi.Matrix.Room.Events
 
   @type reply :: {pos_integer(), map()}
@@ -317,9 +317,11 @@ defmodule SukhiFedi.Matrix.Client do
   room to ring (`SukhiFedi.Matrix.Wake`), then looks once more.
 
   Account data comes with it, the account's and each joined room's
-  (`SukhiFedi.Matrix.Client.AccountData`). Filters are not applied yet, nor
-  presence, typing, receipts or to-device messages: those parts come back
-  empty.
+  (`SukhiFedi.Matrix.Client.AccountData`), and what end-to-end encryption
+  needs: to-device messages, whose devices changed, and the device's
+  one-time keys left (`SukhiFedi.Matrix.Client.Keys.for_sync/2`). Filters
+  are not applied yet, nor presence, typing or receipts: those parts come
+  back empty.
   """
   @spec sync(Auth.t(), map()) :: reply()
   def sync(%Auth{} = who, query) do
@@ -378,9 +380,10 @@ defmodule SukhiFedi.Matrix.Client do
 
     invites = invites(memberships, nil)
     records = Enum.flat_map(timelines, fn {_, {_, timeline}} -> timeline end) ++ Enum.map(invites, &elem(&1, 1))
+    keys = Keys.for_sync(who, nil)
 
-    next = newest_token(records, nil) |> newer(data_at) |> newer(began)
-    body(next, joined, invited_rooms(invites), %{}, global)
+    next = newest_token(records, nil) |> newer(data_at) |> newer(keys.token) |> newer(began)
+    body(next, joined, invited_rooms(invites), %{}, global, keys)
   end
 
   # Rooms the user has been in throughout come with their new events; a room
@@ -406,10 +409,17 @@ defmodule SukhiFedi.Matrix.Client do
 
     invites = invites(memberships, since)
     left = leaves(memberships, since)
-    next = newest_token(events ++ Enum.map(invites ++ left, &elem(&1, 1)), since) |> newer(data_at)
-    body = body(next, joined, invited_rooms(invites), left_rooms(left, who), global)
+    keys = Keys.for_sync(who, since)
 
-    if joined == %{} and invites == [] and left == [] and global == [],
+    next =
+      newest_token(events ++ Enum.map(invites ++ left, &elem(&1, 1)), since)
+      |> newer(data_at)
+      |> newer(keys.token)
+
+    body = body(next, joined, invited_rooms(invites), left_rooms(left, who), global, keys)
+    quiet? = keys.to_device == [] and keys.changed == [] and keys.left == []
+
+    if joined == %{} and invites == [] and left == [] and global == [] and quiet?,
       do: {:empty, body},
       else: {:news, body}
   end
@@ -504,15 +514,16 @@ defmodule SukhiFedi.Matrix.Client do
   defp newer(token, at) when token == "" or at > token, do: at
   defp newer(token, _at), do: token
 
-  defp body(next, joined, invited, left, account_data) do
+  defp body(next, joined, invited, left, account_data, keys) do
     %{
       "next_batch" => next,
       "rooms" => %{"join" => joined, "invite" => invited, "leave" => left, "knock" => %{}},
       "account_data" => %{"events" => account_data},
       "presence" => %{"events" => []},
-      "to_device" => %{"events" => []},
-      "device_lists" => %{"changed" => [], "left" => []},
-      "device_one_time_keys_count" => %{}
+      "to_device" => %{"events" => keys.to_device},
+      "device_lists" => %{"changed" => keys.changed, "left" => keys.left},
+      "device_one_time_keys_count" => keys.counts,
+      "device_unused_fallback_key_types" => keys.fallback
     }
   end
 

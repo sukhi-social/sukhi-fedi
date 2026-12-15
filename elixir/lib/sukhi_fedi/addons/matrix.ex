@@ -21,6 +21,8 @@ defmodule SukhiFedi.Addons.Matrix do
       (`SukhiFedi.Matrix.Client.AccountData`, `SukhiFedi.Matrix.PushRules`).
       A user's profile is their sukhi account's (`SukhiFedi.Matrix.Client.Profile`),
       and their files are sukhi uploads (`SukhiFedi.Matrix.Client.Media`).
+      Encryption keys and to-device messages are kept and handed out by
+      `SukhiFedi.Matrix.Client.Keys`; the server never reads a message.
 
   Every other `/_matrix/*` path gets what the spec says for an endpoint a
   server does not implement (404 `M_UNRECOGNIZED`).

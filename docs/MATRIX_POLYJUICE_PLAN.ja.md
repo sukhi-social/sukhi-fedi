@@ -238,6 +238,17 @@ Matrix.Room ──► Matrix.Rules.check/3, resolve/3 ──► 主 (答えを�
 - 道: `POST /_matrix/media/v3/upload`、サインインした人向けの `/_matrix/client/v1/media/config`・`download`・`thumbnail`。サムネイルは、いまは元のファイルをそのまま返す(縮めない)。古い認証なしの `/_matrix/media/v3/download` は出さない(仕様が v1.11 で凍らせた)。
 - router の body の parser は `/_matrix/media/*` を読まずに通す(本文がファイルそのものなので)。`Media` が上限つきで読む。
 
+**E2EE の鍵:**
+- サーバーは公開鍵を預かって渡すだけで、中身は読まない。`SukhiFedi.Matrix.Client.Keys` が入口(だれが何をしてよいか)、`SukhiFedi.Matrix.Keys` が鍵の形と署名の確かめ(純粋な関数、署名は polyjuice_util の canonical JSON)、`SukhiFedi.Matrix.Store.Keys` が store の読み書き。
+- view は 6 つ: 端末の鍵 `MatrixDeviceKeys`、使い捨ての鍵 `MatrixOneTimeKey`(渡したら消す)、予備の鍵 `MatrixFallbackKey`(渡しても残し、`used` を付ける)、cross-signing の鍵 `MatrixCrossSigningKey`、ほかの人の master 鍵への署名 `MatrixKeySignature`、端末あての便り `MatrixToDevice`。
+- 道: `keys/upload`、`keys/query`、`keys/claim`、`keys/changes`、`keys/device_signing/upload`、`keys/signatures/upload`、`sendToDevice`。
+- 上げられるのは自分の端末の鍵だけで、その端末の鍵で署名されていること。使い捨ての鍵の同じ ID に別の鍵が来たら断る。使い捨ての鍵を渡すときは端末ごとに `:global` の鍵をかけるので、同時に頼まれても同じ鍵は二度出ない。
+- 署名が数えられるのは、署名してよい鍵のものだけ: 自分の端末には自分の self-signing 鍵、自分の master には自分の端末、ほかの人の master には自分の user-signing 鍵。ほかの人の master への署名は、署名した本人にだけ見せる。ここにある鍵と違う形のものへの署名は断る。
+- **cross-signing の鍵は一度だけ置ける。** 置き換えには、仕様ではもう一度本人だと確かめること(OAuth ならアカウントの頁での承認)が要るが、sukhi にはその頁がまだないので断る(403)。同じ鍵をもう一度送るのはよい。→ §6 の Q6。
+- 端末は、鍵を上げたときに「知っている端末」になる。端末あての便りは知っている端末にだけ届け、`*` はその全部。同じ transaction ID の送りなおしは、便りが残っているあいだは二度送らない。
+- `/sync` に足したもの: `to_device`(渡したら、そのとき作ったトークンを付けておき、そのトークン以降からの sync が来たら消す。答えが届かなかったときは、もう一度渡す。一度に 100 まで)、`device_lists`(同じルームにいる人と自分の、鍵が変わった人、新しく同じルームに来た人。もう同じルームにいない人は `left`)、`device_one_time_keys_count`、`device_unused_fallback_key_types`。便りや鍵の変化は、待っている sync を鳴らす。
+- 知っている弱いところ: 便りを受けた端末が sync したあとで、同じ transaction ID が送りなおされると二度届く。`device_lists` は sync のたびに、参加しているルームの人数ぶんの鍵を読む(大きなルームが増えたら、変わったものだけを引けるようにする)。ほかのサーバーの人の鍵は `failures` に入れる(連合まで)。端末の表示名は、端末の一覧と一緒に足す。
+
 ## 5. テスト
 
 - **sara の試し**(`sara/matrix/tests/`、16 本)は、そのまま CI で走らせる。stage0(isara)と sara2c の実行ファイルの両方で同じ答えになることも見る。
@@ -271,6 +282,11 @@ Matrix.Room ──► Matrix.Rules.check/3, resolve/3 ──► 主 (答えを�
 - polyjuice_util の中で drops を使うのは、クライアント API の型(`Api.Types.*` など)だけ。認可規則、ハッシュ、署名、redaction、ID は drops を使わない。
   drops 自身の依存は `nimble_options` と `telemetry`(ecto は optional)。
 - 推し: 受け入れる。固定のコミットを mix.lock で見張る。外すと、型の部分だけ polyjuice_util を写すことになる。
+
+**Q6. cross-signing の鍵の置き換えを、どう確かめるか。**(2026-12-15、§4.4 の E2EE から)
+- いまは、一度置いたら置き換えられない(断る)。すべての端末をなくした人が、自分を確かめなおせない。
+- 推し: sukhi の設定に「cross-signing を作りなおす」の承認ボタンを置き、押してから 10 分だけ置き換えを通す(Matrix 1.15 の `m.oauth` の段がこの形)。
+- もう一つの道: パスワードかパスキーで、その場で確かめる(UIA の `m.login.password` に近い)。
 
 ## 7. 危ないところ
 

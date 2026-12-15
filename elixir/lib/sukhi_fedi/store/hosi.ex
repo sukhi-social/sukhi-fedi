@@ -75,7 +75,13 @@ defmodule SukhiFedi.Store.Hosi do
       SukhiFedi.Views.MatrixRoom,
       SukhiFedi.Views.MatrixEvent,
       SukhiFedi.Views.MatrixState,
-      SukhiFedi.Views.MatrixAccountData
+      SukhiFedi.Views.MatrixAccountData,
+      SukhiFedi.Views.MatrixDeviceKeys,
+      SukhiFedi.Views.MatrixOneTimeKey,
+      SukhiFedi.Views.MatrixFallbackKey,
+      SukhiFedi.Views.MatrixCrossSigningKey,
+      SukhiFedi.Views.MatrixKeySignature,
+      SukhiFedi.Views.MatrixToDevice
     ]
   end
 

@@ -180,3 +180,257 @@ defmodule SukhiFedi.Views.MatrixAccountData do
   @doc "New content, at a new place in the stream."
   def content_changeset(data, content, stream), do: change(data, content: content, stream: stream)
 end
+
+defmodule SukhiFedi.Views.MatrixDeviceKeys do
+  @moduledoc """
+  A local device's identity keys for end-to-end encryption, as its client
+  uploaded them (`device_keys`: the signed JSON object, with the signatures
+  others have added since). One record per `{user_id, device_id}`.
+
+  `stream` is a UUIDv7 made at each write, so `/sync` can tell the user's
+  contacts that this user's devices changed (`device_lists.changed`).
+  """
+  use Ecto.Schema
+  use Ecto.Hosi.View
+  import Ecto.Changeset
+
+  hosi_where(type: "matrix-device-keys")
+  hosi_owner(:nobody)
+  hosi_final([:user_id, :device_id])
+  hosi_unique([:user_id, :device_id], name: "matrix_device_keys_user_device_index")
+
+  @primary_key {:id, Ecto.Hosi.UUIDv7, read_after_writes: true}
+  schema "matrix_device_keys" do
+    hosi_attributes(SukhiFedi.Views.ActivityPub, type: :type, registered_at: :registered_at)
+
+    field :user_id, :string, source: :"matrix-device-keys/user-id"
+    field :device_id, :string, source: :"matrix-device-keys/device-id"
+    field :keys, :map, source: :"matrix-device-keys/keys"
+    field :stream, :string, source: :"matrix-device-keys/stream"
+  end
+
+  def changeset(row, attrs) do
+    row
+    |> cast(attrs, [:user_id, :device_id, :keys, :stream])
+    |> validate_required([:user_id, :device_id, :keys, :stream])
+    |> SukhiFedi.Views.Ids.put_new_id(:registered_at)
+    |> unique_constraint([:user_id, :device_id], name: "matrix_device_keys_user_device_index")
+  end
+
+  @doc "New keys, or the same keys with more signatures, at a new place in the stream."
+  def keys_changeset(row, keys, stream), do: change(row, keys: keys, stream: stream)
+end
+
+defmodule SukhiFedi.Views.MatrixOneTimeKey do
+  @moduledoc """
+  One of a local device's one-time keys (`one_time_keys` of
+  `/keys/upload`), waiting to be claimed by someone who wants to start an
+  encrypted session with the device. Claiming deletes it: each is given
+  out once. `value` holds the key as the client sent it, under `"key"` (a
+  string or a signed object).
+  """
+  use Ecto.Schema
+  use Ecto.Hosi.View
+  import Ecto.Changeset
+
+  hosi_where(type: "matrix-one-time-key")
+  hosi_owner(:nobody)
+  hosi_final([:user_id, :device_id, :key_id, :algorithm, :value])
+
+  hosi_unique([:user_id, :device_id, :key_id],
+    name: "matrix_one_time_keys_user_device_key_index"
+  )
+
+  @primary_key {:id, Ecto.Hosi.UUIDv7, read_after_writes: true}
+  schema "matrix_one_time_keys" do
+    hosi_attributes(SukhiFedi.Views.ActivityPub, type: :type, registered_at: :registered_at)
+
+    field :user_id, :string, source: :"matrix-one-time-key/user-id"
+    field :device_id, :string, source: :"matrix-one-time-key/device-id"
+    # "signed_curve25519:AAAAHQ": the algorithm, then the key's own ID
+    field :key_id, :string, source: :"matrix-one-time-key/key-id"
+    field :algorithm, :string, source: :"matrix-one-time-key/algorithm"
+    field :value, :map, source: :"matrix-one-time-key/value"
+  end
+
+  def changeset(row, attrs) do
+    row
+    |> cast(attrs, [:user_id, :device_id, :key_id, :algorithm, :value])
+    |> validate_required([:user_id, :device_id, :key_id, :algorithm, :value])
+    |> SukhiFedi.Views.Ids.put_new_id(:registered_at)
+    |> unique_constraint([:user_id, :device_id, :key_id],
+      name: "matrix_one_time_keys_user_device_key_index"
+    )
+  end
+end
+
+defmodule SukhiFedi.Views.MatrixFallbackKey do
+  @moduledoc """
+  A local device's fallback key for one algorithm: given out when its
+  one-time keys run out, and kept (`used` then says so, and the client
+  uploads a new one). One record per `{user_id, device_id, algorithm}`.
+  """
+  use Ecto.Schema
+  use Ecto.Hosi.View
+  import Ecto.Changeset
+
+  hosi_where(type: "matrix-fallback-key")
+  hosi_owner(:nobody)
+  hosi_final([:user_id, :device_id, :algorithm])
+
+  hosi_unique([:user_id, :device_id, :algorithm],
+    name: "matrix_fallback_keys_user_device_algorithm_index"
+  )
+
+  @primary_key {:id, Ecto.Hosi.UUIDv7, read_after_writes: true}
+  schema "matrix_fallback_keys" do
+    hosi_attributes(SukhiFedi.Views.ActivityPub, type: :type, registered_at: :registered_at)
+
+    field :user_id, :string, source: :"matrix-fallback-key/user-id"
+    field :device_id, :string, source: :"matrix-fallback-key/device-id"
+    field :algorithm, :string, source: :"matrix-fallback-key/algorithm"
+    field :key_id, :string, source: :"matrix-fallback-key/key-id"
+    field :value, :map, source: :"matrix-fallback-key/value"
+    field :used, :boolean, default: false, source: :"matrix-fallback-key/used"
+  end
+
+  def changeset(row, attrs) do
+    row
+    |> cast(attrs, [:user_id, :device_id, :algorithm, :key_id, :value, :used])
+    |> validate_required([:user_id, :device_id, :algorithm, :key_id, :value])
+    |> SukhiFedi.Views.Ids.put_new_id(:registered_at)
+    |> unique_constraint([:user_id, :device_id, :algorithm],
+      name: "matrix_fallback_keys_user_device_algorithm_index"
+    )
+  end
+
+  @doc "A new key in its place, not yet given out."
+  def replace_changeset(row, key_id, value), do: change(row, key_id: key_id, value: value, used: false)
+
+  @doc "Given out once: kept, and marked."
+  def used_changeset(row), do: change(row, used: true)
+end
+
+defmodule SukhiFedi.Views.MatrixCrossSigningKey do
+  @moduledoc """
+  One of a local user's cross-signing keys (`usage` is "master",
+  "self_signing" or "user_signing"), as the client uploaded it, with the
+  signatures the user's own devices have added since. One record per
+  `{user_id, usage}`. `stream` is made at each write, as for device keys.
+  """
+  use Ecto.Schema
+  use Ecto.Hosi.View
+  import Ecto.Changeset
+
+  hosi_where(type: "matrix-cross-signing-key")
+  hosi_owner(:nobody)
+  hosi_final([:user_id, :usage])
+  hosi_unique([:user_id, :usage], name: "matrix_cross_signing_keys_user_usage_index")
+
+  @primary_key {:id, Ecto.Hosi.UUIDv7, read_after_writes: true}
+  schema "matrix_cross_signing_keys" do
+    hosi_attributes(SukhiFedi.Views.ActivityPub, type: :type, registered_at: :registered_at)
+
+    field :user_id, :string, source: :"matrix-cross-signing-key/user-id"
+    field :usage, :string, source: :"matrix-cross-signing-key/usage"
+    field :key, :map, source: :"matrix-cross-signing-key/key"
+    field :stream, :string, source: :"matrix-cross-signing-key/stream"
+  end
+
+  def changeset(row, attrs) do
+    row
+    |> cast(attrs, [:user_id, :usage, :key, :stream])
+    |> validate_required([:user_id, :usage, :key, :stream])
+    |> SukhiFedi.Views.Ids.put_new_id(:registered_at)
+    |> unique_constraint([:user_id, :usage], name: "matrix_cross_signing_keys_user_usage_index")
+  end
+
+  @doc "The same key with more signatures, at a new place in the stream."
+  def key_changeset(row, key, stream), do: change(row, key: key, stream: stream)
+end
+
+defmodule SukhiFedi.Views.MatrixKeySignature do
+  @moduledoc """
+  A local user's signature on another user's master key, made with their
+  own user-signing key ("I have verified this person"). It is shown only to
+  the user who signed: one record per `{signer, user_id, key_id}`, its
+  `signatures` in the JSON shape (`{signer => {key_id => signature}}`).
+  """
+  use Ecto.Schema
+  use Ecto.Hosi.View
+  import Ecto.Changeset
+
+  hosi_where(type: "matrix-key-signature")
+  hosi_owner(:nobody)
+  hosi_final([:signer, :user_id, :key_id])
+
+  hosi_unique([:signer, :user_id, :key_id],
+    name: "matrix_key_signatures_signer_user_key_index"
+  )
+
+  @primary_key {:id, Ecto.Hosi.UUIDv7, read_after_writes: true}
+  schema "matrix_key_signatures" do
+    hosi_attributes(SukhiFedi.Views.ActivityPub, type: :type, registered_at: :registered_at)
+
+    field :signer, :string, source: :"matrix-key-signature/signer"
+    field :user_id, :string, source: :"matrix-key-signature/user-id"
+    field :key_id, :string, source: :"matrix-key-signature/key-id"
+    field :signatures, :map, source: :"matrix-key-signature/signatures"
+    field :stream, :string, source: :"matrix-key-signature/stream"
+  end
+
+  def changeset(row, attrs) do
+    row
+    |> cast(attrs, [:signer, :user_id, :key_id, :signatures, :stream])
+    |> validate_required([:signer, :user_id, :key_id, :signatures, :stream])
+    |> SukhiFedi.Views.Ids.put_new_id(:registered_at)
+    |> unique_constraint([:signer, :user_id, :key_id],
+      name: "matrix_key_signatures_signer_user_key_index"
+    )
+  end
+
+  def signatures_changeset(row, signatures, stream), do: change(row, signatures: signatures, stream: stream)
+end
+
+defmodule SukhiFedi.Views.MatrixToDevice do
+  @moduledoc """
+  A message from one device to another that is not in any room (Matrix
+  "to-device" events: key sharing, verification), waiting for the device
+  it is for. `/sync` gives it, marks it with the token it gave it under
+  (`delivered`), and deletes it once the device syncs from that token or
+  a later one: so a sync whose answer was lost gives it again.
+
+  `txn` is the sender's `device_id/txnId`, so a retried send is not sent
+  twice while its messages wait.
+  """
+  use Ecto.Schema
+  use Ecto.Hosi.View
+  import Ecto.Changeset
+
+  hosi_where(type: "matrix-to-device")
+  hosi_owner(:nobody)
+  hosi_final([:user_id, :device_id, :sender, :event_type, :content, :txn])
+
+  @primary_key {:id, Ecto.Hosi.UUIDv7, read_after_writes: true}
+  schema "matrix_to_device" do
+    hosi_attributes(SukhiFedi.Views.ActivityPub, type: :type, registered_at: :registered_at)
+
+    field :user_id, :string, source: :"matrix-to-device/user-id"
+    field :device_id, :string, source: :"matrix-to-device/device-id"
+    field :sender, :string, source: :"matrix-to-device/sender"
+    field :event_type, :string, source: :"matrix-to-device/type"
+    field :content, :map, source: :"matrix-to-device/content"
+    field :txn, :string, source: :"matrix-to-device/txn"
+    field :delivered, :string, source: :"matrix-to-device/delivered"
+  end
+
+  def changeset(row, attrs) do
+    row
+    |> cast(attrs, [:user_id, :device_id, :sender, :event_type, :content, :txn])
+    |> validate_required([:user_id, :device_id, :sender, :event_type, :content, :txn])
+    |> SukhiFedi.Views.Ids.put_new_id(:registered_at)
+  end
+
+  @doc "Given to the device under this sync token."
+  def delivered_changeset(row, token), do: change(row, delivered: token)
+end

@@ -213,7 +213,14 @@ defmodule SukhiFedi.Matrix.PlugTest do
           {:get, "/_matrix/client/v1/media/config"},
           {:get, "/_matrix/client/v1/media/download/sukhi.social/abc"},
           {:get, "/_matrix/client/v1/media/download/sukhi.social/abc/cat.png"},
-          {:get, "/_matrix/client/v1/media/thumbnail/sukhi.social/abc"}
+          {:get, "/_matrix/client/v1/media/thumbnail/sukhi.social/abc"},
+          {:post, "/_matrix/client/v3/keys/upload"},
+          {:post, "/_matrix/client/v3/keys/query"},
+          {:post, "/_matrix/client/v3/keys/claim"},
+          {:get, "/_matrix/client/v3/keys/changes"},
+          {:post, "/_matrix/client/v3/keys/device_signing/upload"},
+          {:post, "/_matrix/client/v3/keys/signatures/upload"},
+          {:put, "/_matrix/client/v3/sendToDevice/m.room_key_request/t1"}
         ] do
       conn = Matrix.Plug.call(conn(method, path), [])
       assert conn.status == 401, "#{method} #{path}"

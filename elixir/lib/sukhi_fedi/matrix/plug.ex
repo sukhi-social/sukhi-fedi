@@ -23,7 +23,8 @@ defmodule SukhiFedi.Matrix.Plug do
   client registration), whoami, capabilities, filters, createRoom, join,
   leave, invite, send, state, redact, members, messages and sync; then
   account data and push rules (`SukhiFedi.Matrix.Client.AccountData`),
-  profiles (`SukhiFedi.Matrix.Client.Profile`) and files
+  profiles (`SukhiFedi.Matrix.Client.Profile`), encryption keys and
+  to-device messages (`SukhiFedi.Matrix.Client.Keys`) and files
   (`SukhiFedi.Matrix.Client.Media`: `POST /_matrix/media/v3/upload`, and
   `config`, `download` and `thumbnail` under `/_matrix/client/v1/media`). Each of
   these but the first four needs a user: `SukhiFedi.Matrix.Client.Auth` says
@@ -41,7 +42,7 @@ defmodule SukhiFedi.Matrix.Plug do
 
   alias SukhiFedi.Matrix
   alias SukhiFedi.Matrix.{Client, ClientRegistration, ServerKeys}
-  alias SukhiFedi.Matrix.Client.{AccountData, Auth, Media, Profile}
+  alias SukhiFedi.Matrix.Client.{AccountData, Auth, Keys, Media, Profile}
 
   @unrecognized JSON.encode!(%{"errcode" => "M_UNRECOGNIZED", "error" => "Unrecognized request"})
 
@@ -161,6 +162,20 @@ defmodule SukhiFedi.Matrix.Plug do
        "PUT" => fn _, who -> Profile.put(who, user_id, field) end
      }}
   end
+
+  defp user(["keys", "upload"]), do: {:user, %{"POST" => fn conn, who -> Keys.upload(who, body(conn)) end}}
+  defp user(["keys", "query"]), do: {:user, %{"POST" => fn conn, who -> Keys.query(who, body(conn)) end}}
+  defp user(["keys", "claim"]), do: {:user, %{"POST" => fn conn, who -> Keys.claim(who, body(conn)) end}}
+  defp user(["keys", "changes"]), do: {:user, %{"GET" => fn conn, who -> Keys.changes(who, query(conn)) end}}
+
+  defp user(["keys", "device_signing", "upload"]),
+    do: {:user, %{"POST" => fn conn, who -> Keys.upload_cross_signing(who, body(conn)) end}}
+
+  defp user(["keys", "signatures", "upload"]),
+    do: {:user, %{"POST" => fn conn, who -> Keys.upload_signatures(who, body(conn)) end}}
+
+  defp user(["sendToDevice", type, txn]),
+    do: {:user, %{"PUT" => fn conn, who -> Keys.send_to_device(who, type, txn, body(conn)) end}}
 
   defp user(["rooms", room | rest]), do: room(room, rest)
   defp user(_), do: nil
