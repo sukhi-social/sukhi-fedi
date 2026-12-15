@@ -53,6 +53,7 @@ export function parse(hash) {
   if (h === '/invites') return { name: 'invites' };
   if (h === '/announcements') return { name: 'announcements' };
   if (h === '/emojis') return { name: 'emojis' };
+  if (h === '/health') return { name: 'health' };
   const r = h.match(/^\/reports\/([^/]+)$/);
   if (r) return { name: 'report', id: decodeURIComponent(r[1]) };
   return { name: 'public' };
@@ -215,3 +216,34 @@ const EMOJI_ERRORS = {
   invalid_emoji_attributes: '名前か画像のアドレスが、正しくありません'
 };
 export const emojiErrorText = (e) => EMOJI_ERRORS[e] ?? e;
+
+// 届いていないサーバーの一行(/api/admin/reach の一件)。
+export function reachLine(r, now = new Date()) {
+  const parts = [];
+  if (r.retrying > 0) parts.push(`${r.retrying} 件を送り直しています`);
+  if (r.given_up > 0) parts.push(`${r.given_up} 件はあきらめました`);
+  let line = parts.join('、') || '遅れています';
+  if (r.since) line += `(${ago(r.since, now)}から)`;
+  if (r.resting_until && new Date(r.resting_until) > now) line += `。あちらがお休みを知らせています(${until(r.resting_until, now)})`;
+  return line + '。';
+}
+
+// 残り時間を、おおまかに。
+export function etaText(s) {
+  if (s == null || !(s >= 0)) return '';
+  if (s < 90) return 'もうすぐ終わります';
+  if (s < 90 * 60) return `あと約${Math.round(s / 60)}分`;
+  if (s < 36 * 3600) return `あと約${Math.round(s / 3600)}時間`;
+  return `あと約${Math.round(s / 86400)}日`;
+}
+
+// 「きょうのこと」に足す、サーバーの様子(症状だけ)。何もなければ []。
+export function healthSymptoms(reach, work) {
+  const out = [];
+  if (reach?.length) out.push(`${reach.length} か所のサーバーに、投稿が届いていません。`);
+  const stale = work?.running?.filter((r) => r.stale).length ?? 0;
+  if (stale) out.push(`止まっているかもしれない作業が ${stale} 件あります。`);
+  const failed = work?.ended?.filter((r) => r.state === 'failed').length ?? 0;
+  if (failed) out.push(`きのうから、うまくいかなかった作業が ${failed} 件あります。`);
+  return out;
+}

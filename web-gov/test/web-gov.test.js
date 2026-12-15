@@ -281,3 +281,27 @@ test('告げる: お知らせの見え方と、絵文字の取り込み', async 
   expect(parseEmojiPack('{"emojis": [{"shortcode": "x"}]}')).toEqual([{ shortcode: 'x' }]);
   expect(parseEmojiPack('[1]')).toBeNull();
 });
+
+test('様子: 届かない先の一行、残り時間、きょうのことの症状', async () => {
+  const { reachLine, etaText, healthSymptoms } = await import('../src/format.js');
+  expect(parse('#/health')).toEqual({ name: 'health' });
+  const now = new Date('2026-12-15T12:00:00Z');
+  expect(reachLine({ retrying: 4, given_up: 1, since: '2026-12-14T10:00:00Z', resting_until: null }, now)).toBe(
+    '4 件を送り直しています、1 件はあきらめました(きのうから)。'
+  );
+  expect(reachLine({ retrying: 2, given_up: 0, resting_until: '2026-12-15T15:00:00Z' }, now)).toBe(
+    '2 件を送り直しています。あちらがお休みを知らせています(あと3時間)。'
+  );
+  expect(etaText(null)).toBe('');
+  expect(etaText(30)).toBe('もうすぐ終わります');
+  expect(etaText(600)).toBe('あと約10分');
+  expect(healthSymptoms([], { running: [], ended: [] })).toEqual([]);
+  expect(healthSymptoms(null, null)).toEqual([]);
+  expect(
+    healthSymptoms([{ host: 'a' }], { running: [{ stale: true }, { stale: false }], ended: [{ state: 'failed' }, { state: 'done' }] })
+  ).toEqual([
+    '1 か所のサーバーに、投稿が届いていません。',
+    '止まっているかもしれない作業が 1 件あります。',
+    'きのうから、うまくいかなかった作業が 1 件あります。'
+  ]);
+});
