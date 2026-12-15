@@ -7,6 +7,7 @@
   import List from './List.svelte';
   import Read from './Read.svelte';
   import Suspensions from './Suspensions.svelte';
+  import Today from './Today.svelte';
 
   let hash = $state(location.hash);
   let auth = $state(token.get());
@@ -22,12 +23,12 @@
     return () => removeEventListener('hashchange', on);
   });
 
-  // ログインから戻ってきたとき(?code=…)。トークンに替えて、申し込みへ。
+  // ログインから戻ってきたとき(?code=…)。トークンに替えて、きょうのことへ。
   $effect(() => {
     finish().then((r) => {
       if (r === true) {
         auth = token.get();
-        location.hash = '#/applications';
+        location.hash = '#/today';
       } else if (r === false) notice = 'ログインが、うまくいきませんでした。もう一度、ためしてください。';
     });
   });
@@ -54,6 +55,7 @@
 <div class="frame" class:with-shelf={auth}>
   {#if auth}
     <nav class="shelf" aria-label="道具">
+      <a href="#/today" aria-current={route.name === 'today' ? 'page' : undefined}>きょうのこと</a>
       <span class="label">迎える</span>
       <a href="#/applications" aria-current={route.name === 'list' || route.name === 'read' ? 'page' : undefined}>
         申し込み {#if count !== null}<span class="count">{count}</span>{/if}
@@ -65,6 +67,8 @@
   <main class="main">
     {#if route.name === 'public' || !inTools}
       <Public {auth} {notice} onlogin={login} />
+    {:else if route.name === 'today'}
+      <Today onexpired={() => close('ログインが、切れました。もう一度、ひらいてください。')} />
     {:else if route.name === 'suspensions'}
       <Suspensions onexpired={() => close('ログインが、切れました。もう一度、ひらいてください。')} />
     {:else if route.name === 'list'}

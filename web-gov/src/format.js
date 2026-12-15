@@ -38,5 +38,26 @@ export function parse(hash) {
   if (m) return { name: 'read', receipt: decodeURIComponent(m[1]) };
   if (h === '/applications') return { name: 'list' };
   if (h === '/suspensions') return { name: 'suspensions' };
+  if (h === '/today') return { name: 'today' };
   return { name: 'public' };
+}
+
+// 「きょうのこと」の一行: 何が、何件、いちばん古いのはいつ、どこで開くか。
+// gov に画面がまだ無いものは、/admin の頁へ(external)。画面がどこにも無いものは href なし。
+const KINDS = {
+  join_applications: { label: '申し込み', href: '#/applications' },
+  reports: { label: '未処理の通報', admin: '/admin/reports' },
+  feedback: { label: '読んでいないフィードバック' }
+};
+
+export function todayItem(item, apiBase = '', now = new Date()) {
+  const kind = KINDS[item.kind] ?? { label: item.kind };
+  const oldest = item.oldest_at ? ago(item.oldest_at, now) : '';
+  let href = kind.href ?? null;
+  let external = false;
+  if (!href && kind.admin) {
+    href = apiBase + kind.admin;
+    external = true;
+  }
+  return { kind: item.kind, label: kind.label, count: item.count, oldest, href, external };
 }

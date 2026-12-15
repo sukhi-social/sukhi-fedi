@@ -76,6 +76,9 @@ export const suspensions = {
   unignore: (noticeId) => resting('POST', '/unignore', { id: noticeId })
 };
 
+// 「きょうのこと」: 待っていることの種類ごとに、件数といちばん古い日時。何も無ければ []。
+export const today = () => call('GET', '/api/admin/today', { auth: token.get() });
+
 // 失敗を、そっと言える一文に。
 export function sayError(e) {
   if (!(e instanceof ApiError)) return 'うまくいきませんでした。';
