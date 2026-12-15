@@ -390,6 +390,41 @@ defmodule SukhiFedi.Integration.AuthFlowTest do
     assert conn.status == 200
   end
 
+  test "signup/session with mode add keeps the browser's current sign-in primary" do
+    email = "pwadd_#{System.unique_integer([:positive])}@example.test"
+
+    conn = post_json("/signup/email/request", %{email: email})
+    assert conn.status == 200
+    %{body: mail} = Mailer.Capture.last_to(email)
+    [_, code] = Regex.run(~r/\n\s+(\d{6})\n/, mail)
+
+    conn = post_json("/signup/email/confirm", %{email: email, code: code})
+    %{"email_proof" => proof} = body!(conn)
+
+    {:ok, issuer} =
+      LocalAccounts.create_admin("flowadd_#{System.unique_integer([:positive])}", "long-enough-pass")
+
+    {:ok, invite} = SukhiFedi.InviteCodes.issue(issuer.id)
+
+    {:ok, _account} =
+      LocalAccounts.create(%{
+        "username" => "pwadd_#{System.unique_integer([:positive])}",
+        "email_proof" => proof,
+        "invite_code" => invite.code
+      })
+
+    {:ok, held} = LocalAccounts.create_session(issuer)
+
+    conn = post_json("/signup/session", %{email_proof: proof, mode: "add"}, held)
+    assert conn.status == 200
+
+    set = Plug.Conn.get_resp_header(conn, "set-cookie")
+    # The held primary is not re-set (so not replaced); the new sign-in joins the side list.
+    refute Enum.any?(set, &(String.starts_with?(&1, "session_token=") and not String.starts_with?(&1, "session_token=;")))
+
+    assert Enum.any?(set, &String.starts_with?(&1, "session_tokens="))
+  end
+
   test "signup/session refuses a bad proof" do
     conn = post_json("/signup/session", %{email_proof: "not-a-real-proof"})
     assert conn.status == 422

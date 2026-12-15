@@ -93,6 +93,11 @@ defmodule SukhiFedi.Web.PullFederationController do
         PullStats.bump("stream_denied")
         {:status, 401, "no signer"}
 
+      # A suspended host, turned away before its key was fetched (`allowed/1`
+      # answers the same for a proven signer).
+      :refused ->
+        {:status, 403, "forbidden"}
+
       :unverified ->
         PullStats.bump("stream_denied")
         {:status, 401, "signature verification failed"}

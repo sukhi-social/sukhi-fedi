@@ -25,6 +25,43 @@ defmodule SukhiApi.Views.AdminReport do
     }
   end
 
+  @doc """
+  The context `GET /api/admin/reports/:id` carries beside the report: the
+  other reports about the same account (`open`, `total`, the newest as
+  `recent`) and the admin actions on that account or its server.
+  """
+  @spec render_context(map()) :: map()
+  def render_context(context) do
+    reports = Map.get(context, :reports, %{})
+
+    %{
+      reports: %{
+        open: Map.get(reports, :open, 0),
+        total: Map.get(reports, :total, 0),
+        recent:
+          for r <- Map.get(reports, :recent, []) do
+            %{
+              id: Id.encode(r.id),
+              status: r.status,
+              comment: Map.get(r, :comment),
+              created_at: Timestamp.iso8601(Map.get(r, :registered_at))
+            }
+          end
+      },
+      actions:
+        for a <- Map.get(context, :actions, []) do
+          %{
+            action: a.action,
+            reason: Map.get(a, :reason),
+            metadata: Map.get(a, :metadata) || %{},
+            target_domain: Map.get(a, :target_domain),
+            admin_id: Id.encode(Map.get(a, :admin_account_id)),
+            created_at: Timestamp.iso8601(Map.get(a, :created_at))
+          }
+        end
+    }
+  end
+
   @spec render_list([map()]) :: [map()]
   def render_list(reports) when is_list(reports), do: Enum.map(reports, &render/1)
 

@@ -177,12 +177,13 @@ defmodule SukhiFedi.JoinApplications do
   """
   @spec list_waiting() :: [JoinApplication.t()]
   def list_waiting do
-    AccountRepo.all(
-      from(a in JoinApplication,
-        where: not is_nil(a.confirmed_at) and is_nil(a.welcomed_at),
-        order_by: [asc: a.created_at]
-      )
-    )
+    AccountRepo.all(from(a in waiting_query(), order_by: [asc: a.created_at]))
+  end
+
+  @doc "The query behind `list_waiting/0`, for a count (`SukhiFedi.Today`)."
+  @spec waiting_query() :: Ecto.Query.t()
+  def waiting_query do
+    from(a in JoinApplication, where: not is_nil(a.confirmed_at) and is_nil(a.welcomed_at))
   end
 
   @doc "One waiting application, by receipt number (spaces and dashes are fine)."

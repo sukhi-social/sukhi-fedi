@@ -148,6 +148,8 @@ defmodule SukhiFedi.Web.CollectionController do
           order_by: [desc: n.id]
         )
         |> Repo.all()
+        # the query keeps "public"; this drops the ones kept on this server
+        |> Enum.filter(&SukhiFedi.Visibility.shown_to_peers?/1)
         |> SukhiFedi.Notes.Parts.load([:media])
 
       items = Enum.map(notes, &note_to_create_activity(&1, actor_uri))

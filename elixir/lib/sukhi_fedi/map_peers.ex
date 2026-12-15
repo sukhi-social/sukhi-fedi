@@ -8,13 +8,17 @@ defmodule SukhiFedi.MapPeers do
   そのサーバーの記録(`SukhiFedi.Views.Server`)の `on_map`。bubble
   (ご近所タイムライン)の `bubble` とは別の印なので、ご近所に居ても地図に
   載せたくない、はあり得るし、その逆もある。
+
+  載せる・外すは、その行と監査の行(`map_peer_added` / `map_peer_removed`)を
+  一つのトランザクションで書く。
   """
 
   import SukhiShared.Uuid, only: [is_uuid: 1]
 
   import Ecto.Query
 
-  alias SukhiFedi.{Repo, Servers}
+  alias Ecto.Multi
+  alias SukhiFedi.{Audit, Repo, Servers}
   alias SukhiFedi.Views.Note
   alias SukhiFedi.Views.Server
 
@@ -32,17 +36,32 @@ defmodule SukhiFedi.MapPeers do
   def add(domain, created_by_id) when is_binary(domain) and is_uuid(created_by_id) do
     domain
     |> Servers.put(%{on_map: true, decided_by_id: created_by_id})
-    |> Repo.insert_or_update()
+    |> write("map_peer_added", created_by_id)
   end
 
-  @spec remove(String.t()) :: {:ok, %Server{}} | {:error, :not_found}
-  def remove(domain) when is_binary(domain) do
+  @spec remove(String.t(), String.t()) :: {:ok, %Server{}} | {:error, :not_found | term()}
+  def remove(domain, by_id) when is_binary(domain) and is_uuid(by_id) do
     case Servers.get(domain) do
       %Server{on_map: true} = server ->
-        server |> Ecto.Changeset.change(on_map: false) |> Repo.update()
+        server
+        |> Ecto.Changeset.change(on_map: false, decided_by_id: by_id)
+        |> write("map_peer_removed", by_id)
 
       _ ->
         {:error, :not_found}
+    end
+  end
+
+  defp write(changeset, action, by_id) do
+    Multi.new()
+    |> Multi.insert_or_update(:server, changeset)
+    |> Audit.add_multi(fn %{server: s} ->
+      %{action: action, admin_account_id: by_id, target_domain: s.domain}
+    end)
+    |> Repo.transaction()
+    |> case do
+      {:ok, %{server: s}} -> {:ok, s}
+      {:error, _step, reason, _so_far} -> {:error, reason}
     end
   end
 

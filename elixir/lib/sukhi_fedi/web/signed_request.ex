@@ -6,6 +6,13 @@ defmodule SukhiFedi.Web.SignedRequest do
   endpoints both ask here (CODE_STYLE §2: verify first, at the boundary,
   once).
 
+  A host the server has suspended is turned away here, before anything is
+  fetched: the `keyId` in the request's own headers names the host whose key
+  would be fetched, and if `Moderation.instance_policy/1` says `:reject` for
+  it the answer is `:refused` with no key fetch and no crypto. (The signer
+  is not proven yet at that point; this only spares us work for a host we
+  would drop anyway. The policy on the proven signer is `AP.Ingest`'s.)
+
   The signature base binds `host` and the request target. Behind a proxy
   (cloudflared, kamal) the `Host` header and path may have been rewritten to
   internal values, but the remote signed what it sent to our public name, so
@@ -15,18 +22,47 @@ defmodule SukhiFedi.Web.SignedRequest do
   alias SukhiFedi.Federation.FedifyClient
 
   @type verdict ::
-          {:ok, %{signer_host: String.t() | nil, result: map()}} | :unverified | {:error, term()}
+          {:ok, %{signer_host: String.t() | nil, result: map()}}
+          | :refused
+          | :unverified
+          | {:error, term()}
 
   @doc """
   Verify the signature on `conn` (body already read into
   `conn.assigns.raw_body`). `sign_as` is the identity used for the
   key-document fetch, for peers that insist on signed fetches (`nil` ok).
+
+  `:refused` — the `keyId` names a suspended host; nothing was fetched.
   """
   @spec verify(Plug.Conn.t(), String.t(), map() | nil) :: verdict()
   def verify(conn, method, sign_as) do
     self_domain = Application.get_env(:sukhi_fedi, :domain) || conn.host
     headers = conn.req_headers |> Enum.into(%{}) |> Map.put("host", self_domain)
 
+    if SukhiFedi.Addons.Moderation.instance_policy(key_host(headers)) == :reject,
+      do: :refused,
+      else: verify_signature(conn, method, sign_as, headers)
+  end
+
+  @doc """
+  The host of the `keyId` the request says it is signed with, lower-cased,
+  either signature spec; nil when there is none. Read from the headers
+  alone: nothing is fetched and nothing is proven.
+  """
+  @spec key_host(%{String.t() => String.t()}) :: String.t() | nil
+  def key_host(headers) when is_map(headers) do
+    headers = Map.new(headers, fn {name, value} -> {String.downcase(name), value} end)
+
+    case SukhiShared.HttpSignature.key_id(headers) do
+      {:ok, key_id} -> host(key_id)
+      _ -> nil
+    end
+  rescue
+    # A header too broken to parse names no host; the verifier rejects it.
+    _ -> nil
+  end
+
+  defp verify_signature(conn, method, sign_as, headers) do
     payload = %{
       raw: conn.assigns[:raw_body] || "",
       headers: headers,

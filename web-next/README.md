@@ -25,6 +25,7 @@ pnpm test
 | `GATEWAY_URL` | gateway のもと |
 | `PUBLIC_ORIGIN` | ブラウザから見えるこのサイトの origin(OAuth の戻り先になる) |
 | `COOKIE_SECURE=1` | https の裏に置くとき |
+| `GOV_URL` | 管理の画面(web-gov)のもと。設定の「管理」がここへのリンクになる(既定は `PUBLIC_ORIGIN` の名前の頭に `gov.` を付けたもの) |
 | `SITE_NAME` | ナビ・入口の帯・`<title>` の末尾に出るサイトの名前(既定 `sukhi-fedi`) |
 | `SITE_LOGO` | その横のロゴ画像。`/…` のパスか `https://…` の URL(既定 `/favicon.png`)。ほかの書きかたは既定に戻す。image を焼きなおさずに替えるには、`data/brand/` にファイルを置き(コンテナなら `/app/data/brand/`)、`/brand/<ファイル名>` を書く |
 | `SITE_THEME` | 見た目のテーマ。`about`(既定。about.sukhi.social の色)か `ink`(紙とインク。web にあった見た目)。知らない名前は `about`。頁の `<html data-theme>`・`theme-color`・manifest の色が、いっしょに替わる(`server/theme.ts`) |
@@ -53,7 +54,7 @@ public/          css(sukhi-web-next から借用)・app.js(Unpoly・Alpine)・pw
 mock/            偽の gateway(sukhi-web-next/shots の mock を借用)
 ```
 
-- `/admin`(管理ページ。設定の「管理ページへ」が、トークンをサーバ側で /admin/login に置いて cookie を渡す)・`/oauth/` `/api/` `/terms` `/privacy` `/static/` `/uploads/` `/proxy/` `/.well-known/` などは、gateway にそのまま通す。
+- `/admin`(古い管理ページ。次のリリースで閉じる。管理の画面は gov で、設定の「管理」は `GOV_URL` へのリンク)・`/oauth/` `/api/` `/terms` `/privacy` `/static/` `/uploads/` `/proxy/` `/.well-known/` などは、gateway にそのまま通す。
   この郵便局が、同じ origin の前に立つ前提。
 - Unpoly は、いつも `<main>` を差し替える。入る・出る・ことば替えだけは、ふつうのフォーム(フルリロード)。
 - **関所(`/check`)**: anubis が PoW を解かせるのは `GET /check` だけ(`config/anubis/botPolicies.yaml`)。
@@ -64,6 +65,16 @@ mock/            偽の gateway(sukhi-web-next/shots の mock を借用)
   `/signup` に戻ったとき埋める(同意は埋めない)。何をするかは session の `check` に置いてあり(URL の `intent` は合図にすぎない)、
   一度きり ── リロードしても二度は始まらず、何も無い人が来たら `/login` か `/signup` に戻す。
   anubis を前に立てない開発(`pnpm run dev:mock`)でも、そのまま通る。
+- **マルチアカウント**: ひとつのブラウザで、同じインスタンスの 8 アカウントまで(gateway の cookie に合わせる)。
+  - 足す: メニューの「アカウントを追加」→ `/login?add=true`。いま入っている人のまま、もう一人で入る(gateway へは `mode: "add"`)。
+    入った人が、いまの人になる。同じ人で入りなおしたら、古いほうのトークンは返す。
+  - 預かりもの(トークン・手元の「自分」・お預かりのひかえ)は、アカウントごとに `session.ts` の `Seat`。いまの人は session の上に、
+    ほかは `others` に。切り替え(`POST /account/switch`)は、この二つを入れ替えるだけで、頁の側はいつも `session.token` だけを見る。
+  - ブラウザの session cookie(gateway のもの)も、いまの人を先頭に並べかえる(gateway の `POST /auth/sessions/primary`)。
+    「ログインと安全」の設定と、外のアプリの同意が、いまの人に効くように。
+  - 出る(`POST /logout`)は、いまの人だけ。残った人で続く。`all=1` なら、ぜんぶ。出た人のトークンは返し、
+    ブラウザの cookie からも外す(`POST /auth/sessions/remove`)。トークンが切れた人も外して、残った人で続ける。
+  - 知らせ(Web Push)は端末に一つ ── 最後に入れた人のぶん。ほかの人の数や知らせは、まだ出さない。
 
 ## アプリとして(PWA)
 

@@ -66,6 +66,11 @@ defmodule SukhiFedi.Web.InboxController do
             send_resp(conn, 400, JSON.encode!(%{error: inspect(reason)}))
         end
 
+      :refused ->
+        # A suspended host, turned away before its key was fetched. The same
+        # accept-and-drop as `Ingest`'s `:suppressed`: the peer cannot tell.
+        send_resp(conn, 202, "")
+
       :unverified ->
         # Verification ran but the signature did not check out. This
         # `{:ok, %{"ok" => false}}` shape used to slip through `{:ok, _}`
