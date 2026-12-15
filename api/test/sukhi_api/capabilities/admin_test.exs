@@ -11,6 +11,7 @@ defmodule SukhiApi.Capabilities.AdminTest do
     def call(SukhiFedi.Addons.Moderation, fun, args, _t), do: lookup(:fake_moderation, fun, args)
     def call(SukhiFedi.Stats, fun, args, _t), do: lookup(:fake_stats, fun, args)
     def call(SukhiFedi.OAuth, fun, args, _t), do: lookup(:fake_oauth, fun, args)
+    def call(SukhiFedi.Announcements, fun, args, _t), do: lookup(:fake_announcements, fun, args)
     def call(_, _, _, _), do: {:error, :not_connected}
 
     defp lookup(env_key, fun, args) do
@@ -36,7 +37,8 @@ defmodule SukhiApi.Capabilities.AdminTest do
       accounts: Application.get_env(:sukhi_api, :fake_accounts),
       moderation: Application.get_env(:sukhi_api, :fake_moderation),
       stats: Application.get_env(:sukhi_api, :fake_stats),
-      oauth: Application.get_env(:sukhi_api, :fake_oauth)
+      oauth: Application.get_env(:sukhi_api, :fake_oauth),
+      announcements: Application.get_env(:sukhi_api, :fake_announcements)
     }
 
     Application.put_env(:sukhi_api, :gateway_rpc_impl, FakeRpc)
@@ -44,6 +46,7 @@ defmodule SukhiApi.Capabilities.AdminTest do
     Application.put_env(:sukhi_api, :fake_accounts, %{})
     Application.put_env(:sukhi_api, :fake_moderation, %{})
     Application.put_env(:sukhi_api, :fake_stats, %{})
+    Application.put_env(:sukhi_api, :fake_announcements, %{})
 
     on_exit(fn ->
       restore(:gateway_rpc_impl, prev.rpc)
@@ -52,6 +55,7 @@ defmodule SukhiApi.Capabilities.AdminTest do
       restore(:fake_moderation, prev.moderation)
       restore(:fake_stats, prev.stats)
       restore(:fake_oauth, prev.oauth)
+      restore(:fake_announcements, prev.announcements)
     end)
 
     :ok
@@ -413,6 +417,19 @@ defmodule SukhiApi.Capabilities.AdminTest do
       assert body["accounts"]["total"] == 100
       assert body["moderation"]["open_reports"] == 3
       assert body["federation"]["known_domains"] == 15
+    end
+  end
+  describe "announcements carry the admin who changed them" do
+    test "delete hands the admin's id to the gateway, which writes the audit row" do
+      id = uuid(40)
+
+      Application.put_env(:sukhi_api, :fake_announcements, %{
+        {:delete, [id, uuid(1)]} => {:ok, %{id: id}}
+      })
+
+      req = authed("DELETE", "/api/admin/announcements/#{id}", admin_fixture(), ["admin:write"])
+      {:ok, resp} = Router.handle(req)
+      assert resp.status == 200
     end
   end
 end
