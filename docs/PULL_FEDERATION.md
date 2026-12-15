@@ -148,12 +148,12 @@ Everything else is pushed exactly as before:
 `SukhiShared.PullStats` counts in ETS and flushes hourly rows to
 `pull_stats` and per-host rows to `pull_peer_stats`;
 `GET /api/admin/pull_federation` (admin token, `admin:read`) returns POSTs
-avoided, notify sent/failed, fallbacks, pulls ok/failed/declined,
-publish-to-apply lag, the busiest peers and their breaker state. gov does
-not draw these numbers: it says what a person would notice (a server we
-cannot reach) and leaves the counts to this endpoint and `/api/metrics`.
-The old `/admin/pull_federation` page (and its `.json`) still answers
-until `/admin` closes. Rows older than the metrics retention are
+avoided, notify sent/failed, fallbacks, pulls ok/failed/declined and
+publish-to-apply lag. gov does not draw these numbers: it says what a
+person would notice (a server we cannot reach) and leaves the counts to
+this endpoint and `/api/metrics`. The busiest peers and their breaker
+state are only on the old `/admin/pull_federation` page (which, with its
+`.json`, still answers until `/admin` closes). Rows older than the metrics retention are
 pruned by `Metrics.prune`.
 
 ## 7. Replacing the notification

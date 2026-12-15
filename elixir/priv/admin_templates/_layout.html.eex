@@ -100,7 +100,11 @@
   <%= if kind == :numbers do %>
   <p class="gov-moved" lang="ja">管理の画面は <a href="<%= h(url) %>">gov</a> に移りました。この頁の数字は gov には出しません。<code>/api/admin/pull_federation</code>・<code>/api/admin/wt_relay</code>・<code>/api/metrics</code> と <code>sukhi</code> シェルで読めます。この /admin は、次のリリースで閉じます。</p>
   <% else %>
+  <%= if kind == :not_yet do %>
+  <p class="gov-moved" lang="ja">管理の画面は <a href="<%= h(url) %>">gov</a> に移りました。ただ、この頁の中身は gov にはまだありません。gov に置き場ができるまで、ここで見てください。</p>
+  <% else %>
   <p class="gov-moved" lang="ja">管理の画面は gov に移りました。<a href="<%= h(url) %>">gov でこの画面を開く</a>。この /admin は、次のリリースで閉じます。</p>
+  <% end %>
   <% end %>
 <% end %>
 <%= if Map.get(flash, :message) do %>

@@ -10,7 +10,8 @@ defmodule SukhiFedi.Web.Admin.Gov do
 
   `/admin/pull_federation` and `/admin/system` have no gov screen on purpose:
   raw numbers stay out of gov (plan §3b, Q1). Their line says where the
-  numbers are read instead.
+  numbers are read instead. `/admin/backfill` (catching up a followed
+  account's outbox) has no gov screen yet; its line says so.
   """
 
   @screens [
@@ -21,11 +22,14 @@ defmodule SukhiFedi.Web.Admin.Gov do
     {"/admin/instance_blocks", "#/connect/blocks"},
     {"/admin/bubble_instances", "#/connect/bubble"},
     {"/admin/relays", "#/connect/relays"},
-    {"/admin/map_peers", "#/connect/map"},
-    {"/admin/backfill", "#/health"}
+    {"/admin/map_peers", "#/connect/map"}
   ]
 
   @numbers ["/admin/pull_federation", "/admin/system"]
+
+  # Pages whose content gov does not show yet. They need a home on gov
+  # before `/admin` closes (step 5).
+  @not_yet ["/admin/backfill"]
 
   @doc "gov's base URL, without a trailing slash."
   @spec url() :: String.t()
@@ -41,15 +45,19 @@ defmodule SukhiFedi.Web.Admin.Gov do
   @doc """
   What the line on an `/admin` page says, for that page's path:
   `{:screen, url}` — the same screen on gov; `{:numbers, url}` — no gov
-  screen (raw numbers), `url` is gov's first page.
+  screen (raw numbers), `url` is gov's first page; `{:not_yet, url}` — gov
+  does not show this yet, `url` is gov's first page.
   """
-  @spec moved(String.t()) :: {:screen | :numbers, String.t()}
+  @spec moved(String.t()) :: {:screen | :numbers | :not_yet, String.t()}
   def moved(path) do
     base = url() <> "/"
 
     cond do
       Enum.any?(@numbers, &under?(path, &1)) ->
         {:numbers, base}
+
+      Enum.any?(@not_yet, &under?(path, &1)) ->
+        {:not_yet, base}
 
       hit = Enum.find(@screens, fn {prefix, _} -> under?(path, prefix) end) ->
         {:screen, base <> elem(hit, 1)}

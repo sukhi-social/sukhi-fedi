@@ -14,7 +14,7 @@
 
 - 場所: `elixir/lib/sukhi_fedi/web/admin/*`、`elixir/priv/admin_templates/*`。`Web.Router` が `forward "/admin"`。
 - 認証: `/admin/login` にベアラートークンを貼る → 署名つき cookie(`_sukhi_admin_session`)に入れる → 毎回 `OAuth.verify_bearer/1` と `is_admin` を確かめる(`Admin.Auth`)。
-- 入り方: web-next の「設定 → 管理」(`web-next/server/routes/settings.ts` の `POST /settings/admin`)が、**その人のふだんのトークン**(`read write push`)を `/admin/login` に代わりに貼り、返ってきた cookie をブラウザに渡す。(段 4 で、この橋渡しは消し、gov へのリンクに替えた。)
+- 入り方: 段 4 からは、web-next の「設定 → 管理」は gov へのリンク。段 4 までは、この欄(`web-next/server/routes/settings.ts` の `POST /settings/admin`)が、**その人のふだんのトークン**(`read write push`)を `/admin/login` に代わりに貼り、返ってきた cookie をブラウザに渡していた。
 - 画面:
 
 | 画面 | パス | できること |
