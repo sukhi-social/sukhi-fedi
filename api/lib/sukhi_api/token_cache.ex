@@ -45,15 +45,18 @@ defmodule SukhiApi.TokenCache do
       {:unavailable, why}     — gateway RPC unreachable (no cache fallback)
 
   Honours TTL: cached entries older than `ttl_ms` are treated as a miss.
+  `:fresh` skips the cache and always asks the gateway (the answer is
+  still cached for the next ordinary call) — the router uses it on
+  admin-only routes, so an admin who was demoted a moment ago is not
+  still an admin for the rest of the window.
   """
-  @spec verify(String.t(), pos_integer()) :: GatewayRpc.result()
+  @spec verify(String.t(), pos_integer() | :fresh) :: GatewayRpc.result()
   def verify(token, ttl_ms \\ @default_ttl_ms) when is_binary(token) do
     if cache_enabled?() do
       key = key_for(token)
       now = System.monotonic_time(:millisecond)
-      cutoff = now - ttl_ms
 
-      case lookup(key, cutoff) do
+      case cached(key, now, ttl_ms) do
         {:ok, ctx} -> {:ok, ctx}
         :miss -> do_verify(key, token, now)
       end
@@ -65,6 +68,10 @@ defmodule SukhiApi.TokenCache do
     end
   end
 
+  @doc "How long an ordinary lookup trusts a cached answer."
+  @spec default_ttl_ms() :: pos_integer()
+  def default_ttl_ms, do: @default_ttl_ms
+
   @doc """
   Resolve a `session_token` cookie value to its account.
 
@@ -73,14 +80,14 @@ defmodule SukhiApi.TokenCache do
       {:unavailable, why}     — gateway unreachable
 
   Only live sessions are cached (a revoked one must be seen as such
-  on the next request, same as bearers).
+  on the next request, same as bearers). `:fresh` as in `verify/2`.
   """
-  @spec session(String.t(), pos_integer()) :: GatewayRpc.result()
+  @spec session(String.t(), pos_integer() | :fresh) :: GatewayRpc.result()
   def session(token, ttl_ms \\ @default_ttl_ms) when is_binary(token) do
     key = {:session, key_for(token)}
     now = System.monotonic_time(:millisecond)
 
-    case cache_enabled?() and lookup(key, now - ttl_ms) do
+    case cache_enabled?() and cached(key, now, ttl_ms) do
       {:ok, account} ->
         {:ok, account}
 
@@ -99,9 +106,19 @@ defmodule SukhiApi.TokenCache do
     end
   end
 
+  # Tests that inject a fake gateway (`:gateway_rpc_impl`) run without
+  # the cache, so one test's answer cannot leak into the next. A test of
+  # the cache itself turns it back on with `:token_cache, true`.
   defp cache_enabled? do
-    Application.get_env(:sukhi_api, :gateway_rpc_impl) == nil
+    Application.get_env(
+      :sukhi_api,
+      :token_cache,
+      Application.get_env(:sukhi_api, :gateway_rpc_impl) == nil
+    )
   end
+
+  defp cached(_key, _now, :fresh), do: :miss
+  defp cached(key, now, ttl_ms), do: lookup(key, now - ttl_ms)
 
   # ── GenServer (table owner + TTL sweep) ─────────────────────────────────
 

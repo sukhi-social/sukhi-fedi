@@ -229,10 +229,10 @@ defmodule SukhiFedi.Integration.LegacyImportTest do
 
     File.write!(
       path,
-      File.read!(path) <> line("scheduled_statuses", id: 42, params: "{}") <> "\n"
+      File.read!(path) <> line("unicorns", id: 42, name: "x") <> "\n"
     )
 
-    assert_raise RuntimeError, ~r/does not know: scheduled_statuses/, fn ->
+    assert_raise RuntimeError, ~r/does not know: unicorns/, fn ->
       Legacy.Import.run(path)
     end
 

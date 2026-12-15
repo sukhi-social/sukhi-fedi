@@ -46,6 +46,16 @@ defmodule SukhiApi.Capability do
   Missing token → 401, scope mismatch → 403, gateway unreachable → 503.
   3-tuple routes remain unauthenticated.
 
+  ## Admin-only endpoints
+
+  A route whose `scope:` is an admin scope (`admin:read`, `admin:write`)
+  is admin-only, and so is one with `admin: true` in its opts. The router
+  (`SukhiApi.AdminAuth`) refuses any other account with 403
+  `admin_required` before the handler runs, so the handler just reads
+  the admin from `req.assigns.current_account`:
+
+      {:post, "/api/v1/deco", &create_deco/1, scope: "write:statuses", admin: true}
+
   ## Removing an endpoint
 
   Delete the file. No other changes needed.

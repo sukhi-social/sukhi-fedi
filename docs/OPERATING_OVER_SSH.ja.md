@@ -138,7 +138,7 @@ Compose で動かしている場合は、[`RUNTIME.ja.md`](RUNTIME.ja.md) §5 �
 2. 手元で、デプロイ用のリポジトリ(sukhi-deploy)の `haloy.yaml` にある image のタグを、新しい `sha-…` に書き換える。
    **四つの image(combined / anubis / natadeco-ssr / web-next)を、すべて同じ sha にする。**
 3. `haloy deploy -t <ターゲット>`。
-4. 終わったら、サイトを開いて、`/admin` の様子とログを見る。
+4. 終わったら、サイトを開いて、gov の「様子」(`#/health`)とログを見る。
 
 困ったら、ここで止まって、戻す: 前の `sha-…` に書き戻して、もう一度 `haloy deploy`。
 **データベースの変更を含む版だった場合は、書き戻すだけでは戻らないことがある**(§SERVER_SHELL 5.6)。

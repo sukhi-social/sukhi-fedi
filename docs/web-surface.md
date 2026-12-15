@@ -49,8 +49,9 @@ starts with a dot is never forwarded. Add a page to a front and it exists;
 there is no second list in the gateway to forget.
 
 What the gateway does keep, as its own lines (and so its own entries here):
-the legal pages, `/map`, the setup page, `/admin`, and every route that is
-not a page — federation, `/api`, `/oauth/token`, `/oauth/revoke`.
+the legal pages, `/map`, the setup page, `/admin` (until it closes; the
+admin screens are web-gov's now, see [GOV_PLAN.ja.md](GOV_PLAN.ja.md)), and every
+route that is not a page — federation, `/api`, `/oauth/token`, `/oauth/revoke`.
 
 ## Why the test and not a plug
 

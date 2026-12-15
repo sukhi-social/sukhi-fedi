@@ -176,6 +176,14 @@ defmodule SukhiFedi.Integration.NotesTest do
       # …and the Mastodon Status view resolves it back to the parent.
       assert child.in_reply_to_id == parent.id
       assert child.in_reply_to_account_id == a.id
+      # …and delivery is told who to send the reply to, not left to guess.
+      assert outbox_event!(child).payload["in_reply_to_author_id"] == a.id
+    end
+
+    test "a status that answers nothing names no reply author" do
+      a = create_account!("alice_no_reply")
+      {:ok, note} = Notes.create_status(a, %{"status" => "alone", "visibility" => "public"})
+      assert outbox_event!(note).payload["in_reply_to_author_id"] == nil
     end
 
     test "direct status with no resolvable mention → :dm_no_recipients" do

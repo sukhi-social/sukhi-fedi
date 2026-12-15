@@ -42,7 +42,7 @@ becomes `null`.
 |---|---|
 | length caps, trimming, required | `SukhiFedi.Schema.FeedbackItem.changeset/2` |
 | rate limit (5 per 15 min per peer) | `post "/api/v1/feedback"` in `SukhiFedi.Web.Router` (listed on `@edge` in `web_surface_test.exs`) |
-| who may read | `admin:read` scope + `AdminAuth.require_admin/1` in `SukhiApi.Capabilities.Feedback` |
+| who may read | `admin:read` scope + `is_admin`, both checked by `SukhiApi.Router` (`SukhiApi.AdminAuth.check/2`) for every admin route, `SukhiApi.Capabilities.Feedback` included |
 
 ## Reading (operators only)
 
