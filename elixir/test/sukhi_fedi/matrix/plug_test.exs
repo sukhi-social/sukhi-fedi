@@ -192,7 +192,10 @@ defmodule SukhiFedi.Matrix.PlugTest do
           {:get, "/_matrix/client/v3/pushrules/global/"},
           {:put, "/_matrix/client/v3/pushrules/global/content/cake"},
           {:delete, "/_matrix/client/v3/pushrules/global/content/cake"},
-          {:put, "/_matrix/client/v3/pushrules/global/override/.m.rule.master/enabled"}
+          {:put, "/_matrix/client/v3/pushrules/global/override/.m.rule.master/enabled"},
+          {:get, "/_matrix/client/v3/profile/%40alice%3Asukhi.social"},
+          {:get, "/_matrix/client/v3/profile/%40alice%3Asukhi.social/displayname"},
+          {:put, "/_matrix/client/v3/profile/%40alice%3Asukhi.social/displayname"}
         ] do
       conn = Matrix.Plug.call(conn(method, path), [])
       assert conn.status == 401, "#{method} #{path}"

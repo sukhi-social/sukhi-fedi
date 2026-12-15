@@ -22,7 +22,8 @@ defmodule SukhiFedi.Matrix.Plug do
   `SukhiFedi.Matrix.Client`): versions, sign-in by OAuth (`auth_metadata`,
   client registration), whoami, capabilities, filters, createRoom, join,
   leave, invite, send, state, redact, members, messages and sync; then
-  account data and push rules (`SukhiFedi.Matrix.Client.AccountData`). Each of
+  account data and push rules (`SukhiFedi.Matrix.Client.AccountData`), and
+  profiles (`SukhiFedi.Matrix.Client.Profile`). Each of
   these but the first four needs a user: `SukhiFedi.Matrix.Client.Auth` says
   who, here, before the endpoint runs, and nothing behind it asks again.
 
@@ -38,7 +39,7 @@ defmodule SukhiFedi.Matrix.Plug do
 
   alias SukhiFedi.Matrix
   alias SukhiFedi.Matrix.{Client, ClientRegistration, ServerKeys}
-  alias SukhiFedi.Matrix.Client.{AccountData, Auth}
+  alias SukhiFedi.Matrix.Client.{AccountData, Auth, Profile}
 
   @unrecognized JSON.encode!(%{"errcode" => "M_UNRECOGNIZED", "error" => "Unrecognized request"})
 
@@ -138,6 +139,16 @@ defmodule SukhiFedi.Matrix.Plug do
      %{
        "GET" => fn _, who -> AccountData.get_rule(who, scope, kind, rule_id, field) end,
        "PUT" => fn conn, who -> AccountData.set_rule(who, scope, kind, rule_id, field, body(conn)) end
+     }}
+  end
+
+  defp user(["profile", user_id]), do: {:user, %{"GET" => fn _, who -> Profile.get(who, user_id) end}}
+
+  defp user(["profile", user_id, field]) do
+    {:user,
+     %{
+       "GET" => fn _, who -> Profile.get(who, user_id, field) end,
+       "PUT" => fn _, who -> Profile.put(who, user_id, field) end
      }}
   end
 

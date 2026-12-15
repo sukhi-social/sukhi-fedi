@@ -226,6 +226,11 @@ Matrix.Room ──► Matrix.Rules.check/3, resolve/3 ──► 主 (答えを�
 - 規則は返すだけで、サーバーでは走らせない(通知の数え上げと push gateway は、まだ)。
 - 知っている弱いところ: 同じ人が二つの端末で同時に規則を変えると、後のほうだけが残る。
 
+**プロフィール:**
+- `SukhiFedi.Matrix.Client.Profile`。Matrix の名前は sukhi のアカウントの表示名そのもの。プロフィールは sukhi の一つだけなので、変えるのは sukhi の設定から。Matrix からの `PUT` は断る(capabilities も `m.set_displayname` は off)。
+- 見えるのはこのサーバーの人だけ(連合まで)。止められた、消されたアカウントは見つからない扱い。
+- アバターは、Matrix では `mxc://` の URI なので、メディアの PR で足す。
+
 ## 5. テスト
 
 - **sara の試し**(`sara/matrix/tests/`、16 本)は、そのまま CI で走らせる。stage0(isara)と sara2c の実行ファイルの両方で同じ答えになることも見る。
