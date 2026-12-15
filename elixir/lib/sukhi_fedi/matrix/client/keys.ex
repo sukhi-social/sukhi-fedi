@@ -164,11 +164,13 @@ defmodule SukhiFedi.Matrix.Client.Keys do
         Map.new(local, fn user_id ->
           only = wanted[user_id]
 
-          {user_id,
-           for row <- Map.get(devices, user_id, []),
-               only == [] or row.device_id in only,
-               into: %{},
-               do: {row.device_id, row.keys}}
+          shown =
+            for row <- Map.get(devices, user_id, []),
+                only == [] or row.device_id in only,
+                into: %{},
+                do: {row.device_id, row.keys}
+
+          {user_id, shown}
         end)
 
       cross = KeyStore.cross_signing_keys(local)
@@ -224,11 +226,13 @@ defmodule SukhiFedi.Matrix.Client.Keys do
 
           claimed =
             for user_id <- local, into: %{} do
-              {user_id,
-               for {device_id, algorithm} <- users[user_id],
-                   {key_id, key} <- [KeyStore.claim(user_id, device_id, algorithm)],
-                   into: %{},
-                   do: {device_id, %{key_id => key}}}
+              keys =
+                for {device_id, algorithm} <- users[user_id],
+                    {key_id, key} <- [KeyStore.claim(user_id, device_id, algorithm)],
+                    into: %{},
+                    do: {device_id, %{key_id => key}}
+
+              {user_id, keys}
             end
 
           Wake.ring(for {user_id, devices} <- claimed, devices != %{}, do: user_id)
