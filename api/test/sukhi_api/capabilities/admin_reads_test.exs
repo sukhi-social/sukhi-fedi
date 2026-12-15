@@ -199,4 +199,48 @@ defmodule SukhiApi.Capabilities.AdminReadsTest do
       assert {200, []} = get("/api/admin/today")
     end
   end
+
+  describe "the raw numbers /admin used to be the only place for" do
+    test "GET /api/admin/pull_federation is Stats.report over the last day, as is" do
+      report = %{
+        window_hours: 24,
+        derived: %{saved_pct: 90, pulls_ok: 12},
+        totals: %{"pull_ok" => %{n: 12, sum_ms: 340, max_ms: 80}},
+        gauges: %{advertised: true, capable_peers: 3},
+        hourly: [%{hour: "2026-12-14T10:00:00", kinds: %{"pull_ok" => 2}}],
+        kinds: ["pull_ok"]
+      }
+
+      answer(%{{SukhiFedi.PullFederation.Stats, :report} => report})
+
+      assert {200, body} = get("/api/admin/pull_federation")
+      assert body == JSON.decode!(JSON.encode!(report))
+      assert_received {:rpc, SukhiFedi.PullFederation.Stats, :report, [24]}
+    end
+
+    test "GET /api/admin/wt_relay is the relay's latest snapshot" do
+      snap = %{
+        received_at: 1_797_200_000,
+        conntrack: %{"count" => 40},
+        routes: [%{"table" => "wt", "dport" => 443, "pkts" => 10, "pps" => 2.5}]
+      }
+
+      answer(%{{SukhiFedi.WtRelayTelemetry, :snapshot} => snap})
+
+      assert {200, %{"received_at" => 1_797_200_000, "routes" => [%{"pps" => 2.5}]}} =
+               get("/api/admin/wt_relay")
+    end
+
+    test "a relay that never reported keeps the same shape, empty" do
+      answer(%{{SukhiFedi.WtRelayTelemetry, :snapshot} => nil})
+
+      assert {200, %{"received_at" => nil, "conntrack" => nil, "routes" => []}} =
+               get("/api/admin/wt_relay")
+    end
+
+    test "an unreachable gateway is a 503" do
+      answer(%{})
+      assert {503, %{"error" => _}} = get("/api/admin/pull_federation")
+    end
+  end
 end

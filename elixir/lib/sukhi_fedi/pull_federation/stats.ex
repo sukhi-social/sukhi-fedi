@@ -59,6 +59,26 @@ defmodule SukhiFedi.PullFederation.Stats do
     end
   end
 
+  @doc """
+  Everything at once, in the shape scripts read: the window, the derived
+  numbers, the raw totals, the gauges and the hourly rows (hours as ISO 8601
+  strings). `/admin/pull_federation.json` and `GET /api/admin/pull_federation`
+  both answer with this, so a script can move from one to the other as is.
+  """
+  @spec report(pos_integer()) :: map()
+  def report(hours \\ 24) do
+    totals = totals(hours)
+
+    %{
+      window_hours: hours,
+      derived: derive(totals),
+      totals: totals,
+      gauges: gauges(),
+      hourly: Enum.map(hourly(hours), &%{hour: NaiveDateTime.to_iso8601(&1.hour), kinds: &1.kinds}),
+      kinds: SukhiShared.PullStats.kinds()
+    }
+  end
+
   # ── derived numbers (pure) ───────────────────────────────────────────────
 
   @doc """
