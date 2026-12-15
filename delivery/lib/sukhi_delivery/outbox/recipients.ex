@@ -3,8 +3,10 @@ defmodule SukhiDelivery.Outbox.Recipients do
   @moduledoc """
   Who an outbox event is for: resolving the acting local account, the
   followers' / author's / relays' inboxes, and the AP ids derived from them.
-  Local actors use the `<actor_uri>/inbox` convention (no network hop); remote
-  ones go through `Federation.ActorFetcher.inbox_for/1`.
+  Local actors use the `<actor_uri>/inbox` convention. Remote ones use the
+  inbox kept on their `accounts` row: the gateway fetched that actor through
+  its guarded fetch (`Fedi.HttpFetch`) when it first met them, so delivery
+  never fetches an actor document itself.
   """
 
   import Ecto.Query, only: [from: 2]
@@ -92,8 +94,7 @@ defmodule SukhiDelivery.Outbox.Recipients do
           [id]
           |> SukhiDelivery.Store.followers()
           |> Enum.map(& &1.actor_uri)
-          |> Enum.map(&inbox_for_actor_uri/1)
-          |> Enum.reject(&is_nil/1)
+          |> inboxes_for_actor_uris()
       end
     else
       []
@@ -214,16 +215,31 @@ defmodule SukhiDelivery.Outbox.Recipients do
 
   @doc false
   def inbox_for_actor_uri(actor_uri) when is_binary(actor_uri) do
-    if local_actor?(actor_uri) do
-      # Local actor: skip the network hop, use convention.
-      "#{actor_uri}/inbox"
-    else
-      # Remote actor: prefer sharedInbox / actor.inbox from the actor JSON.
-      SukhiDelivery.Federation.ActorFetcher.inbox_for(actor_uri)
-    end
+    [actor_uri] |> inboxes_for_actor_uris() |> List.first()
   end
 
   def inbox_for_actor_uri(_), do: nil
+
+  # The inbox of each of these actors, in order; one lookup for all of them.
+  # A remote actor's inbox is the one on its `accounts` row (see the
+  # moduledoc). A DB error is not swallowed (see `actor_for/1`).
+  @doc false
+  def inboxes_for_actor_uris(actor_uris) do
+    uris = Enum.filter(actor_uris, &is_binary/1)
+    rows = uris |> Enum.reject(&local_actor?/1) |> SukhiDelivery.Accounts.by_actor_uris()
+
+    Enum.map(uris, fn uri ->
+      if local_actor?(uri), do: "#{uri}/inbox", else: remote_inbox(rows[uri], uri)
+    end)
+  end
+
+  # Pure half of the above: shared inbox first, then the personal one, then
+  # the `<actor_uri>/inbox` convention (no row, or a row with neither).
+  @doc false
+  def remote_inbox(%Account{} = a, actor_uri),
+    do: a.shared_inbox_url || a.inbox_url || "#{actor_uri}/inbox"
+
+  def remote_inbox(nil, actor_uri), do: "#{actor_uri}/inbox"
 
   # Exact host match, not a substring — `our.domain.evil.com` and
   # `evil.com/our.domain/...` must NOT count as local.

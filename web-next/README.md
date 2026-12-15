@@ -65,6 +65,16 @@ mock/            偽の gateway(sukhi-web-next/shots の mock を借用)
   `/signup` に戻ったとき埋める(同意は埋めない)。何をするかは session の `check` に置いてあり(URL の `intent` は合図にすぎない)、
   一度きり ── リロードしても二度は始まらず、何も無い人が来たら `/login` か `/signup` に戻す。
   anubis を前に立てない開発(`pnpm run dev:mock`)でも、そのまま通る。
+- **マルチアカウント**: ひとつのブラウザで、同じインスタンスの 8 アカウントまで(gateway の cookie に合わせる)。
+  - 足す: メニューの「アカウントを追加」→ `/login?add=true`。いま入っている人のまま、もう一人で入る(gateway へは `mode: "add"`)。
+    入った人が、いまの人になる。同じ人で入りなおしたら、古いほうのトークンは返す。
+  - 預かりもの(トークン・手元の「自分」・お預かりのひかえ)は、アカウントごとに `session.ts` の `Seat`。いまの人は session の上に、
+    ほかは `others` に。切り替え(`POST /account/switch`)は、この二つを入れ替えるだけで、頁の側はいつも `session.token` だけを見る。
+  - ブラウザの session cookie(gateway のもの)も、いまの人を先頭に並べかえる(gateway の `POST /auth/sessions/primary`)。
+    「ログインと安全」の設定と、外のアプリの同意が、いまの人に効くように。
+  - 出る(`POST /logout`)は、いまの人だけ。残った人で続く。`all=1` なら、ぜんぶ。出た人のトークンは返し、
+    ブラウザの cookie からも外す(`POST /auth/sessions/remove`)。トークンが切れた人も外して、残った人で続ける。
+  - 知らせ(Web Push)は端末に一つ ── 最後に入れた人のぶん。ほかの人の数や知らせは、まだ出さない。
 
 ## アプリとして(PWA)
 

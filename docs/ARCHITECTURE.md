@@ -31,7 +31,7 @@ subjects); the Bun worker that used to own that slice is retired
  ╔══════════════════════════════════╗     ╔══════════════════════════════════╗
  ║      elixir — 案内人 (gateway)    ║     ║      delivery — 配達員            ║
  ║  Bandit/Plug  / WS streaming     ║     ║  Outbox.Relay                     ║
- ║  OAuth / WebAuthn / session      ║     ║  (LISTEN/NOTIFY → Oban)           ║
+ ║  OAuth / WebAuthn / session      ║     ║  (polls every 2 s → Oban)         ║
  ║  inbox POST receive + dispatch   ║     ║  Oban :delivery / :federation     ║
  ║  Outbox *write side* (Ecto.Multi)║     ║  HTTP POST + retries              ║
  ║  WebFinger / NodeInfo            ║     ║  Collection-Synchronization       ║
@@ -175,8 +175,9 @@ application code reaches as if it were Ecto (`docs/STORE.md`).
 Delivery and the gateway share the one Datalevin writer, so the delivery node
 runs inside the `combined` release.
 
-Sections below that speak of outbox triggers, `LISTEN/NOTIFY` or SQL
-migrations describe the earlier PostgreSQL store and are being rewritten.
+Sections below that speak of SQL migrations for business tables describe the
+earlier PostgreSQL store and are being rewritten. The outbox sections (§4.1,
+§5, §6.1, §12) describe it as it is now.
 
 ### 4.1 Nothing durable rides on NATS
 
@@ -184,12 +185,15 @@ There is no JetStream. NATS carries request/reply (`fedify.*`) and
 best-effort pub/sub (`stream.*`) — both fine to lose, both retried or
 simply skipped by the caller.
 
-Durability is Postgres's job end to end: `SukhiFedi.Outbox.enqueue_multi/6`
-writes an `outbox` row in the same transaction as the thing it describes,
-`SukhiDelivery.Outbox.Relay` turns that row into an Oban job in *another*
-single transaction, and `oban_jobs` carries it from there. A broker in the
-middle could only add a dual write — a window where one side has the event
-and the other doesn't — which is what an outbox pattern exists to close.
+Durability is Postgres's job from the outbox on: `SukhiFedi.Outbox.enqueue_multi/6`
+writes an `outbox` row as the last step of the write it describes,
+`SukhiDelivery.Outbox.Relay` turns that row into an Oban job in one
+PostgreSQL transaction, and `oban_jobs` carries it from there. A broker in
+the middle could only add a dual write — a window where one side has the
+event and the other doesn't — which is what an outbox pattern exists to close.
+
+The first hop is not one transaction: the thing the event describes is in
+hosigraph, the `outbox` row in PostgreSQL (§5.2).
 
 The `sns.outbox.*` names below survive as the *subject* column of the
 `outbox` table: still the routing key `Outbox.Consumer` dispatches on,
@@ -255,7 +259,8 @@ events.
 
 ### 5.1 Schema
 
-Migration `core/20260420000001_create_outbox.exs`:
+Migration `priv/account_repo/migrations/20261120000002_create_outbox_and_audits.exs`
+(ids made UUIDv7 by `20261203000001_uuidv7_ids.exs`):
 
 ```
 outbox(
@@ -274,17 +279,9 @@ outbox(
 -- partial index — keeps hot set tiny once published rows dominate
 create index(:outbox, [:id], where: "status = 'pending'")
 create index(:outbox, [:aggregate_type, :aggregate_id])
-
--- Statement-level trigger (not per-row): one NOTIFY per INSERT
--- statement, regardless of how many rows got inserted in bulk.
-AFTER INSERT ON outbox FOR EACH STATEMENT EXECUTE FUNCTION outbox_notify();
 ```
 
-Core migration `core/20260420000005_add_hot_path_indexes.exs` performs
-the partial-index swap and the `FOR EACH STATEMENT` trigger upgrade.
-Same migration adds `notes(visibility, created_at)` for the public
-timeline and `follows(followee_id, state)` + `follows(follower_uri,
-state)` for the FEP-8fcf and "who follows X" paths.
+There is no trigger and no `NOTIFY`: the relay polls (§5.3).
 
 Plus `delivery_receipts` (migration `core/20260420000002`):
 
@@ -303,8 +300,8 @@ unique_index(delivery_receipts, [activity_id, inbox_url])
 ### 5.2 Write path (producer)
 
 All domain writes that need federation use
-`SukhiFedi.Outbox.enqueue_multi/6` inside a single `Ecto.Multi` with
-the domain insert:
+`SukhiFedi.Outbox.enqueue_multi/6` as the last step of the `Ecto.Multi`
+that makes the domain write:
 
 ```elixir
 Ecto.Multi.new()
@@ -316,7 +313,19 @@ Ecto.Multi.new()
 |> Repo.transaction()
 ```
 
-DB commit ⇒ outbox row is durable. Period.
+The domain rows are in hosigraph and the `outbox` in PostgreSQL, so this
+is not one transaction. A Multi with a `Multi.run` step (which
+`enqueue_multi` is) runs step by step: each store write is made, and seen,
+at once, and a step that fails has the earlier ones undone (`Ecto.Hosi.Tx`).
+What that means here:
+
+- The store is written first and the outbox last, so when the relay picks
+  up an event, the thing it describes is already there.
+- A rollback does not take back an `outbox` row already written. Keep the
+  outbox step last, so nothing after it can fail.
+- A node that stops between the store write and the outbox row leaves the
+  row with no event: the note is there and never federated. Nothing picks
+  those up yet (CODE_STYLE §9).
 
 Implemented call sites (all reachable from the api plugin node via
 `SukhiApi.GatewayRpc` — no NATS RPC on this edge):
@@ -339,22 +348,20 @@ refresh, session lookups.
 
 `SukhiDelivery.Outbox.Relay` is a singleton GenServer in the supervision tree:
 
-1. On boot: `Postgrex.Notifications.listen/2` on `outbox_new`, then
-   force an immediate tick to catch rows left from a prior run.
-2. Wakeup triggers: NOTIFY from trigger, or a 30 s fallback timer.
-3. Each tick:
+1. On boot: an immediate tick, to catch rows left from a prior run.
+2. Then a tick every 2 seconds. There is no `LISTEN/NOTIFY`.
+3. Each tick, in one transaction:
    ```
    SELECT FROM outbox WHERE status='pending'
-   ORDER BY id LIMIT 100 FOR UPDATE SKIP LOCKED
+   ORDER BY id LIMIT 100
    ```
-   — the `SKIP LOCKED` lets multiple relay instances cooperate safely
-   for future horizontal scale.
-4. For each claimed row: one `SukhiDelivery.Outbox.DispatchWorker` job,
+   No row lock is taken: there is one relay (§12).
+4. For each row: one `SukhiDelivery.Outbox.DispatchWorker` job,
    via `Oban.insert_all/2`.
-5. One `update_all` flips the claimed ids to `status='published',
+5. One `update_all` flips those ids to `status='published',
    published_at=now()`.
 
-Steps 4 and 5 share the transaction the rows were claimed in, so a row
+Steps 4 and 5 share the transaction the rows were read in, so a row
 is never published without its job, nor a job left without its row. If
 anything raises, the whole batch rolls back and stays `pending` for the
 next tick — the retry budget lives on the Oban job, not on the row.
@@ -376,11 +383,10 @@ SukhiFedi.Notes.create_status/2
    Ecto.Multi:
      insert notes
      attach media (note_media join + stamp media.attached_at)
-     insert outbox(sns.outbox.note.created)
-   commit  ──▶ AFTER INSERT STATEMENT TRIGGER fires NOTIFY outbox_new
+     insert outbox(sns.outbox.note.created)   (last; PostgreSQL)
                          │
                          ▼
-              SukhiDelivery.Outbox.Relay (wakes up)
+              SukhiDelivery.Outbox.Relay (next tick, within 2 s)
                          │  one Oban job per row + mark published,
                          │  in one transaction
                          ▼
@@ -850,8 +856,9 @@ cd elixir && mix test --only integration
   NATS. `mix release` + `docker compose up --scale gateway=N` adds
   gateway replicas; the native `fedify.*.v1` service runs in each and
   auto-load-balances via the NATS Micro queue group `fedify-workers`.
-- `Outbox.Relay`'s `FOR UPDATE SKIP LOCKED` makes running multiple
-  relay instances safe — each claims a disjoint batch.
+- `Outbox.Relay` takes no row lock, so it runs once: two relays would
+  read the same pending rows and deliver them twice. Running more than one
+  needs `FOR UPDATE SKIP LOCKED` on its read first.
 - ETS caches (WebFinger JRDs, remote actor fetches, imported CryptoKeys
   in the fedify service) are **node-local**; misses fall back to Postgres or a remote
   HTTP fetch, so cache inconsistency across nodes is harmless.

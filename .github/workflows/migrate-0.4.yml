@@ -1,0 +1,124 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# The move from a 0.4 server (a6253f7, v0.4.14) to this version, rehearsed end to end
+# (docs/OPS_MIGRATE_FROM_0_4.ja.md):
+#
+#   1. a6253f7 itself migrates a PostgreSQL database (its own `mix sukhi.migrate`), so the
+#      tables are exactly a 0.4 server's;
+#   2. scripts/migrate-0.4/rehearsal-seed.sql fills them;
+#   3. test/integration/legacy_rehearsal_test.exs exports that database with this version's
+#      Legacy.ExportPg and imports the file with Legacy.Import, on a fresh store and pgrust,
+#      as `make test-pgrust` runs every integration test.
+#
+# Runs on changes to the importer, the exporter and this rehearsal, and by hand.
+name: migrate-0.4
+
+on:
+  pull_request:
+    paths:
+      - "elixir/lib/sukhi_fedi/legacy/**"
+      - "elixir/lib/sukhi_fedi/release.ex"
+      - "elixir/test/integration/legacy_*"
+      - "elixir/test/sukhi_fedi/legacy/**"
+      - "scripts/migrate-0.4/**"
+      - "scripts/sukhi-migrate-0.4.sh"
+      - ".github/workflows/migrate-0.4.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: migrate-0.4-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  OLD_REF: a6253f78800e230f1cc8695afc47ab83e4511e91
+
+jobs:
+  rehearsal:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check out a6253f7
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ env.OLD_REF }}
+          path: old
+
+      # a6253f7 asks for the same Erlang and Elixir as this version.
+      - uses: jdx/mise-action@v2
+        with:
+          install: true
+          cache: true
+
+      - uses: ./.github/actions/libhosi
+        with:
+          jar: "true"
+
+      - name: Cache deps and builds
+        uses: actions/cache@v4
+        with:
+          path: |
+            old/elixir/deps
+            old/elixir/_build
+            old/shared/deps
+            old/shared/_build
+            elixir/deps
+            elixir/_build
+          key: migrate04-${{ runner.os }}-${{ hashFiles('elixir/mix.lock', 'old/elixir/mix.lock') }}
+          restore-keys: migrate04-${{ runner.os }}-
+
+      - name: Hex and rebar
+        run: mix local.hex --force && mix local.rebar --force
+
+      - name: Make a 0.4 database (a6253f7's own migrations)
+        working-directory: old/elixir
+        env:
+          MIX_ENV: test
+          DB_PORT: "5432"
+          DB_NAME: sukhi_old
+        run: |
+          mix deps.get
+          mix do ecto.create + sukhi.migrate
+
+      - name: Fill it
+        env:
+          PGPASSWORD: postgres
+        run: |
+          psql -h 127.0.0.1 -U postgres -d sukhi_old -v ON_ERROR_STOP=1 -q \
+            -f scripts/migrate-0.4/rehearsal-seed.sql
+
+      - name: Fetch deps
+        working-directory: elixir
+        env:
+          MIX_ENV: test
+        run: mix deps.get
+
+      - name: Cache pgrust
+        uses: actions/cache@v4
+        with:
+          path: .pgrust
+          key: pgrust-bin-${{ runner.os }}-${{ hashFiles('scripts/lib/pgrust.sh') }}
+
+      - name: Export and import
+        env:
+          LEGACY_PG_URL: ecto://postgres:postgres@127.0.0.1:5432/sukhi_old
+        run: |
+          make test-pgrust ARGS="test/integration/legacy_rehearsal_test.exs test/integration/legacy_import_0_4_test.exs test/integration/legacy_import_test.exs" \
+            2>&1 | tee "$RUNNER_TEMP/rehearsal.log"; exit "${PIPESTATUS[0]}"
+
+      - name: Failed tests
+        if: failure()
+        run: grep -aE -A12 '^ +[0-9]+\) test ' "$RUNNER_TEMP/rehearsal.log" | head -400 || true
