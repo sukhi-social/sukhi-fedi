@@ -4,14 +4,17 @@
 -- a6253f7 has migrated. test/integration/legacy_rehearsal_test.exs checks what becomes of them.
 -- Generated once by hand; keep the ids and values in step with that test.
 BEGIN;
+-- A remote note is inserted without ap_id and given it after: a6253f7's BEFORE INSERT
+-- trigger (notes_remote_id_from_published) would replace the id of a row that has one.
 INSERT INTO accounts (id, username, display_name, summary, is_admin, public_key_pem, public_key_jwk, private_key_jwk, emojis, fields, aliases, birthday, totp_secret, created_at) VALUES (1, 'alice', 'ね "こ"\ 
 	tab 😺', '<p>hi</p>', true, 'PEM-A', '{"kty":"RSA","n":"a"}', '{"kty":"RSA","d":"a"}', ARRAY['{"shortcode":"blob"}'::jsonb], '[{"name":"site","value":"x"}]', ARRAY['https://old.example/users/alice']::text[], '1969-12-31', '\x7333637265'::bytea, '2026-06-01 00:00:00');
 INSERT INTO accounts (id, username, domain, actor_uri, inbox_url, shared_inbox_url, public_key_pem, public_key_id, created_at) VALUES (2, 'bob', 'remote.example', 'https://remote.example/users/bob', 'https://remote.example/users/bob/inbox', 'https://remote.example/inbox', 'PEM-B', 'https://remote.example/users/bob#main-key', '2026-06-01 00:00:00');
 INSERT INTO accounts (id, username, created_at) VALUES (3, 'dave', '2026-06-01 00:00:00');
 INSERT INTO accounts (id, username, deleted_at, created_at) VALUES (4, 'carol', '2026-06-01 00:00:09', '2026-06-01 00:00:00');
-INSERT INTO notes (id, account_id, content, visibility, ap_id, created_at) VALUES (1000, 1, 'hello ね "こ"\ 
-	tab 😺', 'public', 'https://localhost:4000/users/alice/notes/1000', '2026-06-01 00:00:01');
-INSERT INTO notes (id, account_id, content, visibility, ap_id, created_at) VALUES (1001, 2, '<p>hi</p>', 'public', 'https://remote.example/notes/1', '2026-06-01 00:00:02');
+INSERT INTO notes (id, account_id, content, visibility, created_at) VALUES (1000, 1, 'hello ね "こ"\ 
+	tab 😺', 'public', '2026-06-01 00:00:01');
+INSERT INTO notes (id, account_id, content, visibility, created_at) VALUES (1001, 2, '<p>hi</p>', 'public', '2026-06-01 00:00:02');
+UPDATE notes SET ap_id = 'https://remote.example/notes/1' WHERE id = 1001;
 INSERT INTO notes (id, account_id, content, visibility, created_at) VALUES (1002, 4, 'closed', 'public', '2026-06-01 00:00:03');
 INSERT INTO tags (id, name, created_at) VALUES (9, 'tag', '2026-06-01 00:00:00');
 INSERT INTO note_tags (note_id, tag_id) VALUES (1000, 9);
