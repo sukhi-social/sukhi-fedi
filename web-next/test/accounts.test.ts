@@ -34,11 +34,14 @@ const log = async (): Promise<string[]> => ((await (await fetch(`${MOCK}/__mock/
 // cookie を一つだけ持ち回る小さなブラウザ(sukhi_sid だけ)。redirect は自分で辿る。
 function browser() {
   let sid = '';
+  // gateway のログインの cookie(session_token=…)を、sukhi_sid と一緒に送りたいとき。
+  let extra = '';
   const go = async (path: string, init: RequestInit = {}) => {
+    const cookie = [sid, extra].filter(Boolean).join('; ');
     const res = await fetch(`${BASE}${path}`, {
       redirect: 'manual',
       ...init,
-      headers: { ...(sid ? { cookie: sid } : {}), origin: BASE, ...init.headers }
+      headers: { ...(cookie ? { cookie } : {}), origin: BASE, ...init.headers }
     });
     const set = res.headers.getSetCookie().find((c) => c.startsWith('sukhi_sid='))?.split(';')[0];
     if (set) sid = set;
@@ -59,7 +62,10 @@ function browser() {
     return go(`/app/callback?code=${code}&state=${state}`);
   };
   const page = async (path: string) => (await go(path)).text();
-  return { go, form, signIn, page };
+  const gatewayCookie = (c: string) => {
+    extra = c;
+  };
+  return { go, form, signIn, page, gatewayCookie };
 }
 
 const nav = (body: string) => body.slice(body.indexOf('class="app-nav"'), body.indexOf('up-main'));
@@ -137,4 +143,21 @@ test('ブラウザの cookie を合わせられないときは、切り替えな
   } finally {
     await fetch(`${MOCK}/__mock/sessions?down=0`, { method: 'POST' });
   }
+});
+
+test('cookie の先頭が前の人のままなら、合言葉の頁は一度だけ並べなおし、それでも違えば欄を出さない', async () => {
+  const b = browser();
+  await b.signIn('c');
+  await b.signIn('nabi-6');
+  // ブラウザの cookie は kuro のもの(モックの /auth/state は kuro と答える)。いまの人は nabi。
+  b.gatewayCookie('session_token=mock');
+  const before = (await log()).length;
+  const first = await b.go('/settings/password');
+  assert.equal(first.status, 303);
+  assert.equal(first.headers.get('location'), '/settings/password?aligned=1');
+  assert.ok((await log()).slice(before).includes('accounts primary {"username":"nabi"}'), 'nabi を先頭に並べなおす');
+
+  const again = await b.go('/settings/password?aligned=1');
+  assert.equal(again.status, 409, '二度目は並べなおさず、食い違いを知らせる');
+  assert.ok(!(await again.text()).includes('name="new_password"'), '別の人の合言葉の欄は出さない');
 });

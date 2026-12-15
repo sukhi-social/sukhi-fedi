@@ -12,7 +12,7 @@
 // (サーバは、その部品に options を渡し、できあがりを gateway に渡すだけ)。
 
 import { renderSVG } from 'uqr';
-import { endSession, gwCookie, type CookieReply } from '../gateway.ts';
+import { alignBrowser, endSession, gwCookie, type CookieReply } from '../gateway.ts';
 import { html, raw, type SafeHtml } from '../html.ts';
 import { ok, redirect, route, type Ctx, type Reply } from '../http.ts';
 import type { TranslationKey } from '../i18n.ts';
@@ -130,6 +130,8 @@ async function securityPage(ctx: Ctx, o: Opts = {}): Promise<Reply> {
   }
   // 入れ替えて使っているとき: cookie の持ち主と、いま見せているアカウントが違うと、変えたいほうと別の設定が変わってしまう。
   if (a.acct !== me.username) {
+    const healed = await alignAgain(ctx, me, '/settings/security');
+    if (healed) return healed;
     return wrap(
       html`<section class="stack"><p>${t('security.accountMismatch', { acct: a.acct })}</p><p><a class="chip" href="/login?next=/settings/security">${t('security.reloginLink')}</a></p></section>${back}`
     );
@@ -464,6 +466,15 @@ function otherCookieOwner(state: { status: number; body: unknown }, me: Account)
   return a.acct && a.acct !== me.username ? a.acct : null;
 }
 
+// cookie の先頭が別の人のときは、見ている人に一度だけ並べなおして、同じ頁を開きなおす(?aligned=1)。
+// 切り替えの答えが前後して届くと、先頭が前の人に戻ることがある ── そのときも、ここで直る。開くだけの GET でだけ。
+// 並べなおせない(このブラウザに、その人のログインが無い)か、二度目なら null(呼び元が、食い違いを知らせる)。
+async function alignAgain(ctx: Ctx, me: Account, path: string): Promise<Reply | null> {
+  if (ctx.method !== 'GET' || ctx.url.searchParams.has('aligned')) return null;
+  if (!(await alignBrowser(ctx, { primary: me.username }))) return null;
+  return redirect(`${path}?aligned=1`);
+}
+
 async function passwordPage(ctx: Ctx, error?: string, status = 200): Promise<Reply> {
   const t = ctx.t;
   const me = await needMe(ctx);
@@ -473,6 +484,8 @@ async function passwordPage(ctx: Ctx, error?: string, status = 200): Promise<Rep
   // 入れ替えて使っているとき: cookie の持ち主が別の人なら、その人の合言葉を変えてしまうので、欄を出さない(ログインと安全の頁と同じ)。
   const other = otherCookieOwner(state, me);
   if (other) {
+    const healed = await alignAgain(ctx, me, '/settings/password');
+    if (healed) return healed;
     const body = html`<section class="stack"><p>${t('security.accountMismatch', { acct: other })}</p><p><a class="chip" href="/settings/security">${t('security.backToSettings')}</a></p></section>`;
     return ok(layout(ctx, { title: t('password.title'), me, body }), 409);
   }
