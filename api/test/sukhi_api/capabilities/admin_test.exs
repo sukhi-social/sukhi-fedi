@@ -61,6 +61,20 @@ defmodule SukhiApi.Capabilities.AdminTest do
   defp restore(key, v), do: Application.put_env(:sukhi_api, key, v)
 
   # the account numbered n, as a UUIDv7 id
+  defp report_fixture do
+    %{
+      id: uuid(1),
+      status: "open",
+      comment: "spam",
+      account: user_fixture(2, "reporter"),
+      target: user_fixture(3, "bad"),
+      note: nil,
+      resolved_at: nil,
+      resolved_by: nil,
+      inserted_at: ~U[2026-04-20 10:00:00Z]
+    }
+  end
+
   defp uuid(n), do: "019a0000-0000-7000-8000-" <> String.pad_leading(Integer.to_string(n), 12, "0")
 
   defp admin_fixture(n \\ 1) do
@@ -279,6 +293,58 @@ defmodule SukhiApi.Capabilities.AdminTest do
       assert report["status"] == "open"
       assert report["reporter"]["username"] == "reporter"
       assert report["target"]["username"] == "bad"
+    end
+  end
+
+  describe "GET /api/admin/reports/:id" do
+    test "carries the other reports and past actions as context" do
+      Application.put_env(:sukhi_api, :fake_moderation, %{
+        get_report: {:ok, report_fixture()},
+        report_context: %{
+          reports: %{
+            open: 2,
+            total: 3,
+            recent: [
+              %{id: uuid(4), status: "resolved", comment: "again", registered_at: ~U[2026-04-10 09:00:00Z]}
+            ]
+          },
+          actions: [
+            %{
+              action: "account_suspended",
+              reason: "spam",
+              metadata: %{},
+              created_at: ~U[2026-04-11 09:00:00Z],
+              admin_account_id: uuid(1),
+              target_domain: nil
+            }
+          ]
+        }
+      })
+
+      req = authed("GET", "/api/admin/reports/#{uuid(1)}", admin_fixture(), ["admin:read"])
+      {:ok, resp} = Router.handle(req)
+      assert resp.status == 200
+
+      body = JSON.decode!(resp.body)
+      assert body["status"] == "open"
+      assert body["context"]["reports"]["open"] == 2
+      assert body["context"]["reports"]["total"] == 3
+      assert [%{"id" => id, "created_at" => "2026-04-10T09:00:00Z"}] = body["context"]["reports"]["recent"]
+      assert id == uuid(4)
+      assert [%{"action" => "account_suspended", "admin_id" => admin_id}] = body["context"]["actions"]
+      assert admin_id == uuid(1)
+    end
+
+    test "still shows the report when the context can't be read" do
+      Application.put_env(:sukhi_api, :fake_moderation, %{get_report: {:ok, report_fixture()}})
+
+      req = authed("GET", "/api/admin/reports/#{uuid(1)}", admin_fixture(), ["admin:read"])
+      {:ok, resp} = Router.handle(req)
+      assert resp.status == 200
+
+      body = JSON.decode!(resp.body)
+      assert body["status"] == "open"
+      assert body["context"] == nil
     end
   end
 
