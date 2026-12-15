@@ -80,5 +80,5 @@ if [ "$#" -eq 0 ]; then
   cd "$ROOT/delivery"
   # --no-start: the delivery app alone cannot start its store (the Datalevin
   # adapter is the gateway's); these tests start what they need themselves.
-  mix test --no-start --only integration test/queue
+  mix test --no-start --only integration test/queue test/outbox/delivered_inboxes_test.exs
 fi

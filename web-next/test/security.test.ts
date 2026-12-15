@@ -58,7 +58,7 @@ test('設定の頁から、ログインと安全・引っ越しへ行ける', as
 test('cookie が無い人には、フォームを出さずに「入りなおして」', async () => {
   const page = await text('/settings/security', { signedIn: false });
   assert.match(page, /href="\/login"/);
-  assert.doesNotMatch(page, /action="\/settings\/security\/email"/);
+  assert.doesNotMatch(page, /action="\/settings\/security\/email[?"]/);
 });
 
 test('開く: メール・パスキー・端末が並び、あいことばの無い人には確認コードの欄', async () => {
@@ -83,11 +83,11 @@ test('メールを変える: 本人確認が違えば止まり、通ればコー
   assert.equal(sent.status, 303);
   const loc = sent.headers.get('location')!;
   assert.match(loc, /step=email/);
-  assert.match(await text(loc), /action="\/settings\/security\/email\/confirm"/);
+  assert.match(await text(loc), /action="\/settings\/security\/email\/confirm(\?as=[^"]*)?"/);
 
   const wrong = await go('/settings/security/email/confirm', { form: { code: '999999' } });
   assert.equal(wrong.status, 422);
-  assert.match(await wrong.text(), /action="\/settings\/security\/email\/confirm"/);
+  assert.match(await wrong.text(), /action="\/settings\/security\/email\/confirm(\?as=[^"]*)?"/);
 
   const done = await go('/settings/security/email/confirm', { form: { code: '123456' } });
   assert.equal(done.status, 303);
@@ -115,13 +115,13 @@ test('二段階認証: QR が出て、コードが違えば同じ QR のまま�
 
   const on = await go('/settings/security/totp/enable', { form: { ...form, code: '123456' } });
   assert.equal(on.status, 303);
-  assert.match(await text('/settings/security'), /action="\/settings\/security\/totp\/disable"/);
+  assert.match(await text('/settings/security'), /action="\/settings\/security\/totp\/disable(\?as=[^"]*)?"/);
 
   const refused = await go('/settings/security/totp/disable', { form: { reauth_code: '000000' } });
   assert.equal(refused.status, 422);
   const off = await go('/settings/security/totp/disable', { form: { reauth_code: '123456' } });
   assert.equal(off.status, 303);
-  assert.match(await text('/settings/security'), /action="\/settings\/security\/totp\/setup"/);
+  assert.match(await text('/settings/security'), /action="\/settings\/security\/totp\/setup(\?as=[^"]*)?"/);
 });
 
 test('パスキー: 登録の二つの口は JSON、消すのは本人確認つき', async () => {
@@ -259,7 +259,7 @@ test('アカウントを閉じる: 本人確認が違えば閉じず、合えば
   assert.match(await text('/settings'), /href="\/settings\/close"/);
   // これまでの試験で、あいことばを持つようになっていることがある。持たなければ、コードを送る口が付く。
   const withPassword = /name="password"/.test(page);
-  if (!withPassword) assert.match(page, /formaction="\/settings\/close\/reauth"/);
+  if (!withPassword) assert.match(page, /formaction="\/settings\/close\/reauth(\?as=[^"]*)?"/);
   const wrongForm = withPassword ? { password: 'nope' } : { reauth_code: '000000' };
   const rightForm = withPassword ? { password: 'secret' } : { reauth_code: '123456' };
 

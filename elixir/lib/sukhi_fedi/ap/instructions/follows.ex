@@ -15,7 +15,7 @@ defmodule SukhiFedi.AP.Instructions.Follows do
   alias SukhiFedi.Accounts
   alias SukhiFedi.AP.{ActorJson, FollowAcceptWorker}
   alias SukhiFedi.AP.Instructions.{Extract, Resolve, UndoMatch}
-  alias SukhiFedi.{Notifications, Outbox, Relays, Repo}
+  alias SukhiFedi.{Notifications, Outbox, RelationGate, Relays, Repo}
   alias SukhiFedi.Schema.Account
   alias SukhiFedi.Views.{Follow, FollowRequest, Note}
 
@@ -35,6 +35,9 @@ defmodule SukhiFedi.AP.Instructions.Follows do
   followee, deliver the prepared Accept, and warm the new follower up
   (actor-cache nudge + recent-post backfill).
 
+  Whether to accept, hold or refuse is `SukhiFedi.RelationGate`'s to say,
+  the same place a local follow asks.
+
   A follow is saved only with its follower's account. When the actor cannot
   be resolved now, nothing is saved or answered, and
   `SukhiFedi.AP.FollowAcceptWorker` tries again later.
@@ -42,17 +45,70 @@ defmodule SukhiFedi.AP.Instructions.Follows do
   def handle_accepted_follow(save_data, reply, inbox_url) do
     followee = local_followee(save_data)
 
-    # Locked account → the Follow waits in the request queue for the
-    # owner. We deliberately do NOT send the prepared Accept; it goes
-    # out (rebuilt) only once the owner authorizes.
-    result =
-      if locked_and_uninvited?(save_data, followee),
-        do: hold_pending_request(save_data, followee),
-        else: accept_follow(save_data, reply, inbox_url, followee)
-
-    with {:error, _} <- result do
+    with {:error, _} <- answer(gate(save_data, followee), save_data, reply, inbox_url, followee) do
       retry_later(save_data, reply, inbox_url, followee)
     end
+  end
+
+  # What `SukhiFedi.RelationGate` decided, done. Refused ⇒ a Reject goes back
+  # and nothing is kept. Pending (a locked account) ⇒ the Follow waits in the
+  # request queue for the owner; the prepared Accept is NOT sent, it goes out
+  # (rebuilt) only once the owner authorizes.
+  defp answer(:refuse, save_data, _reply, inbox_url, followee),
+    do: refuse_follow(save_data, inbox_url, followee)
+
+  defp answer(:pending, save_data, _reply, _inbox_url, followee) do
+    save_data
+    |> hold_pending_request(followee)
+    |> recheck_gate(save_data, followee)
+  end
+
+  defp answer(:accept, save_data, reply, inbox_url, followee) do
+    save_data
+    |> accept_follow(reply, inbox_url, followee)
+    |> recheck_gate(save_data, followee)
+  end
+
+  # The gate read the block state before the row was written. A block that
+  # committed in between ran `Social.sever/2` before the row existed, and
+  # found nothing to cut. Asking once more after the write closes that gap:
+  # `Moderation.block/2` writes then severs, we write then ask, so whichever
+  # commits last sees the other. The follower now has a row (the write
+  # resolved it); without one there was nothing to keep.
+  defp recheck_gate(:ok, save_data, %Account{} = followee) do
+    with uri when is_binary(uri) <- follower_uri(save_data),
+         %Account{} = follower <- Accounts.by_actor_uri(uri),
+         :refuse <- RelationGate.follow(follower, followee, invited?(save_data, followee)) do
+      SukhiFedi.Social.sever(follower.id, followee.id)
+    end
+
+    :ok
+  end
+
+  defp recheck_gate(result, _save_data, _followee), do: result
+
+  # A Follow aimed at no account of ours (a board, or an account gone) has
+  # nothing for the gate to weigh; the old path handles it as before.
+  defp gate(_save_data, nil), do: :accept
+
+  defp gate(save_data, %Account{} = followee) do
+    follower =
+      case follower_uri(save_data) do
+        uri when is_binary(uri) ->
+          # An actor we have no row for cannot be blocked (a block names a
+          # row); its host still answers to domain blocks.
+          Accounts.by_actor_uri(uri) || %{id: nil, domain: URI.parse(uri).host}
+
+        _ ->
+          %{id: nil, domain: nil}
+      end
+
+    RelationGate.follow(follower, followee, invited?(save_data, followee))
+  end
+
+  defp refuse_follow(save_data, inbox_url, %Account{username: username}) do
+    deliver_follow_reply("Reject", ActorJson.actor_uri(username), save_data["follow"], inbox_url)
+    :ok
   end
 
   @doc """
@@ -63,16 +119,9 @@ defmodule SukhiFedi.AP.Instructions.Follows do
   def retry_accepted_follow(save_data, reply, inbox_url) do
     followee = local_followee(save_data)
 
-    cond do
-      is_nil(followee) ->
-        :ok
-
-      locked_and_uninvited?(save_data, followee) ->
-        hold_pending_request(save_data, followee)
-
-      true ->
-        accept_follow(save_data, reply, inbox_url, followee)
-    end
+    if is_nil(followee),
+      do: :ok,
+      else: answer(gate(save_data, followee), save_data, reply, inbox_url, followee)
   end
 
   defp retry_later(save_data, reply, inbox_url, %Account{id: followee_id}) do
@@ -91,13 +140,6 @@ defmodule SukhiFedi.AP.Instructions.Follows do
 
   defp follower_uri(%{"follow" => %{"actor" => actor}}), do: Extract.extract_uri(actor)
   defp follower_uri(_), do: nil
-
-  defp locked_and_uninvited?(_save_data, nil), do: false
-
-  defp locked_and_uninvited?(save_data, %Account{locked: true} = followee),
-    do: not invited?(save_data, followee)
-
-  defp locked_and_uninvited?(_save_data, _followee), do: false
 
   # FEP-bebd: a Follow carrying a valid invite (the code as its
   # `instrument`) skips the waiting room even when the account is locked.
@@ -253,12 +295,19 @@ defmodule SukhiFedi.AP.Instructions.Follows do
   def authorize(followee_id, follower_account_id) when is_uuid(followee_id) do
     with %Account{} = follower <- Accounts.get(follower_account_id),
          %FollowRequest{} = req <- get_request(followee_id, follower.id),
-         %Account{} = followee <- Accounts.get(followee_id) do
+         %Account{} = followee <- Accounts.get(followee_id),
+         :ok <- still_allowed(follower, followee) do
       actor_uri = ActorJson.actor_uri(followee.username)
       uri = follower_uri_of(follower)
-      deliver_follow_reply("Accept", actor_uri, req.follow_activity, follower.inbox_url)
+      remote? = not is_nil(follower.domain)
 
-      # Already following is the same thing: the store keeps one follow per pair.
+      # A local follower asked through `Social.request_follow/2`: there is no
+      # Follow activity to answer and no inbox to deliver to.
+      if remote?,
+        do: deliver_follow_reply("Accept", actor_uri, req.follow_activity, follower.inbox_url)
+
+      # The store keeps one follow per pair. A local follower's request already
+      # has a `pending` row, which becomes the accepted follow.
       %Follow{}
       |> Follow.changeset(%{
         ap_id: UndoMatch.activity_id(req.follow_activity),
@@ -267,14 +316,41 @@ defmodule SukhiFedi.AP.Instructions.Follows do
         followee_id: followee_id,
         state: "accepted"
       })
-      |> Repo.insert()
+      |> SukhiFedi.Views.Upsert.put([:follower_uri, :followee_id], {:replace, [:state]})
 
-      Repo.delete(req)
-      maybe_enqueue_actor_update(actor_uri, follower.inbox_url)
-      maybe_backfill_recent_notes(actor_uri, follower.inbox_url)
-      {:ok, uri}
+      forget_request(req)
+
+      # A block that landed after `still_allowed/2` ran `sever/2` before this
+      # follow existed. Asking once more after the write closes that gap, as
+      # the other follow paths do (`recheck_gate/3`).
+      if RelationGate.follow(follower, followee, true) == :refuse do
+        SukhiFedi.Social.sever(follower.id, followee.id)
+        {:error, :blocked}
+      else
+        if remote? do
+          maybe_enqueue_actor_update(actor_uri, follower.inbox_url)
+          maybe_backfill_recent_notes(actor_uri, follower.inbox_url)
+        end
+
+        {:ok, uri}
+      end
     else
+      {:error, :blocked} = blocked -> blocked
       _ -> {:error, :not_found}
+    end
+  end
+
+  # The owner said yes, so a locked account no longer holds the follow back
+  # (`invited` true); a block either way still does. A request a block has
+  # overtaken goes, with the Reject a remote follower is owed.
+  defp still_allowed(follower, followee) do
+    case RelationGate.follow(follower, followee, true) do
+      :refuse ->
+        SukhiFedi.Social.sever(follower.id, followee.id)
+        {:error, :blocked}
+
+      _ ->
+        :ok
     end
   end
 
@@ -283,13 +359,49 @@ defmodule SukhiFedi.AP.Instructions.Follows do
     with %Account{} = follower <- Accounts.get(follower_account_id),
          %FollowRequest{} = req <- get_request(followee_id, follower.id),
          %Account{} = followee <- Accounts.get(followee_id) do
-      actor_uri = ActorJson.actor_uri(followee.username)
-      deliver_follow_reply("Reject", actor_uri, req.follow_activity, follower.inbox_url)
-      Repo.delete(req)
-      {:ok, follower_uri_of(follower)}
+      uri = follower_uri_of(follower)
+      refuse(followee, follower, req.follow_activity)
+      forget_request(req)
+      # A local follower's request also left a `pending` row behind.
+      drop_pending_follow(uri, followee_id)
+      {:ok, uri}
     else
       _ -> {:error, :not_found}
     end
+  end
+
+  @doc """
+  Tell the remote `follower` that its Follow of our `followee` is refused
+  (a `Reject` whose object is that Follow). Nothing for a local follower,
+  who has no inbox to be told in. Used when a request is rejected and when
+  a block cuts a follow (`SukhiFedi.Social.sever/2`).
+  """
+  def refuse(%Account{username: username}, %Account{domain: d, inbox_url: inbox}, follow)
+      when is_binary(d) and is_binary(inbox) and is_map(follow) do
+    deliver_follow_reply("Reject", ActorJson.actor_uri(username), follow, inbox)
+    :ok
+  end
+
+  def refuse(_followee, _follower, _follow), do: :ok
+
+  @doc """
+  Delete a follow request that may already be gone. A block's `sever/2` and
+  the owner's answer can both reach for the same row; whichever comes second
+  finds nothing, and must not stop there (`Repo.delete/1` would raise a stale
+  entry and skip what follows it).
+  """
+  def forget_request(%FollowRequest{id: id}) do
+    Repo.delete_all(from r in FollowRequest, where: r.id == ^id)
+    :ok
+  end
+
+  defp drop_pending_follow(follower_uri, followee_id) do
+    Repo.delete_all(
+      from f in Follow,
+        where:
+          f.follower_uri == ^follower_uri and f.followee_id == ^followee_id and
+            f.state == "pending"
+    )
   end
 
   # The actor URI a follower account is known by: a remote's stored
@@ -520,10 +632,15 @@ defmodule SukhiFedi.AP.Instructions.Follows do
             cw: n.cw,
             sensitive: n.sensitive,
             quote_of_ap_id: n.quote_of_ap_id,
-            in_reply_to_ap_id: n.in_reply_to_ap_id
+            in_reply_to_ap_id: n.in_reply_to_ap_id,
+            visibility: n.visibility,
+            local_only: n.local_only
           }
         )
         |> Repo.all()
+        # A note kept on this server is not sent to a new follower either. It is
+        # dropped after the limit, so a follower may get a few fewer notes.
+        |> Enum.filter(&SukhiFedi.Visibility.shown_to_peers?/1)
         |> Enum.each(fn n ->
           Outbox.enqueue(
             "sns.outbox.follow.backfill",

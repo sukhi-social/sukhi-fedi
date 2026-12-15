@@ -77,6 +77,8 @@ definition. The current set:
 | Which HTML may be stored | `HTML.sanitize/1` + `HTML.Scrubber` (`html.ex:20`) | every content/bio changeset |
 | Which inline AP data is trustworthy | `trusted_inline_origin?/2` (`ap/instructions.ex:180`) | every inbox instruction |
 | Which handlers an inbound activity reaches | `Instructions.Route` (`ap/instructions/route.ex`) — also the list of kinds `Fedi.Inbox` accepts as `save` | the inbox classifier and executor |
+| Which notes other servers may see | `Visibility.shown_to_peers?/1` (`visibility.ex`) — public and not local-only | AP note URL, outbox and replies collections, follow backfill, quote approval |
+| Whether a follow may happen | `RelationGate.decide/1` (`relation_gate.ex`) — pure; `RelationGate.facts/3` gathers what it weighs: a block either way, a domain block, a locked account | `Social.request_follow/2`, the inbound Follow (`ap/instructions/follows.ex`) |
 
 Rules for the set:
 
@@ -142,7 +144,9 @@ Rules for the set:
   checked (a second lookup is the DNS-rebinding window), caps the body
   at 1 MiB, and `decode_json/1` refuses nesting past 32 levels on the
   bytes before a decoder runs. No redirect, no hidden retry, no pool.
-  The media proxy and the delivery node still use their own client and
+  The delivery node fetches no actor document: it reads the inboxes the
+  gateway kept on `accounts`. The media proxy and the delivery node's
+  followers-collection read (FEP-8fcf) still use their own client and
   do not pin yet.
 - HTTP Signatures are produced and checked only by
   `SukhiShared.HttpSignature` (with `SukhiShared.JWK` for the keys): the
@@ -227,6 +231,19 @@ and don't copy their shape:
 - `inbox_controller.ex` intake mixes URL reconstruction, verify,
   archive and dispatch — acceptable for an intake handler because
   each step is a guarded, ordered gate, but it should not grow.
+- `Moderation.block/2` writes the block, then cuts follows
+  (`Social.sever/2`) outside that write: the block is a store record and
+  the `Undo(Follow)` goes through the PG outbox. A follow written while
+  the block lands is caught by the other side: both follow paths ask
+  `RelationGate` again after their own write and sever if it now refuses,
+  so whichever commits last sees the other. Blocking again cuts whatever
+  is left.
+- `Outbox.enqueue_multi/6` writes the PG `outbox` row as the last step of a
+  store write (§4's "one `Ecto.Multi`" is step by step here, not one
+  transaction across the two):
+  a node that stops between them leaves the store row with no event, and
+  nothing picks those up yet. Keep the outbox step last, so a later step
+  cannot fail after the event is out (docs/ARCHITECTURE.md §5.2).
 
 ## 10. Web client: the same rule, in CSS
 
