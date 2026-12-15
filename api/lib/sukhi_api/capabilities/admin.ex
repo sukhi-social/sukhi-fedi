@@ -305,7 +305,9 @@ defmodule SukhiApi.Capabilities.Admin do
     # usually means it now. Pass `"published": false` to keep a draft.
     attrs = Map.put_new(announcement_attrs(decode_body(req)), "published", true)
 
-    case GatewayRpc.run(SukhiFedi.Announcements, :create, [attrs]) do
+    admin = req.assigns.current_account
+
+    case GatewayRpc.run(SukhiFedi.Announcements, :create, [attrs, admin.id]) do
       {:ok, ann} -> ok(200, MastodonAnnouncement.render(ann))
       {:error, %{} = cs} -> ok(422, %{error: "validation_failed", details: cs_errors(cs)})
       other -> rpc_error(other)
@@ -315,7 +317,9 @@ defmodule SukhiApi.Capabilities.Admin do
   def update_announcement(req) do
     attrs = announcement_attrs(decode_body(req))
 
-    case GatewayRpc.run(SukhiFedi.Announcements, :update, [req[:path_params]["id"], attrs]) do
+    admin = req.assigns.current_account
+
+    case GatewayRpc.run(SukhiFedi.Announcements, :update, [req[:path_params]["id"], attrs, admin.id]) do
       {:ok, ann} -> ok(200, MastodonAnnouncement.render(ann))
       {:error, :not_found} -> ok(404, %{error: "announcement_not_found"})
       {:error, %{} = cs} -> ok(422, %{error: "validation_failed", details: cs_errors(cs)})
@@ -324,7 +328,9 @@ defmodule SukhiApi.Capabilities.Admin do
   end
 
   def delete_announcement(req) do
-    case GatewayRpc.run(SukhiFedi.Announcements, :delete, [req[:path_params]["id"]]) do
+    admin = req.assigns.current_account
+
+    case GatewayRpc.run(SukhiFedi.Announcements, :delete, [req[:path_params]["id"], admin.id]) do
       {:ok, _} -> ok(200, %{})
       {:error, :not_found} -> ok(404, %{error: "announcement_not_found"})
       other -> rpc_error(other)
