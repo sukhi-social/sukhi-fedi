@@ -138,6 +138,12 @@ export const relays = {
   leave: (id) => adminCall('DELETE', `/api/admin/relays/${encodeURIComponent(id)}`)
 };
 
+// 招待コード。新しい 100 件と、作ること。
+export const invites = {
+  list: () => adminCall('GET', '/api/admin/invite_codes'),
+  create: (opts) => adminCall('POST', '/api/admin/invite_codes', opts)
+};
+
 // 失敗を、そっと言える一文に。
 export function sayError(e) {
   if (!(e instanceof ApiError)) return 'うまくいきませんでした。';
