@@ -43,8 +43,9 @@ defmodule SukhiFedi.Matrix.Room do
   @doc """
   Make a room. `opts`: `:version` (`Events.default_version/0` unasked),
   `:preset` (`"private_chat"` unasked, or `"public_chat"`), `:name`,
-  `:topic`, `:invite` (user IDs), `:creator_profile` (`displayname` and
-  `avatar_url`, what the creator's join carries), `:signer`.
+  `:topic`, `:alias` (its canonical alias), `:invite` (user IDs),
+  `:creator_profile` (`displayname` and `avatar_url`, what the creator's
+  join carries), `:signer`.
   """
   @spec create(String.t(), keyword()) ::
           {:ok, String.t()} | {:error, :unsupported_version | :forbidden | :unsealable | term()}
@@ -78,6 +79,7 @@ defmodule SukhiFedi.Matrix.Room do
       ] ++
         optional("m.room.name", creator, "name", opts[:name]) ++
         optional("m.room.topic", creator, "topic", opts[:topic]) ++
+        optional("m.room.canonical_alias", creator, "alias", opts[:alias]) ++
         Enum.map(Keyword.get(opts, :invite, []), &member(creator, &1, "invite"))
 
     state0 = Events.put_state(%{}, create)

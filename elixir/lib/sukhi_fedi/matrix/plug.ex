@@ -26,7 +26,8 @@ defmodule SukhiFedi.Matrix.Plug do
   profiles (`SukhiFedi.Matrix.Client.Profile`), encryption keys and
   to-device messages (`SukhiFedi.Matrix.Client.Keys`), typing, receipts and
   the read marker (`SukhiFedi.Matrix.Client.Ephemeral`), the user's devices
-  (`SukhiFedi.Matrix.Client.Devices`) and files
+  (`SukhiFedi.Matrix.Client.Devices`), room aliases and the room directory
+  (`SukhiFedi.Matrix.Client.Directory`) and files
   (`SukhiFedi.Matrix.Client.Media`: `POST /_matrix/media/v3/upload`, and
   `config`, `download` and `thumbnail` under `/_matrix/client/v1/media`). Each of
   these but the first four needs a user: `SukhiFedi.Matrix.Client.Auth` says
@@ -44,7 +45,7 @@ defmodule SukhiFedi.Matrix.Plug do
 
   alias SukhiFedi.Matrix
   alias SukhiFedi.Matrix.{Client, ClientRegistration, ServerKeys}
-  alias SukhiFedi.Matrix.Client.{AccountData, Auth, Devices, Ephemeral, Keys, Media, Profile}
+  alias SukhiFedi.Matrix.Client.{AccountData, Auth, Devices, Directory, Ephemeral, Keys, Media, Profile}
 
   @unrecognized JSON.encode!(%{"errcode" => "M_UNRECOGNIZED", "error" => "Unrecognized request"})
 
@@ -190,6 +191,31 @@ defmodule SukhiFedi.Matrix.Plug do
      }}
   end
 
+  defp user(["directory", "room", room_alias]) do
+    {:user,
+     %{
+       "GET" => fn _, who -> Directory.resolve(who, room_alias) end,
+       "PUT" => fn conn, who -> Directory.put_alias(who, room_alias, body(conn)) end,
+       "DELETE" => fn _, who -> Directory.delete_alias(who, room_alias) end
+     }}
+  end
+
+  defp user(["directory", "list", "room", room]) do
+    {:user,
+     %{
+       "GET" => fn _, who -> Directory.visibility(who, room) end,
+       "PUT" => fn conn, who -> Directory.set_visibility(who, room, body(conn)) end
+     }}
+  end
+
+  defp user(["publicRooms"]) do
+    {:user,
+     %{
+       "GET" => fn conn, who -> Directory.public_rooms(who, query(conn)) end,
+       "POST" => fn conn, who -> Directory.public_rooms(who, Map.merge(body(conn), Map.take(query(conn), ["server"]))) end
+     }}
+  end
+
   defp user(["delete_devices"]), do: {:user, %{"POST" => fn _, who -> Devices.delete(who) end}}
 
   defp user(["rooms", room | rest]), do: room(room, rest)
@@ -234,6 +260,8 @@ defmodule SukhiFedi.Matrix.Plug do
 
   defp room(room, ["messages"]),
     do: {:user, %{"GET" => fn conn, who -> Client.messages(who, room, query(conn)) end}}
+
+  defp room(room, ["aliases"]), do: {:user, %{"GET" => fn _, who -> Directory.aliases(who, room) end}}
 
   defp room(room, ["typing", user_id]),
     do: {:user, %{"PUT" => fn conn, who -> Ephemeral.typing(who, room, user_id, body(conn)) end}}

@@ -527,3 +527,66 @@ defmodule SukhiFedi.Views.MatrixDevice do
   @doc "A new name."
   def name_changeset(row, name), do: change(row, display_name: name)
 end
+
+defmodule SukhiFedi.Views.MatrixAlias do
+  @moduledoc """
+  A name for a room on this server (Matrix room alias, `#name:server`),
+  pointing at its room. `creator` is the user who made it: they may take it
+  away, as may anyone with the power to set the room's canonical alias.
+  """
+  use Ecto.Schema
+  use Ecto.Hosi.View
+  import Ecto.Changeset
+
+  hosi_where(type: "matrix-alias")
+  hosi_owner(:nobody)
+  hosi_final([:alias, :room_id, :creator])
+  hosi_unique(:alias, name: "matrix_aliases_alias_index")
+
+  @primary_key {:id, Ecto.Hosi.UUIDv7, read_after_writes: true}
+  schema "matrix_aliases" do
+    hosi_attributes(SukhiFedi.Views.ActivityPub, type: :type, registered_at: :registered_at)
+
+    field :alias, :string, source: :"matrix-alias/alias"
+    field :room_id, :string, source: :"matrix-alias/room-id"
+    field :creator, :string, source: :"matrix-alias/creator"
+  end
+
+  def changeset(row, attrs) do
+    row
+    |> cast(attrs, [:alias, :room_id, :creator])
+    |> validate_required([:alias, :room_id, :creator])
+    |> SukhiFedi.Views.Ids.put_new_id(:registered_at)
+    |> unique_constraint(:alias, name: "matrix_aliases_alias_index")
+  end
+end
+
+defmodule SukhiFedi.Views.MatrixPublicRoom do
+  @moduledoc """
+  A room listed in this server's room directory (`/publicRooms`). Being
+  here is the listing: a room taken off the list loses its record.
+  """
+  use Ecto.Schema
+  use Ecto.Hosi.View
+  import Ecto.Changeset
+
+  hosi_where(type: "matrix-public-room")
+  hosi_owner(:nobody)
+  hosi_final([:room_id])
+  hosi_unique(:room_id, name: "matrix_public_rooms_room_id_index")
+
+  @primary_key {:id, Ecto.Hosi.UUIDv7, read_after_writes: true}
+  schema "matrix_public_rooms" do
+    hosi_attributes(SukhiFedi.Views.ActivityPub, type: :type, registered_at: :registered_at)
+
+    field :room_id, :string, source: :"matrix-public-room/room-id"
+  end
+
+  def changeset(row, attrs) do
+    row
+    |> cast(attrs, [:room_id])
+    |> validate_required([:room_id])
+    |> SukhiFedi.Views.Ids.put_new_id(:registered_at)
+    |> unique_constraint(:room_id, name: "matrix_public_rooms_room_id_index")
+  end
+end

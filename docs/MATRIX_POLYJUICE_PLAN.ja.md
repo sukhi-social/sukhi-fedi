@@ -264,6 +264,13 @@ Matrix.Room ──► Matrix.Rules.check/3, resolve/3 ──► 主 (答えを�
 - 道: `GET /devices`、`GET`・`PUT /devices/{deviceId}`。見えるのも名前を変えられるのも自分の端末だけ。
 - **端末のサインアウト(`DELETE /devices/{deviceId}`、`POST /delete_devices`)は、いまは断る(403)。** 仕様ではもう一度本人だと確かめることが要り、cross-signing の置き換えと同じ問題。→ §6 の Q6。
 
+**ルームの別名と公開一覧:**
+- `SukhiFedi.Matrix.Client.Directory`。だれが何をしてよいかは、ここの一か所: 別名をつけるのはそのルームの人で、このサーバーの空いている名前だけ。消すのは、つけた人か、ルームの `m.room.canonical_alias` を変える力のある人。公開一覧に載せる・外すのも、その力のある人(力の読み方はルームの版どおり、`SukhiFedi.Matrix.Room.Events.may_set_state?/4`。v12 の作った人は、どの数よりも上)。別名を見られるのはルームの人。
+- view は 2 つ: 別名 `MatrixAlias`(名前、ルーム、つけた人)と、公開一覧に載っているルーム `MatrixPublicRoom`(あることが、載っていること)。
+- `createRoom` の `room_alias_name` で名前をつけ(ルームの `m.room.canonical_alias` にもなる)、`visibility: public` で公開一覧に載せる。参加は別名からもできる。
+- 道: `GET`・`PUT`・`DELETE /directory/room/{roomAlias}`、`GET /rooms/{roomId}/aliases`、`GET`・`PUT /directory/list/room/{roomId}`、`GET`・`POST /publicRooms`。公開一覧は、人の多い順に、一頁 100 まで。`POST` は名前・話題・別名で探せる。中身は、ルームが外の人に見せるもの(名前、話題、別名、アバター、参加している人数、入り方)。ほかのサーバーの一覧は連合まで出さない。読むにはサインインが要る(Synapse の既定と同じ)。
+- 知っている弱いところ: 公開一覧は、頼まれるたびに載っているルームを全部読む(ルームが増えたら、人数などを控えておく)。別名を消しても、ルームの `m.room.canonical_alias` はそのまま。`createRoom` と同時に同じ名前が取られると、ルームはできて名前だけがつかない。
+
 ## 5. テスト
 
 - **sara の試し**(`sara/matrix/tests/`、16 本)は、そのまま CI で走らせる。stage0(isara)と sara2c の実行ファイルの両方で同じ答えになることも見る。

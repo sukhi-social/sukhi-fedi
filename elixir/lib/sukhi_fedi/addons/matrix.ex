@@ -26,6 +26,7 @@ defmodule SukhiFedi.Addons.Matrix do
       Who is typing and how far each member has read are passed on by
       `SukhiFedi.Matrix.Client.Ephemeral`; who is typing is kept in memory only.
       A user's devices are their sign-ins (`SukhiFedi.Matrix.Client.Devices`).
+      Room aliases and the room directory are `SukhiFedi.Matrix.Client.Directory`.
 
   Every other `/_matrix/*` path gets what the spec says for an endpoint a
   server does not implement (404 `M_UNRECOGNIZED`).

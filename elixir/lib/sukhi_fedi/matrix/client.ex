@@ -19,7 +19,7 @@ defmodule SukhiFedi.Matrix.Client do
 
   alias SukhiFedi.Matrix
   alias SukhiFedi.Matrix.{Room, Store, Wake}
-  alias SukhiFedi.Matrix.Client.{AccountData, Auth, Ephemeral, Keys, Profile}
+  alias SukhiFedi.Matrix.Client.{AccountData, Auth, Directory, Ephemeral, Keys, Profile}
   alias SukhiFedi.Matrix.Room.Events
 
   @type reply :: {pos_integer(), map()}
@@ -111,18 +111,24 @@ defmodule SukhiFedi.Matrix.Client do
     with {:ok, invite} <- local_users(body["invite"] || []),
          :ok <- string_or_nil(body["name"], "name"),
          :ok <- string_or_nil(body["topic"], "topic"),
-         :ok <- string_or_nil(body["room_version"], "room_version") do
+         :ok <- string_or_nil(body["room_version"], "room_version"),
+         {:ok, room_alias} <- Directory.new_alias(body["room_alias_name"]) do
       opts = [
         version: body["room_version"] || Events.default_version(),
         preset: preset(body),
         name: body["name"],
         topic: body["topic"],
         invite: invite,
+        alias: room_alias,
         creator_profile: Profile.own(who)
       ]
 
       case Room.create(who.user_id, opts) do
-        {:ok, room_id} -> {200, %{"room_id" => room_id}}
+        {:ok, room_id} ->
+          _ = Directory.name_new_room(room_alias, room_id, who.user_id)
+          :ok = Directory.list_new_room(room_id, body["visibility"] == "public")
+          {200, %{"room_id" => room_id}}
+
         {:error, :unsupported_version} -> error(400, "M_UNSUPPORTED_ROOM_VERSION", "Unsupported room version")
         {:error, _} -> error(500, "M_UNKNOWN", "The room could not be made")
       end
@@ -141,7 +147,11 @@ defmodule SukhiFedi.Matrix.Client do
          do: {200, %{"room_id" => room_id}}
   end
 
-  def join(%Auth{}, _alias), do: error(404, "M_NOT_FOUND", "Room aliases are not served yet")
+  def join(%Auth{} = who, "#" <> _ = room_alias) do
+    with {:ok, room_id} <- Directory.room_of(room_alias), do: join(who, room_id)
+  end
+
+  def join(%Auth{}, _), do: error(400, "M_INVALID_PARAM", "Not a room ID or alias")
 
   @spec leave(Auth.t(), String.t()) :: reply()
   def leave(%Auth{} = who, room_id) do

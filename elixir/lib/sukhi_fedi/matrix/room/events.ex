@@ -158,6 +158,19 @@ defmodule SukhiFedi.Matrix.Room.Events do
     RoomVersion.Authorization.has_power?(module, sender, "redact", false, state)
   end
 
+  @doc """
+  Has `user` the power the room asks for setting state of `type`? Read as
+  the room version reads it (from version 12 the creators are above any
+  level). The rules decide whether a state event may enter; this is for
+  what is kept beside the room and answers to the same levels, such as
+  its aliases and its place in the room directory.
+  """
+  @spec may_set_state?(String.t(), String.t(), String.t(), state()) :: boolean()
+  def may_set_state?(version, user, type, state) do
+    module = RoomVersion.safe_module_for_room_ver(version)
+    RoomVersion.Authorization.has_power?(module, user, type, true, state)
+  end
+
   @doc "What is kept of `pdu` once `redaction` took it out, under the room's version."
   @spec redacted(String.t(), Pdu.event(), Pdu.event()) :: Pdu.event()
   def redacted(version, pdu, redaction) do

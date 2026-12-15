@@ -227,7 +227,11 @@ defmodule SukhiFedi.Matrix.PlugTest do
           {:get, "/_matrix/client/v3/devices"},
           {:put, "/_matrix/client/v3/devices/PHONE"},
           {:delete, "/_matrix/client/v3/devices/PHONE"},
-          {:post, "/_matrix/client/v3/delete_devices"}
+          {:post, "/_matrix/client/v3/delete_devices"},
+          {:get, "/_matrix/client/v3/directory/room/%23tea:sukhi.social"},
+          {:put, "/_matrix/client/v3/directory/list/room/!r:sukhi.social"},
+          {:get, "/_matrix/client/v3/publicRooms"},
+          {:get, "/_matrix/client/v3/rooms/!r:sukhi.social/aliases"}
         ] do
       conn = Matrix.Plug.call(conn(method, path), [])
       assert conn.status == 401, "#{method} #{path}"
