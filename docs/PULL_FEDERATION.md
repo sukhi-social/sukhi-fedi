@@ -151,9 +151,11 @@ Everything else is pushed exactly as before:
 avoided, notify sent/failed, fallbacks, pulls ok/failed/declined and
 publish-to-apply lag. gov does not draw these numbers: it says what a
 person would notice (a server we cannot reach) and leaves the counts to
-this endpoint and `/api/metrics`. The busiest peers and their breaker
-state are only on the old `/admin/pull_federation` page (which, with its
-`.json`, still answers until `/admin` closes). Rows older than the metrics retention are
+this endpoint and `/api/metrics`. The busiest peers and whether sending
+a notification to them, or pulling from them, keeps failing are
+`GET /api/admin/pull_peers` (`Stats.peers/1`); gov's 様子 screen puts the
+failing ones first. The old `/admin/pull_federation` page and its `.json`
+still answer until `/admin` closes. Rows older than the metrics retention are
 pruned by `Metrics.prune`.
 
 ## 7. Replacing the notification

@@ -302,6 +302,38 @@ defmodule SukhiFedi.Federation.OutboxBackfill do
     }
   end
 
+  @doc """
+  gov の「様子」が読む形(`GET /api/admin/backfill`)。状態ごとの件数と、
+  まだ取り終えていない相手。取り終えた相手は数だけで、名前は並べない
+  (見て手を打つことが無いので)。普通の map だけで返す(api ノードへ RPC で渡る)。
+  """
+  @spec progress() :: %{counts: map(), unfinished: [map()]}
+  def progress, do: progress_of(list(), counts())
+
+  @unfinished_shown 200
+
+  @doc false
+  # progress/0 の形づくり。DB に触らない。
+  def progress_of(accounts, counts) do
+    unfinished =
+      accounts
+      |> Enum.reject(&(&1.backfill_state == @done))
+      |> Enum.take(@unfinished_shown)
+      |> Enum.map(fn a ->
+        %{
+          username: a.username,
+          domain: a.domain,
+          actor_uri: a.actor_uri,
+          state: a.backfill_state || "untouched",
+          mirrored: a.backfill_mirrored || 0,
+          attempted_at: a.backfill_attempted_at,
+          error: a.backfill_error
+        }
+      end)
+
+    %{counts: counts, unfinished: unfinished}
+  end
+
   defp mark(%Account{id: id}, state, opts) do
     AccountRepo.update_all(
       from(a in Account, where: a.id == ^id),

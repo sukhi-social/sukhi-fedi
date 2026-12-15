@@ -260,3 +260,55 @@ export function healthSymptoms(reach, work) {
   if (failed) out.push(`きのうから、うまくいかなかった作業が ${failed} 件あります。`);
   return out;
 }
+
+// フォロー先の過去の投稿(backfill)を、ひとことで。c は /api/admin/backfill の counts。
+export function backfillSummary(c) {
+  if (!c) return '';
+  const n = (k) => c[k] ?? 0;
+  const total = n('done') + n('running') + n('pending') + n('failed') + n('untouched');
+  if (total === 0) return 'ほかのサーバーの人は、まだだれもフォローしていません。';
+  if (n('done') === total) return `フォロー先 ${total} 人とも、過去の投稿を取り終えています。`;
+  const rest = [];
+  if (n('failed')) rest.push(`取れなかった人が ${n('failed')} 人`);
+  if (n('running')) rest.push(`いま取っている人が ${n('running')} 人`);
+  if (n('pending')) rest.push(`順番を待っている人が ${n('pending')} 人`);
+  if (n('untouched')) rest.push(`まだ手を付けていない人が ${n('untouched')} 人`);
+  return `フォロー先 ${total} 人のうち、${n('done')} 人は過去の投稿を取り終えました。${rest.join('、')}います。`;
+}
+
+// 取り終えていない一人の一行(/api/admin/backfill の unfinished の一件)。
+export function backfillLine(a, now = new Date()) {
+  switch (a.state) {
+    case 'failed':
+      return `取れませんでした${a.attempted_at ? `(${ago(a.attempted_at, now)})` : ''}。サーバーが次に起きたとき、もう一度試します。`;
+    case 'running':
+      return a.mirrored ? `取っています(${a.mirrored} 件まで)。` : '取りはじめたところです。';
+    case 'pending':
+      return '順番を待っています。';
+    default:
+      return 'まだ手を付けていません。サーバーが次に起きたときに拾います。';
+  }
+}
+
+// Pull Federation の相手のうち、いま困っていること。何もなければ []。
+export function pullPeerTrouble(p) {
+  const out = [];
+  if (p.notify?.failures > 0) out.push(`知らせが ${p.notify.failures} 回続けて届いていません。そのあいだ、この相手には今までどおり送っています。`);
+  if (p.pull?.failures > 0) out.push(`こちらから取りに行くのが ${p.pull.failures} 回続けてうまくいっていません。間をあけて試し直しています。`);
+  return out;
+}
+
+// Pull Federation の相手と、何がやりとりされたかの一行(/api/admin/pull_peers の一件)。
+export function pullPeerLine(p, now = new Date()) {
+  const c = p.counts ?? {};
+  const parts = [];
+  if (c.notify_sent) parts.push(`知らせを ${c.notify_sent} 件送り`);
+  if (c.stream_served) parts.push(`あちらが ${c.stream_served} 回取りに来ました`);
+  if (c.notify_received) parts.push(`知らせを ${c.notify_received} 件受け取り`);
+  if (c.pull_ok) parts.push(`こちらから ${c.pull_ok} 回取りに行きました`);
+  let line = parts.length ? parts.join('、') : 'やりとりは、まだわずかです';
+  line = line.replace(/送り$|受け取り$/, (m) => (m === '送り' ? '送りました' : '受け取りました'));
+  if (c.activities_rejected) line += `。${c.activities_rejected} 件は受け取りを断りました`;
+  if (p.last_at) line += `(最後は${ago(p.last_at, now)})`;
+  return line + '。';
+}

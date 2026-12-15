@@ -34,7 +34,7 @@ files are complementary: TODO is "do this", OPEN_QUESTIONS is
       から `Federation.OutboxBackfill` を enqueue し、相手 outbox を
       **signed fetch** で辿って `public`/`unlisted` の Create を
       `notes` に取り込む。既存の follow は起動のたび
-      `pending_existing/0` が拾い直す。進行状態は `/admin/backfill`(gov にはまだ無い。`/admin` を閉じる前に置き場が要る)。
+      `pending_existing/0` が拾い直す。進行状態は gov の「サーバーの様子」(`GET /api/admin/backfill`)。
       手で今すぐ流すなら `SukhiFedi.Release.run_script("backfill_followed_outboxes")`
 - [ ] **Inbound `manuallyApprovesFollowers` の保存.**
       `RemoteAccounts.upsert_from_actor_json/1` で

@@ -314,3 +314,41 @@ test('様子: 届かない先の一行、残り時間、きょうのことの症
     'きのうから、うまくいかなかった作業が 1 件あります。'
   ]);
 });
+
+test('backfill: 数をひとことで。取り終えていない一人ずつの一行', async () => {
+  const { backfillSummary, backfillLine } = await import('../src/format.js');
+  const now = new Date('2026-12-16T09:00:00+09:00');
+  expect(backfillSummary({ done: 0, running: 0, pending: 0, failed: 0, untouched: 0 })).toBe('ほかのサーバーの人は、まだだれもフォローしていません。');
+  expect(backfillSummary({ done: 5, running: 0, pending: 0, failed: 0, untouched: 0 })).toBe('フォロー先 5 人とも、過去の投稿を取り終えています。');
+  expect(backfillSummary({ done: 40, running: 1, pending: 0, failed: 2, untouched: 3 })).toBe(
+    'フォロー先 46 人のうち、40 人は過去の投稿を取り終えました。取れなかった人が 2 人、いま取っている人が 1 人、まだ手を付けていない人が 3 人います。'
+  );
+  expect(backfillLine({ state: 'failed', attempted_at: '2026-12-15T09:00:00+09:00' }, now)).toBe(
+    '取れませんでした(きのう)。サーバーが次に起きたとき、もう一度試します。'
+  );
+  expect(backfillLine({ state: 'running', mirrored: 12 }, now)).toBe('取っています(12 件まで)。');
+  expect(backfillLine({ state: 'running', mirrored: 0 }, now)).toBe('取りはじめたところです。');
+  expect(backfillLine({ state: 'untouched' }, now)).toBe('まだ手を付けていません。サーバーが次に起きたときに拾います。');
+});
+
+test('Pull Federation の相手: 困っていることと、やりとりの一行', async () => {
+  const { pullPeerTrouble, pullPeerLine } = await import('../src/format.js');
+  const now = new Date('2026-12-16T09:00:00+09:00');
+  const quiet = { host: 'b', counts: {}, notify: null, pull: null, last_at: null };
+  expect(pullPeerTrouble(quiet)).toEqual([]);
+  expect(pullPeerLine(quiet, now)).toBe('やりとりは、まだわずかです。');
+
+  const busy = {
+    host: 'a',
+    counts: { notify_sent: 120, stream_served: 40, activities_rejected: 0 },
+    notify: { failures: 4, last_error: 'timeout' },
+    pull: null,
+    last_at: '2026-12-16T08:00:00+09:00'
+  };
+  expect(pullPeerTrouble(busy)).toEqual(['知らせが 4 回続けて届いていません。そのあいだ、この相手には今までどおり送っています。']);
+  expect(pullPeerLine(busy, now)).toBe('知らせを 120 件送り、あちらが 40 回取りに来ました(最後はきょう)。');
+
+  const follower = { host: 'c', counts: { notify_received: 9, activities_rejected: 2 }, notify: null, pull: { failures: 2 } };
+  expect(pullPeerTrouble(follower)).toHaveLength(1);
+  expect(pullPeerLine(follower, now)).toBe('知らせを 9 件受け取りました。2 件は受け取りを断りました。');
+});
