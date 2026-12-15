@@ -171,6 +171,68 @@ defmodule SukhiFedi.Addons.Moderation do
     end
   end
 
+  @context_limit 20
+
+  @doc """
+  What an admin wants beside a report before acting on it
+  (`docs/GOV_PLAN.ja.md` §3b, 2): the other reports about the same
+  account, and what admins already did to that account or its server.
+
+      %{
+        reports: %{open: n, total: n, recent: [%{id, status, comment, registered_at}]},
+        actions: [%{action, reason, metadata, created_at, admin_account_id, target_domain}]
+      }
+
+  `recent` and `actions` are the newest #{@context_limit}, newest first. A
+  report whose account is gone has nothing to add: both are empty.
+  """
+  @spec report_context(binary()) :: {:ok, map()} | {:error, :not_found}
+  def report_context(report_id) do
+    case coerce_id(report_id) && Repo.get(Report, coerce_id(report_id)) do
+      nil -> {:error, :not_found}
+      %Report{target_id: nil} -> {:ok, %{reports: %{open: 0, total: 0, recent: []}, actions: []}}
+      %Report{} = report -> {:ok, %{reports: other_reports(report), actions: past_actions(report.target_id)}}
+    end
+  end
+
+  defp other_reports(%Report{id: id, target_id: target_id}) do
+    base = from r in Report, where: r.target_id == ^target_id and r.id != ^id
+
+    recent =
+      base
+      |> order_by([r], desc: r.id)
+      |> limit(@context_limit)
+      |> Repo.all()
+      |> Enum.map(&Map.take(&1, [:id, :status, :comment, :registered_at]))
+
+    %{
+      open: Repo.aggregate(where(base, [r], r.status == "open"), :count, :id),
+      total: Repo.aggregate(base, :count, :id),
+      recent: recent
+    }
+  end
+
+  # What was done to the account, and to its server when it is a remote one
+  # (a block, a silence).
+  defp past_actions(target_id) do
+    domain =
+      case Accounts.map_by_ids([target_id]) do
+        %{^target_id => %{domain: d}} when is_binary(d) -> String.downcase(d)
+        _ -> nil
+      end
+
+    query =
+      if domain,
+        do: from(a in AdminAudit, where: a.target_account_id == ^target_id or a.target_domain == ^domain),
+        else: from(a in AdminAudit, where: a.target_account_id == ^target_id)
+
+    query
+    |> order_by([a], desc: a.created_at, desc: a.id)
+    |> limit(@context_limit)
+    |> AccountRepo.all()
+    |> Enum.map(&Map.take(&1, [:action, :reason, :metadata, :created_at, :admin_account_id, :target_domain]))
+  end
+
   @doc "Reports no admin has resolved yet, as a query (`SukhiFedi.Today`)."
   @spec open_reports_query() :: Ecto.Query.t()
   def open_reports_query, do: from(r in Report, where: r.status == "open")

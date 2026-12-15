@@ -174,12 +174,22 @@ defmodule SukhiApi.Capabilities.Admin do
   def show_report(req) do
     with {:ok, id} <- parse_id(req[:path_params]["id"]) do
       case GatewayRpc.run(SukhiFedi.Addons.Moderation, :get_report, [id]) do
-        {:ok, report} -> ok(200, AdminReport.render(report))
+        {:ok, report} -> ok(200, Map.put(AdminReport.render(report), :context, report_context(id)))
         {:error, :not_found} -> ok(404, %{error: "report_not_found"})
         other -> rpc_error(other)
       end
     else
       {:error, :bad_id} -> ok(400, %{error: "invalid_id"})
+    end
+  end
+
+  # The other reports about the same account and what admins already did,
+  # beside the report (GOV_PLAN §3b, 2). Missing it does not hide the
+  # report: `context` is then null.
+  defp report_context(id) do
+    case GatewayRpc.run(SukhiFedi.Addons.Moderation, :report_context, [id]) do
+      {:ok, %{} = context} -> AdminReport.render_context(context)
+      _ -> nil
     end
   end
 
