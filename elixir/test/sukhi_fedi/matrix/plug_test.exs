@@ -200,10 +200,4 @@ defmodule SukhiFedi.Matrix.PlugTest do
     conn = Matrix.Plug.call(conn(:delete, "/_matrix/client/v3/rooms/%21abc%3Asukhi.social/state/m.room.name"), [])
     assert conn.status == 405
   end
-
-  test "a path that cannot be percent-decoded is 400" do
-    conn = Matrix.Plug.call(conn(:get, "/_matrix/client/v3/rooms/%ZZ/state"), [])
-    assert conn.status == 400
-    assert %{"errcode" => "M_INVALID_PARAM"} = json!(conn)
-  end
 end

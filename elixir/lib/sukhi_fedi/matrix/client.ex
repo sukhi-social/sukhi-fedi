@@ -117,7 +117,8 @@ defmodule SukhiFedi.Matrix.Client do
         preset: preset(body),
         name: body["name"],
         topic: body["topic"],
-        invite: invite
+        invite: invite,
+        creator_name: display_name(who)
       ]
 
       case Room.create(who.user_id, opts) do
@@ -201,16 +202,17 @@ defmodule SukhiFedi.Matrix.Client do
 
   defp member(%Auth{} = who, target, membership) do
     content =
-      case {target == who.user_id and membership == "join", who.account} do
-        {true, %{display_name: name}} when is_binary(name) and name != "" ->
-          %{"membership" => membership, "displayname" => name}
-
-        _ ->
-          %{"membership" => membership}
+      case {target == who.user_id and membership == "join", display_name(who)} do
+        {true, name} when is_binary(name) -> %{"membership" => membership, "displayname" => name}
+        _ -> %{"membership" => membership}
       end
 
     %{"type" => "m.room.member", "sender" => who.user_id, "state_key" => target, "content" => content}
   end
+
+  # The name a user's own join carries, from their sukhi profile.
+  defp display_name(%Auth{account: %{display_name: name}}) when is_binary(name) and name != "", do: name
+  defp display_name(_who), do: nil
 
   defp submit(room_id, fields) do
     case Room.submit(room_id, fields) do
@@ -333,7 +335,7 @@ defmodule SukhiFedi.Matrix.Client do
 
         try do
           case incremental_sync(who, since) do
-            {:empty, body} when timeout > 0 ->
+            {:empty, _body} when timeout > 0 ->
               Wake.wait(timeout)
               {_, body} = incremental_sync(who, since)
               {200, body}
