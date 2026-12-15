@@ -25,7 +25,7 @@ defmodule SukhiFedi.Matrix.PushRulesTest do
     assert user_name["pattern"] == "alice"
 
     invite = Enum.find(rules["override"], &(&1["rule_id"] == ".m.rule.invite_for_me"))
-    assert %{"key" => "state_key", "pattern" => @alice} in invite["conditions"]
+    assert %{"kind" => "event_match", "key" => "state_key", "pattern" => @alice} in invite["conditions"]
 
     master = hd(rules["override"])
     assert master["enabled"] == false and master["default"] == true

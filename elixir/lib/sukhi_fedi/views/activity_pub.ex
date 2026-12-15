@@ -59,7 +59,8 @@ defmodule SukhiFedi.Views.ActivityPub do
     "tombstone",
     "matrix-room",
     "matrix-event",
-    "matrix-state"
+    "matrix-state",
+    "matrix-account-data"
   ]
 
   attribute(:type, :keyword, values: @types, record_type: true)
