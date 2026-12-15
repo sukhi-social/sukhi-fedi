@@ -57,7 +57,8 @@ function shownElsewhere(ctx: Ctx): Reply {
     return { status: 409, headers: { 'content-type': 'application/json; charset=utf-8' }, body: JSON.stringify({ error: 'account_changed', message }) };
   }
   ctx.flash('error', message);
-  return redirect(ctx.url.pathname.startsWith('/settings/password') ? '/settings/password' : '/settings/security');
+  // その設定の頁へ(/settings/security/totp/setup → /settings/security)。
+  return redirect(/^\/settings\/[a-z]+/.exec(ctx.url.pathname)?.[0] ?? '/settings');
 }
 
 export function redirect(to: string, status = 303): Reply {

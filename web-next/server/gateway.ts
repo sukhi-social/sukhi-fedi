@@ -215,12 +215,18 @@ export async function gwCookie<T = Record<string, unknown>>(
   // 変える呼び出しは、cookie の持ち主が、いま見せている人と同じときだけ送る。
   // アカウントを入れ替えて使うので、別のタブの切り替えで cookie の先頭が別の人になっていることがある
   // ── そのまま送ると、その人のログインの要素や合言葉を変えてしまう。
+  // 頁が見ていた人(?as=)があれば、送る直前にも、いまの人と同じかを見なおす(確かめを待つあいだに、別のタブで切り替わることがある)。
+  // 持ち主が読めないとき(届かない・名前が無い)は、送らない。cookie が無い(manageable: false)ときは、gateway がそのまま断る。
   const me = token ? ctx.session?.me : undefined;
   if (method === 'POST' && me) {
-    const owner = await callCookie<{ acct?: string }>('GET', '/auth/state', headers);
-    if (owner.status === 200 && owner.body.acct && owner.body.acct !== me.username) {
-      return { status: 409, body: { error: 'account_mismatch' } as T & { error?: string }, setCookies: [] };
-    }
+    const refuse = (error: string): CookieReply<T> => ({ status: 409, body: { error } as T & { error?: string }, setCookies: [] });
+    const shown = ctx.url.searchParams.get('as');
+    if (shown !== null && shown !== me.id) return refuse('account_mismatch');
+    const owner = await callCookie<{ acct?: string; manageable?: boolean }>('GET', '/auth/state', { ...headers });
+    if (owner.status !== 200 || (owner.body.manageable !== false && !owner.body.acct)) return refuse('account_unverified');
+    if (owner.body.manageable !== false && owner.body.acct !== me.username) return refuse('account_mismatch');
+    const liveId = ctx.session?.token ? ctx.session.me?.id : undefined;
+    if (liveId !== me.id) return refuse('account_mismatch');
   }
   return callCookie<T>(method, path, headers, json);
 }
@@ -230,12 +236,21 @@ export async function gwCookie<T = Record<string, unknown>>(
 // 同名の session_token が二つ(古い host-only と、新しい Domain 付き)・複数アカウントの session_tokens。
 // bearer は添えない ── この郵便局の札は、いまブラウザで入っている人とは別の人かもしれず、
 // api は、添えられた bearer を「この呼び手」と読んでしまう。
-export function browserSessions(ctx: Pick<Ctx, 'req'>): string {
-  return (ctx.req.headers.cookie ?? '')
+// この返事で、もう Set-Cookie を積んであれば(加入の直後など)、それを足した形 ── ブラウザが次に送ってくるはずのもの。
+// 積んだ名前は、要求に来ていたほうを置き換える(消す Set-Cookie なら、外す)。
+export function browserSessions(ctx: Pick<Ctx, 'req'> & Partial<Pick<Ctx, 'cookies'>>): string {
+  let pairs = (ctx.req.headers.cookie ?? '')
     .split(';')
     .map((p) => p.trim())
-    .filter((p) => /^session_tokens?=/.test(p))
-    .join('; ');
+    .filter((p) => /^session_tokens?=/.test(p));
+  for (const c of ctx.cookies ?? []) {
+    const m = /^(session_tokens?)=([^;]*)/.exec(c);
+    if (!m) continue;
+    pairs = pairs.filter((p) => !p.startsWith(`${m[1]}=`));
+    const cleared = !m[2] || /;\s*max-age=0\b/i.test(c) || /;\s*expires=thu, 01 jan 1970/i.test(c);
+    if (!cleared) pairs.push(`${m[1]}=${m[2]}`);
+  }
+  return pairs.join('; ');
 }
 
 export async function gwBrowser<T = Record<string, unknown>>(

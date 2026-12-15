@@ -259,7 +259,7 @@ test('アカウントを閉じる: 本人確認が違えば閉じず、合えば
   assert.match(await text('/settings'), /href="\/settings\/close"/);
   // これまでの試験で、あいことばを持つようになっていることがある。持たなければ、コードを送る口が付く。
   const withPassword = /name="password"/.test(page);
-  if (!withPassword) assert.match(page, /formaction="\/settings\/close\/reauth"/);
+  if (!withPassword) assert.match(page, /formaction="\/settings\/close\/reauth(\?as=[^"]*)?"/);
   const wrongForm = withPassword ? { password: 'nope' } : { reauth_code: '000000' };
   const rightForm = withPassword ? { password: 'secret' } : { reauth_code: '123456' };
 

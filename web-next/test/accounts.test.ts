@@ -229,3 +229,39 @@ test('ブラウザの cookie の持ち主が、いまの人と別なら、ログ
   assert.equal(res.status, 409);
   assert.equal(((await res.json()) as { error: string }).error, 'account_mismatch');
 });
+
+test('入ったまま加入すると、gateway が足した cookie を添えて、新しい人を先頭に並べる', async () => {
+  const b = browser();
+  await b.signIn('c');
+  b.gatewayCookie('session_token=tok_1');
+  const signup = (body: Record<string, string>) => b.form('/signup', { username: 'shiro', email: 'a@b.c', invite_code: 'CODE', agree: '1', ...body });
+  assert.equal((await signup({})).headers.get('location'), '/check?intent=signup');
+  assert.equal((await b.go('/check?intent=signup')).status, 200);
+  assert.equal((await signup({ step: 'confirm', code: '123456' })).headers.get('location'), '/check?intent=signup');
+  const before = (await log()).length;
+  assert.equal((await b.go('/check?intent=signup')).headers.get('location'), '/');
+  const after1 = (await log()).slice(before);
+  assert.ok(after1.includes('accounts signup add cookie=[session_token=tok_1]'), '加入は、ブラウザの cookie を添えて足す形で');
+  // 並べかえには、いま足したばかりの cookie(まだブラウザから戻っていない)も添える。
+  assert.ok(after1.includes('accounts primary-cookie [session_token=tok_1; session_tokens=tok_new]'), after1.join('\n'));
+});
+
+test('送る前の確かめのあいだに切り替わったら、開いていた形は、新しい人へ送らない', async () => {
+  const b = browser();
+  await b.signIn('c');
+  await b.signIn('nabi-11');
+  // cookie は kuro のもの(モックの /auth/state は kuro と答える)。nabi の頁から送り、確かめを待つあいだに kuro へ切り替える。
+  b.gatewayCookie('session_token=mock');
+  await fetch(`${MOCK}/__mock/sessions?state_delay=300`, { method: 'POST' });
+  try {
+    const json = { method: 'POST', body: '{}', headers: { 'content-type': 'application/json' } };
+    const sending = b.go('/settings/security/passkeys/options?as=2', json);
+    await new Promise((r) => setTimeout(r, 50));
+    await b.form('/account/switch', { id: '1' });
+    const res = await sending;
+    assert.equal(res.status, 409);
+    assert.equal(((await res.json()) as { error: string }).error, 'account_mismatch', 'kuro のパスキーは作らない');
+  } finally {
+    await fetch(`${MOCK}/__mock/sessions?down=0`, { method: 'POST' });
+  }
+});

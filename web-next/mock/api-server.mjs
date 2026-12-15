@@ -57,6 +57,8 @@ export async function startApiServer({ port = Number(process.env.PORT ?? 4000), 
   let sessionsDown = false;
   // 並べかえ(primary)の返事を、この ms だけ遅らせる(切り替えの途中に、ほかの操作をはさむ試しのため)。
   let sessionsDelay = 0;
+  // GET /auth/state の返事を、この ms だけ遅らせる(送る前の確かめのあいだに、切り替えをはさむ試しのため)。
+  let stateDelay = 0;
 
   // 通知。新しい順・limit・max_id・types[]/exclude_types[] が効く。POST /__mock/notify?type=mention で新着を足し、
   // 開いている流れ(SSE)にも流す(?stream=0 なら流さない ── 切れていたあいだに来た、を試すため)。
@@ -297,15 +299,24 @@ export async function startApiServer({ port = Number(process.env.PORT ?? 4000), 
       const q = new URL(req.url ?? '/', 'http://localhost').searchParams;
       sessionsDown = q.get('down') === '1';
       sessionsDelay = Number(q.get('delay') ?? 0) || 0;
+      stateDelay = Number(q.get('state_delay') ?? 0) || 0;
       res.writeHead(204);
       res.end();
       return;
     }
     if ((pathname === '/auth/sessions/primary' || pathname === '/auth/sessions/remove') && method === 'POST') {
       requestLog.push(`accounts ${pathname.split('/').at(-1)} ${JSON.stringify(json)}`);
+      if (pathname.endsWith('/primary')) requestLog.push(`accounts primary-cookie [${req.headers.cookie ?? ''}]`);
       if (sessionsDelay && pathname.endsWith('/primary')) await new Promise((r) => setTimeout(r, sessionsDelay));
       res.writeHead(sessionsDown ? 404 : 200, { 'content-type': 'application/json' });
       res.end(sessionsDown ? '{"error":"not_signed_in"}' : '{"ok":true}');
+      return;
+    }
+    // 足す加入も、ブラウザの cookie を添えて来る。gateway は、いまの人の横に足した session_tokens を返す。
+    if (pathname === '/signup/session' && method === 'POST' && json?.mode === 'add') {
+      requestLog.push(`accounts signup add cookie=[${req.headers.cookie ?? ''}]`);
+      res.writeHead(200, { 'content-type': 'application/json', 'set-cookie': 'session_tokens=tok_new; Path=/; HttpOnly' });
+      res.end('{"ok":true}');
       return;
     }
     // 足すログインは、ブラウザの cookie を添えて来る(gateway が、いまの人の横に足すため)。
@@ -877,7 +888,10 @@ export async function startApiServer({ port = Number(process.env.PORT ?? 4000), 
     };
     if (pathname === '/auth/state' || pathname.startsWith('/settings/')) {
       const signedIn = /(?:^|;\s*)session_token=mock\b/.test(req.headers.cookie ?? '');
-      if (pathname === '/auth/state' && method === 'GET') return reply(200, security.state(signedIn));
+      if (pathname === '/auth/state' && method === 'GET') {
+        if (stateDelay) await new Promise((r) => setTimeout(r, stateDelay));
+        return reply(200, security.state(signedIn));
+      }
       if (!signedIn) return reply(401, { error: 'unauthorized' });
       const [status, body] = security.handle(method, pathname, json ?? {});
       return reply(status, body);

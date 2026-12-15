@@ -83,6 +83,12 @@ export function reauthOf(f: FormData): { password?: string; reauth_code?: string
 
 // ── 本人確認の欄 ──────────────────────────────────────────────
 // 外す操作の形(<form>)の中に置く。`open` は、コードを送って戻ったとき、同じ折りたたみを開いておくための印。
+// 確かめのコードを送るのも、見ている人のため(切り替えたあとの古い頁から、別の人に送らない)。
+function shownAs(ctx: Ctx): string {
+  const me = ctx.session?.token ? ctx.session.me : undefined;
+  return me ? asQuery(me) : '';
+}
+
 export function reauthField(ctx: Ctx, a: Auth, open: string, sendAction = '/settings/security/reauth'): SafeHtml {
   const t = ctx.t;
   if (a.has_password) {
@@ -97,7 +103,7 @@ export function reauthField(ctx: Ctx, a: Auth, open: string, sendAction = '/sett
       <span>${t('security.reauthLabel')}</span>
       <p class="muted text-sm">${t('security.reauthHelp')}</p>
       <input type="text" name="reauth_code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" placeholder="${t('login.code')}" required />
-      <div><button type="submit" class="chip" formaction="${sendAction}" formnovalidate>${t('security.reauthSend')}</button></div>
+      <div><button type="submit" class="chip" formaction="${sendAction}${shownAs(ctx)}" formnovalidate>${t('security.reauthSend')}</button></div>
     </div>`;
 }
 
