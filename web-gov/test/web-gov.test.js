@@ -217,3 +217,41 @@ test('利用者: hash から。絞りとユーザー名は、問い合わせに'
   await accounts.promote('a1');
   expect(f.mock.calls[3][0]).toBe('/api/admin/accounts/a1/promote');
 });
+
+test('つながる: hash と、ブロックの影響を文に', async () => {
+  const { impactLines } = await import('../src/format.js');
+  expect(parse('#/connect')).toEqual({ name: 'connect', tab: 'blocks' });
+  expect(parse('#/connect/relays')).toEqual({ name: 'connect', tab: 'relays' });
+  expect(parse('#/connect/nope')).toEqual({ name: 'public' });
+  expect(impactLines({ known_accounts: 0, block: null })).toEqual(['このサーバーの人は、まだ一人も見かけていません。']);
+  const lines = impactLines({
+    known_accounts: 12,
+    we_follow: { follows: 5, people: 3 },
+    they_follow: { follows: 0, people: 0 },
+    reports: { open: 1, total: 2 },
+    block: { severity: 'silence', reason: 'spam' }
+  });
+  expect(lines[0]).toBe('もう「目立たなくする」にしています(理由: spam)。');
+  expect(lines).toContain('ここの 3 人が、あちらの人をフォローしています(5 件)。');
+  expect(lines).toContain('あちらから、ここの人へのフォローはありません。');
+  expect(lines).toContain('あちらの人への通報が 2 件あります(うち未処理 1 件)。');
+});
+
+test('つながる: api のパス', async () => {
+  const f = vi.fn(async () => new Response('[]', { status: 200 }));
+  vi.stubGlobal('fetch', f);
+  vi.stubGlobal('sessionStorage', { getItem: () => 'tok', setItem() {}, removeItem() {} });
+  const { blocks, bubble, mapPeers, relays } = await import('../src/api.js');
+  await blocks.impact('Ex.Social');
+  await blocks.remove('a.b');
+  await bubble.candidates(' foo ');
+  await mapPeers.remove('c.d');
+  await relays.leave('r1');
+  expect(f.mock.calls.map((c) => [c[1]?.method ?? 'GET', c[0]])).toEqual([
+    ['GET', '/api/admin/domain_blocks/impact?domain=Ex.Social'],
+    ['DELETE', '/api/admin/domain_blocks?domain=a.b'],
+    ['GET', '/api/admin/bubble_instances/candidates?q=foo'],
+    ['DELETE', '/api/admin/map_peers?domain=c.d'],
+    ['DELETE', '/api/admin/relays/r1']
+  ]);
+});
