@@ -144,6 +144,20 @@ export const invites = {
   create: (opts) => adminCall('POST', '/api/admin/invite_codes', opts)
 };
 
+// お知らせ。作ると、ふつうはすぐ出る(published: false で下書き)。
+export const announcements = {
+  list: () => adminCall('GET', '/api/admin/announcements'),
+  create: (attrs) => adminCall('POST', '/api/admin/announcements', attrs),
+  update: (id, attrs) => adminCall('PUT', `/api/admin/announcements/${encodeURIComponent(id)}`, attrs),
+  remove: (id) => adminCall('DELETE', `/api/admin/announcements/${encodeURIComponent(id)}`)
+};
+
+// このサーバーの絵文字。取り込みは shortcode ごとの上書き。dryRun で、書かずに確かめるだけ。
+export const emojis = {
+  list: () => adminCall('GET', '/api/admin/emojis'),
+  import: (list, dryRun) => adminCall('POST', '/api/admin/emojis', { emojis: list, dry_run: !!dryRun })
+};
+
 // 失敗を、そっと言える一文に。
 export function sayError(e) {
   if (!(e instanceof ApiError)) return 'うまくいきませんでした。';
@@ -181,6 +195,13 @@ export function sayError(e) {
       return 'このアドレスは、リレーではないようです(受け取り口がありません)。';
     case 'already_subscribed':
       return 'このリレーは、もうフォローしています。';
+    case 'announcement_not_found':
+      return 'このお知らせは、もうありません。';
+    case 'emojis_empty':
+    case 'emojis_required':
+      return '取り込む絵文字が、ありませんでした。';
+    case 'too_many':
+      return '一度に取り込めるのは 2000 個までです。分けてください。';
     case 'rate_limited':
       return 'すこし多いようです。待ってから、もう一度。';
   }

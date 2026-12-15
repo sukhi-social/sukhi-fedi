@@ -264,3 +264,20 @@ test('招待コード: hash、リンク、期限の日付', async () => {
   expect(endOfDay('')).toBeNull();
   expect(endOfDay('2027-01-02')).toBe(new Date(2027, 0, 2, 23, 59, 59).toISOString());
 });
+
+test('告げる: お知らせの見え方と、絵文字の取り込み', async () => {
+  const { announcementState, localToIso, isoToLocal, byCategory, parseEmojiPack } = await import('../src/format.js');
+  expect(parse('#/announcements')).toEqual({ name: 'announcements' });
+  expect(parse('#/emojis')).toEqual({ name: 'emojis' });
+  const now = new Date('2026-12-15T12:00:00Z');
+  expect(announcementState({ published: false }, now)).toBe('下書き');
+  expect(announcementState({ published: true, starts_at: '2026-12-16T00:00:00Z' }, now)).toBe('まだ始まっていません');
+  expect(announcementState({ published: true, ends_at: '2026-12-14T00:00:00Z' }, now)).toBe('終わりました');
+  expect(announcementState({ published: true }, now)).toBe('出ています');
+  expect(localToIso('')).toBeNull();
+  expect(isoToLocal(localToIso('2027-03-04T05:06'))).toBe('2027-03-04T05:06');
+  expect(byCategory([{ shortcode: 'a' }, { shortcode: 'b', category: 'Z' }, { shortcode: 'c', category: 'A' }]).map((g) => g.category)).toEqual(['A', 'Z', '']);
+  expect(parseEmojiPack('nope')).toBeNull();
+  expect(parseEmojiPack('{"emojis": [{"shortcode": "x"}]}')).toEqual([{ shortcode: 'x' }]);
+  expect(parseEmojiPack('[1]')).toBeNull();
+});
