@@ -240,11 +240,13 @@ defmodule SukhiFedi.Matrix.ClientKeysTest do
 
     # my master key, signed by my device
     signed_master = sign(alice.master.key, @alice.user_id, alice_phone.seed, "ALICEPHONE")
-    assert {200, %{"failures" => %{}}} = Keys.upload_signatures(@alice, %{@alice.user_id => %{alice.master.pub => signed_master}})
+    assert {200, %{"failures" => none}} = Keys.upload_signatures(@alice, %{@alice.user_id => %{alice.master.pub => signed_master}})
+    assert none == %{}
 
     # bob's master key, signed with my user-signing key: shown to me, not to carol
     signed_bob = sign(bob.master.key, @alice.user_id, alice.user_signing.seed, alice.user_signing.pub)
-    assert {200, %{"failures" => %{}}} = Keys.upload_signatures(@alice, %{@bob.user_id => %{bob.master.pub => signed_bob}})
+    assert {200, %{"failures" => none}} = Keys.upload_signatures(@alice, %{@bob.user_id => %{bob.master.pub => signed_bob}})
+    assert none == %{}
 
     assert {200, %{"master_keys" => %{"@bob:sukhi.social" => for_alice}}} =
              Keys.query(@alice, %{"device_keys" => %{"@bob:sukhi.social" => []}})
@@ -282,8 +284,8 @@ defmodule SukhiFedi.Matrix.ClientKeysTest do
     assert %{"errcode" => "M_NOT_FOUND"} = failures[@alice.user_id]["NOSUCHDEVICE"]
     assert %{"errcode" => "M_INVALID_SIGNATURE"} = failures[@bob.user_id][bob.master.pub]
 
-    assert {200, %{"failures" => %{@alice.user_id => %{"ALICEPHONE" => %{"errcode" => "M_INVALID_SIGNATURE"}}}}} =
-             Keys.upload_signatures(@alice, %{@alice.user_id => %{"ALICEPHONE" => changed}})
+    assert {200, %{"failures" => failures}} = Keys.upload_signatures(@alice, %{@alice.user_id => %{"ALICEPHONE" => changed}})
+    assert %{"errcode" => "M_INVALID_SIGNATURE"} = failures[@alice.user_id]["ALICEPHONE"]
   end
 
   # ── to-device ───────────────────────────────────────────────────────────
