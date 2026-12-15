@@ -80,19 +80,27 @@ defmodule SukhiFedi.Notes.Create do
   (WebFinger + shadow upsert on a remote miss), and the note federates
   via `sns.outbox.dm.created`. Returns `{:error, :dm_no_recipients}`
   when no mention resolves.
-  """
-  @spec create_status(Account.t() | String.t(), map()) ::
-          {:ok, Note.t()} | {:error, atom() | {:validation, map()}}
-  def create_status(%Account{id: aid}, params), do: create_status(aid, params)
 
-  def create_status(account_id, params) when is_uuid(account_id) do
+  `opts`:
+
+    * `:note_id` — the id the new note takes, made beforehand by a caller that
+      has to make the same note again after a crash (`ScheduledStatuses.PublishWorker`).
+      Never from the client's params, which anyone can write.
+  """
+  @spec create_status(Account.t() | String.t(), map(), keyword()) ::
+          {:ok, Note.t()} | {:error, atom() | {:validation, map()}}
+  def create_status(account, params, opts \\ [])
+
+  def create_status(%Account{id: aid}, params, opts), do: create_status(aid, params, opts)
+
+  def create_status(account_id, params, opts) when is_uuid(account_id) do
     # 題の長さを見るのは、書く口のここ一か所。取り込む側(リモートの
     # Article)には掛けない ── よその題が長いからと、その投稿ごと
     # 落とすわけにはいかない。
     if title_too_long?(params[:title] || params["title"]) do
       {:error, {:validation, %{title: ["is too long (maximum is #{@title_max} characters)"]}}}
     else
-      insert_status(account_id, params)
+      insert_status(account_id, params, opts[:note_id])
     end
   end
 
@@ -117,19 +125,19 @@ defmodule SukhiFedi.Notes.Create do
 
   # FEP-1b12: 投稿先のグループ(`audience`)を、書き込みの前に一度だけ決める。
   # 決まらなければ(入っていない・公開でない・モデレーターだけ…)ここで断る。
-  defp insert_status(account_id, params) do
+  defp insert_status(account_id, params, note_id) do
     visibility = normalize_visibility(params[:visibility] || params["visibility"] || "public")
 
     case resolve_post_audience(account_id, params, visibility) do
       {:ok, audience, audience_cc?} ->
-        insert_status(account_id, params, visibility, audience, audience_cc?)
+        insert_status(account_id, params, visibility, audience, audience_cc?, note_id)
 
       {:error, _} = err ->
         err
     end
   end
 
-  defp insert_status(account_id, params, visibility, audience, audience_cc?) do
+  defp insert_status(account_id, params, visibility, audience, audience_cc?, note_id) do
     # deco 発の「連合に出さない」指定。notes.visibility は変えず
     # (公開のまま local API/timeline から普通に読める)、出前だけを
     # 止める。投稿にも保存する ── payload にだけ載せていたころは、
@@ -144,7 +152,7 @@ defmodule SukhiFedi.Notes.Create do
     as_article? = truthy?(params[:as_article] || params["as_article"])
 
     if visibility == "direct" do
-      create_direct_status(account_id, params)
+      create_direct_status(account_id, params, note_id)
     else
       content = params[:status] || params["status"] || ""
 
@@ -185,7 +193,12 @@ defmodule SukhiFedi.Notes.Create do
         |> resolve_in_reply_to(params)
         |> resolve_quote(params)
         |> maybe_extract_emojis()
-        |> put_local_identity()
+        |> put_local_identity(note_id)
+
+      # 返信なら、その配達先は親の書いた人。配達側が親の URL から推測
+      # しなくて済むように、ここで名指す(Misskey の `/notes/<id>` や
+      # Pleroma の `/objects/<uuid>` は、URL に書いた人が出てこない)。
+      reply_author_id = reply_author_id(attrs[:in_reply_to_ap_id])
 
       media_ids = list_media_ids(params)
       media = attachment_descriptors(media_ids, account_id)
@@ -217,6 +230,7 @@ defmodule SukhiFedi.Notes.Create do
             media: media,
             quote_of_ap_id: n.quote_of_ap_id,
             in_reply_to_ap_id: n.in_reply_to_ap_id,
+            in_reply_to_author_id: reply_author_id,
             emojis: n.emojis || [],
             local_only: local_only?,
             mention_actor_uris: mention_actor_uris,
@@ -430,7 +444,7 @@ defmodule SukhiFedi.Notes.Create do
   # for a reply) so the federated `context` threads on the other side and
   # the DM shows up in everyone's `/api/v1/conversations`. Hashtags and
   # polls are skipped — a DM is private and point-to-point.
-  defp create_direct_status(account_id, params) do
+  defp create_direct_status(account_id, params, note_id) do
     content = params[:status] || params["status"] || ""
 
     with {:ok, _sender} <- SukhiFedi.Accounts.get_account(account_id),
@@ -447,7 +461,7 @@ defmodule SukhiFedi.Notes.Create do
         }
         |> resolve_in_reply_to(params)
         |> maybe_extract_emojis()
-        |> put_local_identity()
+        |> put_local_identity(note_id)
 
       # A new thread is named by its first note's own AP id; a reply keeps its parent's.
       cid = reply_parent_conversation(params) || base_attrs[:ap_id]
@@ -813,6 +827,17 @@ defmodule SukhiFedi.Notes.Create do
 
   defp resolve_in_reply_to_ap_id(_), do: nil
 
+  # The account that wrote the note this one answers, or nil (no parent, or
+  # one we hold no copy of).
+  defp reply_author_id(ap_id) when is_binary(ap_id) do
+    case Repo.get_by(Note, ap_id: ap_id) do
+      %Note{account_id: id} -> id
+      nil -> nil
+    end
+  end
+
+  defp reply_author_id(_), do: nil
+
   # `quote_id` / `quoted_status_id` → `quote_of_ap_id`. A Mastodon
   # client quoting a note is the caller for the outbound 引用ノート
   # plumbing. On any resolution miss we drop the quote rather than
@@ -915,10 +940,10 @@ defmodule SukhiFedi.Notes.Create do
   end
 
   # A note written here gets its id and AP id before it is written (`Ids.new_local/1`).
-  defp put_local_identity(attrs) do
+  defp put_local_identity(attrs, note_id \\ nil) do
     account_id = attrs[:account_id] || attrs["account_id"]
 
-    case Ids.new_local(account_id) do
+    case Ids.new_local(account_id, note_id) do
       nil -> attrs
       identity -> Map.merge(attrs, keyed_like(attrs, identity))
     end

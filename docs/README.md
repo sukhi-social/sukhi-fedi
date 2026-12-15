@@ -67,6 +67,7 @@ Start at [`DEVELOPING.md`](DEVELOPING.md), then [`ARCHITECTURE.md`](ARCHITECTURE
 | Which doors face the internet | [`web-surface.md`](web-surface.md) |
 | Writing an admin route (`/api/admin/*`, used by gov) | [`ADMIN_API.md`](ADMIN_API.md) |
 | Plan: one door for admin screens, gov.sukhi.social | [`GOV_PLAN.ja.md`](GOV_PLAN.ja.md) (ja) |
+| Where old premises still shape the code, and the smallest step out of each | [`FORCED_EXTENSIONS.ja.md`](FORCED_EXTENSIONS.ja.md) (ja) |
 | What a press, key and back gesture do, per OS | [`UX_CONTRACT.md`](UX_CONTRACT.md) |
 | How sukhi sounds in English, and why | [`ENGLISH_VOICE.md`](ENGLISH_VOICE.md) |
 | The HTML / CSS subset we use | [`CSS_SUBSET.md`](CSS_SUBSET.md) (ja) |
@@ -96,6 +97,7 @@ Start at [`DEVELOPING.md`](DEVELOPING.md), then [`ARCHITECTURE.md`](ARCHITECTURE
 | A server shell, `sukhi` | [`SERVER_SHELL.md`](SERVER_SHELL.md) (ja) |
 | Writing federation intake as a reducer | [`FEDERATION_REDUCER.md`](FEDERATION_REDUCER.md) (ja) |
 | Pulling everything you follow in bulk | [`PULL_FEDERATION_BULK.md`](PULL_FEDERATION_BULK.md) (ja) |
+| A light Matrix server inside sukhi (tacchaka's goals, with Polyjuice) | [`MATRIX_TACCHAKA_PLAN.ja.md`](MATRIX_TACCHAKA_PLAN.ja.md) (ja) |
 | The Misskey API | [`MISSKEY_API.md`](MISSKEY_API.md) |
 | Not started / waiting on a decision | [`../TODO.md`](../TODO.md) / [`../OPEN_QUESTIONS.md`](../OPEN_QUESTIONS.md) (ja) |
 

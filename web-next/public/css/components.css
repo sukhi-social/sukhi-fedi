@@ -2045,3 +2045,16 @@
     vertical-align: middle;
   }
 
+
+/* マルチアカウント: メニューの中の、控えの人 */
+  .nav-menu-avatar {
+    width: 1.15em;
+    height: 1.15em;
+    border-radius: 999px;
+    object-fit: cover;
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 0.7em;
+  }

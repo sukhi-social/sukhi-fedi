@@ -73,7 +73,7 @@ test('お片づけ: 件数を見ても、何も消えない。実行の頁には
   assert.match(page, /action="\/settings\/cleanup\/execute"/);
   assert.match(page, /<input type="hidden" name="days" value="365"/);
   assert.match(page, /name="reauth_code"/);
-  assert.match(page, /formaction="\/settings\/cleanup\/reauth"/);
+  assert.match(page, /formaction="\/settings\/cleanup\/reauth(\?as=[^"]*)?"/);
   assert.equal((await log()).filter((l) => l.startsWith('cleanup/execute')).length, 0);
 });
 
