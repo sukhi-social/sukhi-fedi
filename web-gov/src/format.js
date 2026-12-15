@@ -50,6 +50,7 @@ export function parse(hash) {
   if (ac) return { name: 'account', id: decodeURIComponent(ac[1]) };
   const c = h.match(/^\/connect(?:\/(blocks|bubble|relays|map))?$/);
   if (c) return { name: 'connect', tab: c[1] ?? 'blocks' };
+  if (h === '/invites') return { name: 'invites' };
   const r = h.match(/^\/reports\/([^/]+)$/);
   if (r) return { name: 'report', id: decodeURIComponent(r[1]) };
   return { name: 'public' };
@@ -145,3 +146,17 @@ export const reachText = (r) => REACH[r] ?? r;
 // リレーの返事。
 const RELAY = { pending: '返事待ち', accepted: '受け入れられました', rejected: '断られました' };
 export const relayText = (s) => RELAY[s] ?? s;
+
+// 招待コード。リンクは、本体のサーバー(api_base)の /invite/:code。
+export const inviteLink = (apiBase, code, origin = globalThis.location?.origin ?? '') =>
+  `${apiBase || origin}/invite/${encodeURIComponent(code)}`;
+
+const INVITE = { open: '使えます', used_up: '使い切りました', expired: '期限切れ' };
+export const inviteState = (s) => INVITE[s] ?? s;
+
+// 「あと何日」の日付(input type=date の値)を、その日の終わり(手元の時刻)の ISO に。
+export function endOfDay(date) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date ?? '')) return null;
+  const [y, m, d] = date.split('-').map(Number);
+  return new Date(y, m - 1, d, 23, 59, 59).toISOString();
+}

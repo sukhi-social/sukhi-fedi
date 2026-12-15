@@ -14,6 +14,7 @@
   import Accounts from './Accounts.svelte';
   import Account from './Account.svelte';
   import Connect from './Connect.svelte';
+  import Invites from './Invites.svelte';
 
   let hash = $state(location.hash);
   let auth = $state(token.get());
@@ -66,6 +67,7 @@
       <a href="#/applications" aria-current={route.name === 'list' || route.name === 'read' ? 'page' : undefined}>
         申し込み {#if count !== null}<span class="count">{count}</span>{/if}
       </a>
+      <a href="#/invites" aria-current={route.name === 'invites' ? 'page' : undefined}>招待コード</a>
       <span class="label">見守る</span>
       <a href="#/reports" aria-current={route.name === 'reports' || route.name === 'report' ? 'page' : undefined}>通報</a>
       <a href="#/accounts" aria-current={route.name === 'accounts' || route.name === 'account' ? 'page' : undefined}>利用者</a>
@@ -84,6 +86,8 @@
       <Reports status={route.status} onexpired={() => close('ログインが、切れました。もう一度、ひらいてください。')} />
     {:else if route.name === 'report'}
       <Report id={route.id} onexpired={() => close('ログインが、切れました。もう一度、ひらいてください。')} />
+    {:else if route.name === 'invites'}
+      <Invites onexpired={() => close('ログインが、切れました。もう一度、ひらいてください。')} />
     {:else if route.name === 'connect'}
       <Connect tab={route.tab} onexpired={() => close('ログインが、切れました。もう一度、ひらいてください。')} />
     {:else if route.name === 'accounts'}

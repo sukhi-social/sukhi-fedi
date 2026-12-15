@@ -255,3 +255,12 @@ test('つながる: api のパス', async () => {
     ['DELETE', '/api/admin/relays/r1']
   ]);
 });
+
+test('招待コード: hash、リンク、期限の日付', async () => {
+  const { inviteLink, endOfDay } = await import('../src/format.js');
+  expect(parse('#/invites')).toEqual({ name: 'invites' });
+  expect(inviteLink('https://sukhi.social', 'ab c')).toBe('https://sukhi.social/invite/ab%20c');
+  expect(inviteLink('', 'x', 'https://here.example')).toBe('https://here.example/invite/x');
+  expect(endOfDay('')).toBeNull();
+  expect(endOfDay('2027-01-02')).toBe(new Date(2027, 0, 2, 23, 59, 59).toISOString());
+});
