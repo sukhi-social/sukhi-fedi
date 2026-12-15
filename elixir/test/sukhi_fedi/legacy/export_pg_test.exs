@@ -53,8 +53,8 @@ defmodule SukhiFedi.Legacy.ExportPgTest do
     assert ExportPg.column_sql("d", "date") =~ "719528"
     assert ExportPg.column_sql("b", "bytea") =~ "encode(\"b\", 'base64')"
     assert ExportPg.column_sql("j", "jsonb") == ~s("j"::text)
-    assert ExportPg.column_sql("a", "_jsonb") == ~s(to_json("a")::text)
-    assert ExportPg.column_sql("a", "_text") == ~s(to_json("a")::text)
+    assert ExportPg.column_sql("a", "_jsonb") == ~s|to_json("a")::text|
+    assert ExportPg.column_sql("a", "_text") == ~s|to_json("a")::text|
     assert ExportPg.column_sql("n", "numeric") == ~s("n"::text)
     assert ExportPg.column_sql(~s(we"ird), "text") == ~s("we""ird")
   end
