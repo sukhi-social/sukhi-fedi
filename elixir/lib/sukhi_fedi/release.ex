@@ -261,8 +261,9 @@ defmodule SukhiFedi.Release do
   end
 
   @doc """
-  Move the rows of the old Datalevin store into this version (`SukhiFedi.Legacy.Import`).
-  `rows_path` is the `rows.edn` that `sukhi-export` wrote from a cold copy. Only into an empty
+  Move the rows of an old store into this version (`SukhiFedi.Legacy.Import`).
+  `rows_path` is the `rows.edn` that `sukhi-export` wrote from a cold copy (e3eef55), or that
+  `export_legacy_pg/3` wrote from a 0.4 server's PostgreSQL store (a6253f7). Only into an empty
   store and an empty `accounts` table, whose tables are already migrated (a boot does it, or
   `SukhiFedi.AccountRepo.Migrate`). Prints and returns the report.
 
@@ -275,9 +276,9 @@ defmodule SukhiFedi.Release do
   written, so starting over loses nothing:
 
     1. stop the gateway;
-    2. move `$DATALEVIN_DIR/ecto_hosi` away;
-    3. in PostgreSQL: `TRUNCATE accounts, legacy_ids CASCADE`;
-    4. run the import again. If it names a table that still holds rows, truncate that one too.
+    2. `reset_legacy_import/1`: it moves `$DATALEVIN_DIR/ecto_hosi` away and empties the
+       PostgreSQL tables the import writes;
+    3. run the import again.
 
   It has finished when it prints its report and exits 0; the report's `written` counts per table
   are what to set beside the export's manifest.
@@ -290,6 +291,70 @@ defmodule SukhiFedi.Release do
         do: IO.puts("#{table}: #{inspect(counts)}")
 
     report
+  end
+
+  @doc """
+  Write a 0.4 server's PostgreSQL store (a6253f7) as `rows.edn` and its manifest, for
+  `import_legacy/1`. Only reads the old database. See `SukhiFedi.Legacy.ExportPg` and
+  docs/OPS_MIGRATE_FROM_0_4.ja.md.
+
+      bin/combined eval 'SukhiFedi.Release.export_legacy_pg(System.fetch_env!("OLD_DATABASE_URL"), "/import/rows.edn")'
+      bin/combined eval 'SukhiFedi.Release.export_legacy_pg(System.fetch_env!("OLD_DATABASE_URL"), "/import/rows.edn", dry_run: true)'
+  """
+  def export_legacy_pg(conn, out, opts \\ []) when is_binary(out) do
+    load_app()
+    manifest = SukhiFedi.Legacy.ExportPg.run(conn, out, opts)
+
+    for {table, n} <- Enum.sort(manifest["rows"]), n > 0 do
+      note =
+        case manifest["skipped"][table] do
+          nil -> ""
+          why -> " (left out: #{why})"
+        end
+
+      IO.puts("#{table}: #{n}#{note}")
+    end
+
+    IO.puts("pending: #{inspect(manifest["pending"])}")
+    unless opts[:dry_run], do: IO.puts("wrote #{out}, sha256 #{manifest["sha256"]}")
+    manifest
+  end
+
+  @reset_words "erase the new server's data"
+
+  @doc """
+  Undo a legacy import that stopped partway, so it can run again: the store's directory
+  (`$DATALEVIN_DIR/ecto_hosi`) is moved aside, not deleted, and the PostgreSQL tables the import
+  writes are emptied. Only this version's data is touched; the old server's database and the
+  export are only ever read. Refuses inside the running app, and without the words:
+
+      bin/combined eval 'SukhiFedi.Release.reset_legacy_import("#{@reset_words}")'
+  """
+  def reset_legacy_import(confirm) do
+    unless confirm == @reset_words,
+      do: raise(ArgumentError, ~s(pass "#{@reset_words}" to confirm))
+
+    if Process.whereis(SukhiFedi.Repo),
+      do: raise("the gateway is running here: stop it, then run this with eval")
+
+    load_app()
+    dir = Path.join(SukhiFedi.Store.Config.current().dir, "ecto_hosi")
+
+    if File.exists?(dir) do
+      aside = "#{dir}.before-reset-#{System.os_time(:second)}"
+      File.rename!(dir, aside)
+      IO.puts("moved #{dir} to #{aside}")
+    end
+
+    tables = SukhiFedi.Legacy.Import.pg_tables_written()
+
+    {:ok, _, _} =
+      Ecto.Migrator.with_repo(SukhiFedi.AccountRepo, fn repo ->
+        repo.query!("TRUNCATE #{Enum.join(tables, ", ")} CASCADE")
+      end)
+
+    IO.puts("emptied #{Enum.join(tables, ", ")} (and what points at them)")
+    :ok
   end
 
   @doc """

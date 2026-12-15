@@ -1,8 +1,10 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 defmodule SukhiFedi.Legacy.Import do
   @moduledoc """
-  Moves the rows of the old Datalevin store (sukhi-fedi e3eef55, written out by `sukhi-export` as
-  `rows.edn`) into this version: the store's records and PostgreSQL's account rows.
+  Moves the rows of an old store, written out as `rows.edn`, into this version: the store's records
+  and PostgreSQL's account rows. Two old stores write that file: the Datalevin store of e3eef55
+  (`sukhi-export`), and the PostgreSQL store of the 0.4 line, a6253f7
+  (`SukhiFedi.Legacy.ExportPg`). Both name tables and columns as a6253f7's PostgreSQL did.
 
   - Every old row gets a new UUIDv7. Its time is the row's own creation time, so old posts keep
     their place in the timelines; the old id, in the random part, keeps the order of rows made in
@@ -32,7 +34,12 @@ defmodule SukhiFedi.Legacy.Import do
   @moved ~w(accounts custom_emojis media notes note_media note_tags tags polls poll_options
             preview_cards boosts reactions follows notifications markers
             conversation_participants push_subscriptions oauth_apps oauth_access_tokens sessions
-            webauthn_credentials invite_codes invite_code_uses)
+            webauthn_credentials invite_codes invite_code_uses
+            blocks mutes bookmarks pinned_notes account_notes lists list_accounts follow_requests
+            poll_votes follow_invites instance_blocks bubble_instances map_peers
+            monitored_instances relays reports feedback_items quote_authorizations notes_drafts
+            decos deco_notes deco_followers deco_prefs announcements announcement_dismissals
+            admin_audits account_deletions)
 
   @left %{
     "inbound_events" => "the old store stays as the archive",
@@ -42,8 +49,20 @@ defmodule SukhiFedi.Legacy.Import do
     "metric_samples" => "counters",
     "peer_capabilities" => "learnt again",
     "pull_stats" => "counters",
-    "map_peers" => "learnt again",
     "maintenance_runs" => "log",
+    "note_cleanup_ledger" => "log",
+    "nodeinfo_snapshots" => "history, polled again",
+    "pull_log" => "log",
+    "pull_cursors" => "learnt again",
+    "pull_heads" => "learnt again",
+    "pull_hosts" => "learnt again",
+    "pull_peer_stats" => "counters",
+    "pull_peers" => "learnt again",
+    "pull_pending" => "learnt again",
+    "webauthn_challenges" => "lives minutes",
+    # Its Oban job stays in the old queue: published or cancelled before the switch
+    # (docs/OPS_MIGRATE_FROM_0_4.ja.md).
+    "scheduled_statuses" => "published or cancelled before the switch",
     "oban_jobs" => "the queue is in PostgreSQL",
     "email_codes" => "lives minutes",
     "oauth_authorization_codes" => "lives minutes"
@@ -98,6 +117,16 @@ defmodule SukhiFedi.Legacy.Import do
     |> markers()
     |> participants()
     |> push_subscriptions()
+    |> marks()
+    |> lists()
+    |> asks()
+    |> servers()
+    |> relays()
+    |> moderation()
+    |> quote_authorizations()
+    |> drafts()
+    |> decos()
+    |> dismissals()
     |> pg_tables()
     |> legacy_ids()
     |> close_accounts()
@@ -170,12 +199,14 @@ defmodule SukhiFedi.Legacy.Import do
   # The new id of every old row that gets one, by {table, old id}.
   defp ids(rows) do
     polls = Map.new(rows["polls"] || [], &{&1["id"], &1["created_at"]})
+    decos = Map.new(rows["decos"] || [], &{&1["id"], &1["created_at"]})
 
-    for {table, list} <- rows, table not in ~w(note_media note_tags tags), row <- list,
-        into: %{} do
+    for {table, list} <- rows, table not in ~w(note_media note_tags tags list_accounts),
+        row <- list, into: %{} do
       at =
-        row["created_at"] || row["inserted_at"] || row["used_at"] ||
+        row["created_at"] || row["inserted_at"] || row["used_at"] || row["requested_at"] ||
           (table == "poll_options" && polls[row["poll_id"]]) ||
+          (table == "deco_prefs" && (row["seen_at"] || decos[row["deco_id"]])) ||
           raise("#{table} #{row["id"]} has no creation time")
 
       {{table, row["id"]}, uuid(at, row["id"])}
@@ -251,7 +282,24 @@ defmodule SukhiFedi.Legacy.Import do
     "preview_cards" => [:note_id],
     "notifications" => [:account_id, :from_account_id, :kind, :note_id],
     "conversation_participants" => [:conversation_ap_id, :account_id],
-    "push_subscriptions" => [:endpoint]
+    "push_subscriptions" => [:endpoint],
+    "blocks" => [:account_id, :target_id],
+    "mutes" => [:account_id, :target_id],
+    "bookmarks" => [:account_id, :note_id],
+    "pinned_notes" => [:account_id, :note_id],
+    "account_notes" => [:account_id, :target_id],
+    "list_accounts" => [:list_id, :account_id],
+    "follow_requests" => [:followee_id, :follower_id],
+    "poll_votes" => [:account_id, :poll_id, :option_id],
+    "follow_invites" => [:code],
+    "relays" => [:actor_uri],
+    "quote_authorizations" => [:note_id, :interacting_object_uri],
+    "notes_drafts" => [:account_id],
+    "decos" => [:slug],
+    "deco_notes" => [:note_id],
+    "deco_followers" => [:deco_id, :follower_id],
+    "deco_prefs" => [:account_id, :deco_id],
+    "announcement_dismissals" => [:announcement_id, :account_id]
   }
 
   # Store records, in batches. `changesets` is a list of `{:ok, changeset} | {:skip, reason}`.
@@ -679,6 +727,327 @@ defmodule SukhiFedi.Legacy.Import do
     end)
   end
 
+  ## The rest of a 0.4 server: marks, lists, asks, servers, moderation, boards
+
+  # The new id of a record an old row points at, only if that record was written (or the one it
+  # was merged into). A store reference to a record that is not there would be refused.
+  defp ref(_ctx, _table, nil), do: nil
+
+  defp ref(ctx, table, old) do
+    with uuid when is_binary(uuid) <- id(ctx, table, old),
+         uuid = Map.get(ctx.replaced, uuid, uuid),
+         true <- MapSet.member?(ctx.written, uuid) do
+      uuid
+    else
+      _ -> nil
+    end
+  end
+
+  # `refs`: field => how to find it in the old row.
+  #   {:must, column, table} — the record `column` points at in `table`; the row is left out
+  #                            without it
+  #   {:may, column, table}  — the same, nil when it is not there
+  #   {:pg, column, table}   — the new id of a row of a PostgreSQL table (`@pg`)
+  #   {:actor, column}       — the name record of the actor URI in `column`
+  #   {:author, column}      — the author of the note `column` points at
+  defp resolve(ctx, row, refs) do
+    Enum.reduce_while(refs, {:ok, %{}}, fn {field, how}, {:ok, acc} ->
+      case resolve_one(ctx, row, how) do
+        {:skip, why} -> {:halt, {:skip, why}}
+        value -> {:cont, {:ok, Map.put(acc, field, value)}}
+      end
+    end)
+  end
+
+  defp resolve_one(ctx, row, {:must, column, table}) do
+    case ref(ctx, table, row[column]) do
+      nil -> {:skip, :"no_#{singular(table)}"}
+      uuid -> uuid
+    end
+  end
+
+  defp resolve_one(ctx, row, {:may, column, table}), do: ref(ctx, table, row[column])
+
+  # a PostgreSQL row's new id: those tables are written whole
+  defp resolve_one(ctx, row, {:pg, column, table}) do
+    case id(ctx, table, row[column]) do
+      nil -> {:skip, :"no_#{singular(table)}"}
+      uuid -> uuid
+    end
+  end
+
+  defp resolve_one(ctx, row, {:actor, column}) do
+    case ctx.actor_by_uri[row[column]] do
+      nil -> {:skip, :actor_unknown}
+      uuid -> uuid
+    end
+  end
+
+  defp resolve_one(ctx, row, {:author, column}) do
+    case of_note(ctx, row[column]) do
+      {:ok, _note, owner} -> owner
+      skip -> skip
+    end
+  end
+
+  defp singular("accounts"), do: :account
+  defp singular("notes"), do: :note
+  defp singular(table), do: String.trim_trailing(table, "s")
+
+  # A table whose rows become records one for one: the old row's columns by name, its references
+  # found again, its id the new one.
+  defp moved(ctx, table, schema, refs, extra \\ fn _ -> %{} end) do
+    {ctx, list} = read(ctx, table)
+    skip = [:id, :type, :registered_at | Map.keys(refs)]
+
+    store(ctx, table, for r <- list do
+      with {:ok, found} <- resolve(ctx, r, refs) do
+        attrs =
+          r
+          |> plain(schema, skip)
+          |> Map.merge(found)
+          |> Map.merge(extra.(r))
+          |> Map.put(:id, id(ctx, table, r["id"]))
+
+        {:ok, record(schema, attrs)}
+      end
+    end)
+  end
+
+  defp marks(ctx) do
+    ctx
+    |> moved("blocks", Views.Block, %{
+      account_id: {:must, "account_id", "accounts"},
+      target_id: {:must, "target_id", "accounts"}
+    })
+    |> moved("mutes", Views.Mute, %{
+      account_id: {:must, "account_id", "accounts"},
+      target_id: {:must, "target_id", "accounts"}
+    })
+    |> moved("bookmarks", Views.Bookmark, %{
+      account_id: {:must, "account_id", "accounts"},
+      note_id: {:must, "note_id", "notes"}
+    })
+    |> moved("pinned_notes", Views.Pin, %{
+      account_id: {:must, "account_id", "accounts"},
+      note_id: {:must, "note_id", "notes"}
+    })
+    |> moved("account_notes", Views.AccountNote, %{
+      account_id: {:must, "author_account_id", "accounts"},
+      target_id: {:must, "target_account_id", "accounts"}
+    })
+  end
+
+  # A list's members had no id and no time of their own: each becomes a record of the list's owner.
+  defp lists(ctx) do
+    ctx = moved(ctx, "lists", Views.List, %{account_id: {:must, "account_id", "accounts"}})
+    owner = Map.new(ctx.rows["lists"] || [], &{&1["id"], ref(ctx, "accounts", &1["account_id"])})
+
+    moved(
+      ctx,
+      "list_accounts",
+      Views.ListMember,
+      %{list_id: {:must, "list_id", "lists"}, account_id: {:must, "account_id", "accounts"}},
+      &%{owner_id: owner[&1["list_id"]]}
+    )
+  end
+
+  defp asks(ctx) do
+    ctx
+    |> moved("follow_requests", Views.FollowRequest, %{
+      follower_id: {:actor, "follower_uri"},
+      followee_id: {:must, "followee_id", "accounts"}
+    })
+    |> moved("poll_votes", Views.PollVote, %{
+      account_id: {:must, "account_id", "accounts"},
+      poll_id: {:must, "poll_id", "polls"},
+      option_id: {:must, "option_id", "poll_options"}
+    })
+    |> moved("follow_invites", Views.FollowInvite, %{account_id: {:must, "account_id", "accounts"}})
+  end
+
+  # Four old tables said four things about another server; this version keeps them on one record
+  # per domain. The oldest row's id is the record's; the others' old ids name it.
+  @server_tables ~w(instance_blocks bubble_instances map_peers monitored_instances)
+
+  defp servers(ctx) do
+    {ctx, rows} =
+      Enum.reduce(@server_tables, {ctx, []}, fn table, {ctx, acc} ->
+        {ctx, list} = read(ctx, table)
+        {ctx, acc ++ Enum.map(list, &{table, &1})}
+      end)
+
+    groups = Enum.group_by(rows, fn {_, r} -> String.downcase(r["domain"]) end)
+
+    {results, gone} =
+      Enum.reduce(groups, {[], []}, fn {domain, group}, {results, gone} ->
+        [keep | rest] = Enum.map(group, fn {t, r} -> id(ctx, t, r["id"]) end) |> Enum.sort()
+
+        attrs =
+          Enum.reduce(group, %{id: keep, domain: domain}, fn {t, r}, acc ->
+            # the first table that says a thing says it
+            Map.merge(server_attrs(ctx, t, r), acc)
+          end)
+
+        {[{:ok, record(Views.Server, attrs)} | results], Enum.map(rest, &{&1, keep}) ++ gone}
+      end)
+
+    ctx
+    |> store("servers", results)
+    |> Map.update!(:replaced, &Map.merge(&1, Map.new(gone)))
+    |> Map.update!(:stored, &MapSet.union(&1, MapSet.new(@server_tables)))
+  end
+
+  defp server_attrs(ctx, "instance_blocks", r) do
+    compact(%{
+      block_severity: r["severity"],
+      block_reason: r["reason"],
+      decided_by_id: ref(ctx, "accounts", r["created_by_id"])
+    })
+  end
+
+  defp server_attrs(ctx, "bubble_instances", r),
+    do: compact(%{bubble: true, decided_by_id: ref(ctx, "accounts", r["created_by_id"])})
+
+  defp server_attrs(ctx, "map_peers", r),
+    do: compact(%{on_map: true, decided_by_id: ref(ctx, "accounts", r["created_by_id"])})
+
+  defp server_attrs(ctx, "monitored_instances", r) do
+    r
+    |> plain(Views.Server, [:id, :type, :registered_at, :domain, :version])
+    |> Map.merge(%{version: r["last_version"], watcher_id: ref(ctx, "accounts", r["actor_id"])})
+    |> compact()
+  end
+
+  defp compact(map), do: for({k, v} <- map, v != nil, into: %{}, do: {k, v})
+
+  defp relays(ctx),
+    do: moved(ctx, "relays", Views.Relay, %{decided_by_id: {:may, "created_by_id", "accounts"}})
+
+  defp moderation(ctx) do
+    ctx
+    |> moved("reports", Views.Report, %{
+      account_id: {:may, "account_id", "accounts"},
+      target_id: {:must, "target_id", "accounts"},
+      note_id: {:may, "note_id", "notes"},
+      resolved_by_id: {:may, "resolved_by_id", "accounts"}
+    })
+    |> moved("feedback_items", Views.Feedback, %{
+      account_id: {:may, "account_id", "accounts"},
+      handled_by_id: {:may, "handled_by_id", "accounts"}
+    })
+  end
+
+  defp quote_authorizations(ctx) do
+    moved(ctx, "quote_authorizations", Views.QuoteAuthorization, %{
+      account_id: {:author, "note_id"},
+      note_id: {:must, "note_id", "notes"},
+      requester_id: {:actor, "requester_actor_uri"}
+    })
+  end
+
+  defp drafts(ctx),
+    do: moved(ctx, "notes_drafts", Views.Draft, %{account_id: {:must, "account_id", "accounts"}})
+
+  # A board with a plate (`has_actor`) was its own actor, `{slug}-deco`, with keys on the board's
+  # row. This version keeps such an actor as an `accounts` row (Group) and a name record; the keys
+  # and the address stay the same, so the fediverse's follows of the board still reach it.
+  defp decos(ctx) do
+    {ctx, plates} = plates(ctx)
+
+    ctx =
+      moved(
+        ctx,
+        "decos",
+        Views.Deco,
+        %{
+          created_by_id: {:may, "created_by_id", "accounts"},
+          topic_by_id: {:may, "topic_by_id", "accounts"}
+        },
+        &compact(%{actor_id: plates[&1["id"]]})
+      )
+
+    ctx
+    |> moved("deco_notes", Views.DecoNote, %{
+      account_id: {:author, "note_id"},
+      deco_id: {:must, "deco_id", "decos"},
+      note_id: {:must, "note_id", "notes"}
+    })
+    |> moved("deco_followers", Views.DecoFollower, %{
+      follower_id: {:actor, "follower_uri"},
+      deco_id: {:must, "deco_id", "decos"}
+    })
+    |> moved("deco_prefs", Views.DecoPref, %{
+      account_id: {:must, "account_id", "accounts"},
+      deco_id: {:must, "deco_id", "decos"}
+    })
+  end
+
+  # The plates' accounts and name records. Returns them by the old board id.
+  defp plates(ctx) do
+    taken = MapSet.new(for {id, u} <- ctx.username, local?(ctx, id), do: String.downcase(u))
+
+    rows =
+      for d <- ctx.rows["decos"] || [], d["has_actor"], d["slug"] do
+        %{
+          id: uuid(d["created_at"], d["id"]),
+          username: SukhiFedi.AP.GroupJson.deco_username(d["slug"]),
+          display_name: d["name"],
+          summary: d["description"] || "",
+          actor_type: "Group",
+          created_at: at(d["created_at"]),
+          public_key_pem: d["public_key_pem"],
+          public_key_jwk: value(:map, d["public_key_jwk"]),
+          private_key_jwk: value(:map, d["private_key_jwk"]),
+          ed25519_private_key_jwk: value(:map, d["ed25519_private_key_jwk"]),
+          ed25519_public_multibase: d["ed25519_public_multibase"],
+          old: d["id"]
+        }
+        |> compact()
+      end
+
+    # an account of the old server that already had the plate's name keeps it
+    {rows, clash} = Enum.split_with(rows, &(not MapSet.member?(taken, String.downcase(&1.username))))
+    ctx = if clash == [], do: ctx, else: count(ctx, "decos", {:left, :plate_name_taken}, length(clash))
+
+    rows
+    |> Enum.map(&Map.delete(&1, :old))
+    |> Enum.chunk_every(@batch)
+    |> Enum.each(&AccountRepo.insert_all(Schema.Account, &1))
+
+    names =
+      for p <- rows do
+        {:ok,
+         Views.Actor
+         |> struct()
+         |> Views.Actor.changeset(%{
+           id: p.id,
+           ap_id: SukhiFedi.AP.GroupJson.actor_uri(String.trim_trailing(p.username, "-deco")),
+           username: p.username,
+           kind: "Group"
+         })}
+      end
+
+    ctx =
+      ctx
+      |> count("decos", :plates, length(rows))
+      |> store("actors", names)
+
+    {ctx, Map.new(rows, &{&1.old, &1.id})}
+  end
+
+  defp dismissals(ctx) do
+    moved(
+      ctx,
+      "announcement_dismissals",
+      Views.AnnouncementDismissal,
+      %{
+        account_id: {:must, "account_id", "accounts"},
+        announcement_id: {:pg, "announcement_id", "announcements"}
+      }
+    )
+  end
+
   ## PostgreSQL: signing in and invites
 
   # field => the old table its id points into
@@ -690,8 +1059,15 @@ defmodule SukhiFedi.Legacy.Import do
     {"webauthn_credentials", Schema.WebauthnCredential, %{account_id: "accounts"}},
     {"invite_codes", Schema.InviteCode, %{issued_by_id: "accounts", on_behalf_of_id: "accounts"}},
     {"invite_code_uses", Schema.InviteCodeUse,
-     %{invite_code_id: "invite_codes", account_id: "accounts"}}
+     %{invite_code_id: "invite_codes", account_id: "accounts"}},
+    {"announcements", Schema.Announcement, %{}},
+    {"admin_audits", Schema.AdminAudit,
+     %{admin_account_id: "accounts", target_account_id: "accounts"}},
+    {"account_deletions", Schema.AccountDeletion, %{account_id: "accounts"}}
   ]
+
+  @doc "The PostgreSQL tables an import writes: what a reset empties (`Release.reset_legacy_import/1`)."
+  def pg_tables_written, do: ["accounts", "legacy_ids" | Enum.map(@pg, &elem(&1, 0))]
 
   # The PostgreSQL tables the import writes besides `accounts` (`@pg`, `legacy_ids`) must be empty
   # too: an alias row from an earlier try would stop the import after it had written the rest.
