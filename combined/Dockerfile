@@ -25,6 +25,19 @@ COPY --from=libhosi-ref /ref /ref
 COPY elixir/rel/build-libhosi-alpine.sh /build-libhosi-alpine.sh
 RUN apk add --no-cache bash && bash /build-libhosi-alpine.sh /ref /opt/libhosi /opt/khana-rkt
 
+# ── sara rules (the :matrix addon) ─────────────────────────────────────────
+# The Matrix room rules written in sara, compiled from the C sara2c made
+# (sara/matrix/runtime/gen/serve.c, in the repository: no OCaml here). The
+# runtime's own test runs first, on the musl the release runs on, so an image
+# never carries a binary that answers wrong. MATRIX_SARA_BIN (below) points at
+# it; it runs only where the matrix addon is on (config/runtime.exs).
+# (elixir/Dockerfile has the same stage.)
+FROM elixir:1.20-alpine AS sara-matrix
+RUN apk add --no-cache build-base
+COPY sara/matrix/runtime /sara/runtime
+RUN sh /sara/runtime/test.sh \
+ && install -D -m 0755 /sara/runtime/_build/matrix-stateres /opt/sukhi/bin/matrix-stateres
+
 # ── Elixir release build ──────────────────────────────────────────────────
 FROM elixir:1.20-alpine AS deps
 
@@ -179,6 +192,10 @@ COPY --from=libhosi /opt/libhosi /opt/libhosi
 # from the store's log on the first open).
 COPY --from=libhosi /opt/khana-rkt /opt/khana-rkt
 ENV HOSI_RACKET=/opt/khana-rkt
+COPY --from=sara-matrix /opt/sukhi/bin/matrix-stateres /opt/sukhi/bin/matrix-stateres
+# Asked as a shadow of polyjuice_util's rules when the matrix addon is on;
+# MATRIX_SARA_BIN= (empty) turns the shadow off.
+ENV MATRIX_SARA_BIN=/opt/sukhi/bin/matrix-stateres
 COPY --from=build /repo/combined/_build/prod/rel/combined ./
 COPY combined/rel/entrypoint.sh /app/entrypoint.sh
 RUN chmod +x /app/entrypoint.sh

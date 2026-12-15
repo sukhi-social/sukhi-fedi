@@ -1,0 +1,49 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# sara/matrix: the rules of the :matrix addon, written in sara and compiled to C
+# by sara2c (docs/MATRIX_POLYJUICE_PLAN.ja.md §3.3). The generated C is in the
+# repository (sara/matrix/runtime/gen/serve.c), so this job needs only a C23
+# compiler: it builds the runtime from that C and checks its answers.
+# Whether the C is still what the sara sources give is checked by
+# sara/matrix/runtime/check-gen.sh, which needs sara2c (OCaml); it is not run here.
+name: sara
+
+on:
+  pull_request:
+    paths:
+      - "sara/**"
+      - "elixir/Dockerfile"
+      - "combined/Dockerfile"
+      - ".github/workflows/sara.yml"
+  push:
+    branches:
+      - main
+    paths:
+      - "sara/**"
+      - ".github/workflows/sara.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sara-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  matrix-runtime:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: sh sara/matrix/runtime/test.sh
+
+  # The same runtime as the images build it: on Alpine (musl), in the
+  # Dockerfiles' own stage, which runs test.sh before keeping the binary.
+  matrix-runtime-image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build --target sara-matrix -f elixir/Dockerfile .
+      - run: docker build --target sara-matrix -f combined/Dockerfile .

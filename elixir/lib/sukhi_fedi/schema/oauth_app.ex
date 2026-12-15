@@ -13,6 +13,8 @@ defmodule SukhiFedi.Schema.OauthApp do
     field(:redirect_uri, :string)
     field(:scopes, :string, default: "read")
     field(:website, :string)
+    # No secret: proves itself with PKCE (SukhiFedi.OAuth.authenticate_client/2).
+    field(:public_client, :boolean, default: false)
     belongs_to(:owner_account, SukhiFedi.Schema.Account)
 
     has_many(:access_tokens, SukhiFedi.Schema.OauthAccessToken, foreign_key: :app_id)
@@ -22,7 +24,7 @@ defmodule SukhiFedi.Schema.OauthApp do
   end
 
   @required [:client_id, :client_secret_hash, :name, :redirect_uri, :scopes]
-  @optional [:website, :owner_account_id]
+  @optional [:website, :owner_account_id, :public_client]
 
   def changeset(app, attrs) do
     app

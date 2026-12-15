@@ -56,7 +56,22 @@ defmodule SukhiFedi.Views.ActivityPub do
     "feedback",
     "inbound-event",
     "outbound-event",
-    "tombstone"
+    "tombstone",
+    "matrix-room",
+    "matrix-event",
+    "matrix-state",
+    "matrix-account-data",
+    "matrix-device-keys",
+    "matrix-one-time-key",
+    "matrix-fallback-key",
+    "matrix-cross-signing-key",
+    "matrix-key-signature",
+    "matrix-to-device",
+    "matrix-receipt",
+    "matrix-device",
+    "matrix-alias",
+    "matrix-public-room",
+    "matrix-approval"
   ]
 
   attribute(:type, :keyword, values: @types, record_type: true)

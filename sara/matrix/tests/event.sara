@@ -1,0 +1,11 @@
+(* 出力: main = (<1, 2, 3> | <1, 2, 3> | <1, 3> | <3> | <(("a" | "") | "Y")> | <(("m.a" | "") | "3"), (("m.a" | "z") | "2"), (("m.b" | "") | "1")>) *)
+(* SPDX-License-Identifier: AGPL-3.0-or-later *)
+use matrix.event;
+
+intBefore : Int => Int => u'() +| d'();
+intBefore b := _ -> a |-> { (a < b)? -> () -> inU ; else -> () -> inD };
+
+main := ( <3, 1, 2> -> sortWith intBefore
+        | <1, 2> -> unionWith <2, 3> | <1, 2, 3> -> without <2> | <1, 2, 3> -> within <3, 4>
+        | <(("a" | "") | "X")> -> setSlot ("a" | "") "Y"
+        | <(("m.b" | "") | "1"), (("m.a" | "z") | "2"), (("m.a" | "") | "3")> -> tidy );

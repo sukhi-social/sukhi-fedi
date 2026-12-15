@@ -1,0 +1,3 @@
+# gen/serve.c を作った sara2c の版。gen.sh / check-gen.sh はこのコミットの checkout で走らせる。
+cotta=4573a279762ebb5f617a0c793d9b50c0e50a8606
+saralib-std=4753ddff8bd9531151928d81b118c435efad7450

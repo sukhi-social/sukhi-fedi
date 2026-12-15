@@ -215,6 +215,20 @@ test('PKCE: 問いの challenge は、同意の form を通って、そのまま
   assert.doesNotMatch(plain, /code_challenge/);
 });
 
+test('Matrix のクライアント: response_mode は同意の form を通って api へ。権限は、端末の名前ごとではなく、ことばで', async () => {
+  const ch = 'B'.repeat(43);
+  const q = ask({ code_challenge: ch, code_challenge_method: 'S256', response_mode: 'fragment', scope: 'urn:matrix:client:api:* urn:matrix:client:device:ABCDEFGHIJ' });
+  const page = await (await get(`/oauth/authorize?${q}`, 'session_token=tok_1')).text();
+  assert.match(page, /name="response_mode" value="fragment"/);
+  assert.match(page, /Matrix のチャット/);
+  assert.match(page, /Matrix の端末/);
+  assert.doesNotMatch(page, /用意していません/);
+
+  const res = await post('/oauth/authorize', { client_id: 'app', redirect_uri: 'cx-test://done', scope: 'urn:matrix:client:api:*', state: 's1', code_challenge: ch, code_challenge_method: 'S256', response_mode: 'fragment' }, 'session_token=tok_1');
+  assert.equal(res.status, 303);
+  assert.match(await lastLog(), / mode=fragment/);
+});
+
 test('「いいよ」を押すまでに、入っていたのが切れたら、入りなおしへ', async () => {
   const res = await post('/oauth/authorize', { client_id: 'app', redirect_uri: 'cx-test://done', scope: 'read', state: 's1' });
   assert.equal(res.status, 303);

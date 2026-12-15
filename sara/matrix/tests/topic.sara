@@ -1,0 +1,18 @@
+(* 出力: main = (<(("m.room.create" | "") | "CREATE"), (("m.room.join_rules" | "") | "IJR"), (("m.room.member" | "@alice") | "IMA"), (("m.room.member" | "@bob") | "IMB"), (("m.room.member" | "@charlie") | "IMC"), (("m.room.member" | "@zara") | "IMZ"), (("m.room.power_levels" | "") | "PA2"), (("m.room.topic" | "") | "T4")> | <("PB" | "力が足りない"), ("T3" | "力が足りない")>) *)
+(* SPDX-License-Identifier: AGPL-3.0-or-later *)
+(* 片方の枝で alice が bob の力を 0 にし(PA2)、もう片方で bob が力を戻して話題を変えた(PB、T3)。
+   PB と T3 は落ち、話題は mainline の後ろにある T4 になる(Synapse の test_topic) *)
+use matrix.event;
+use matrix.auth;
+use matrix.build;
+use matrix.stateres;
+
+t1 := 8 -> topic "T1" "@alice" <"CREATE", "IMA", "IPOWER">;
+pa1 := 9 -> power "PA1" "@alice" <("@alice" | 100), ("@bob" | 50)> <"CREATE", "IMA", "IPOWER">;
+t2 := 10 -> topic "T2" "@alice" <"CREATE", "IMA", "PA1">;
+pa2 := 11 -> power "PA2" "@alice" <("@alice" | 100), ("@bob" | 0)> <"CREATE", "IMA", "PA1">;
+pb := 12 -> power "PB" "@bob" <("@alice" | 100), ("@bob" | 50)> <"CREATE", "IMB", "PA1">;
+t3 := 13 -> topic "T3" "@bob" <"CREATE", "IMB", "PB">;
+t4 := 14 -> topic "T4" "@alice" <"CREATE", "IMA", "PA2">;
+
+main := <<t1, pa1, t2, pa2, t4> -> withEvents, <t1, pa1, pb, t3> -> withEvents> -> resolve (initialEvents ++ <t1, pa1, t2, pa2, pb, t3, t4>) tryAuthorize;

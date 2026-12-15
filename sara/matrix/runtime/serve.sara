@@ -1,0 +1,5 @@
+(* SPDX-License-Identifier: AGPL-3.0-or-later *)
+(* stdio で状態解決を受ける。runtime/build.sh が sara2c で C にして、runtime/pn_io.h をつなぐ *)
+use matrix.wire;
+
+main := respond;

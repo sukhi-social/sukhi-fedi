@@ -58,7 +58,11 @@ defmodule SukhiApi.Capabilities.OAuth do
     redirect_uri = params["redirect_uri"] || ""
     scope = params["scope"] || "read"
     state = params["state"] || ""
-    pkce = Map.take(params, ["code_challenge", "code_challenge_method"])
+    # What rides along with the code besides the redirect: PKCE, and where in
+    # the redirect the answer goes (`response_mode`, RFC 6749 / OAuth 2.0
+    # Multiple Response Type Encoding Practices: `query`, or `fragment` for
+    # a client that reads it in the browser — Matrix clients may ask either).
+    asked = Map.take(params, ["code_challenge", "code_challenge_method", "response_mode"])
     response_type = params["response_type"] || "code"
     choose = params["choose"]
     headers = req[:headers] || []
@@ -74,6 +78,9 @@ defmodule SukhiApi.Capabilities.OAuth do
 
       is_nil(client_id) or client_id == "" ->
         error(400, "invalid_request", "missing client_id")
+
+      asked["response_mode"] not in [nil, "query", "fragment"] ->
+        error(400, "invalid_request", "response_mode must be query or fragment")
 
       is_binary(choose) ->
         # 「このアカウントで続ける」を選んだ直後。選んだ方を主に並べ替えた
@@ -96,7 +103,7 @@ defmodule SukhiApi.Capabilities.OAuth do
                   redirect_uri,
                   scope,
                   state,
-                  pkce,
+                  asked,
                   session_set_cookie_headers(new_primary, new_extras)
                 )
 
@@ -113,7 +120,7 @@ defmodule SukhiApi.Capabilities.OAuth do
             decision(%{decision: "login"})
 
           [%{account: account}] ->
-            authorize_with_session(account, client_id, redirect_uri, scope, state, pkce)
+            authorize_with_session(account, client_id, redirect_uri, scope, state, asked)
 
           # 2 個以上サインインしてるときだけ、consent の手前に一枚
           # 「どのアカウントで続ける?」を挟む。1個しか無い人には今まで
@@ -144,7 +151,7 @@ defmodule SukhiApi.Capabilities.OAuth do
   # ときは従来どおり consent。`extra_headers` はピッカーで選んだ直後
   # だけ乗る、並べ替えた Set-Cookie(このリクエストの応答が最初にそれを
   # 運ぶ唯一の機会)。
-  defp authorize_with_session(account, client_id, redirect_uri, scope, state, pkce, extra_headers \\ []) do
+  defp authorize_with_session(account, client_id, redirect_uri, scope, state, asked, extra_headers \\ []) do
     case GatewayRpc.run(@gateway, :find_app_by_client_id, [client_id]) do
       {:ok, app} ->
         cond do
@@ -157,7 +164,7 @@ defmodule SukhiApi.Capabilities.OAuth do
             )
 
           first_party?(redirect_uri) ->
-            mint_and_redirect(app, account, redirect_uri, scope, state, pkce, extra_headers)
+            mint_and_redirect(app, account, redirect_uri, scope, state, asked, extra_headers)
 
           true ->
             decision(
@@ -179,14 +186,14 @@ defmodule SukhiApi.Capabilities.OAuth do
     end
   end
 
-  defp mint_and_redirect(app, account, redirect_uri, scope, state, pkce, extra_headers) do
+  defp mint_and_redirect(app, account, redirect_uri, scope, state, asked, extra_headers) do
     case GatewayRpc.run(@gateway, :create_authorization_code, [
            app,
            account,
-           Map.merge(pkce, %{redirect_uri: redirect_uri, scopes: scope, state: state})
+           Map.merge(asked, %{redirect_uri: redirect_uri, scopes: scope, state: state})
          ]) do
       {:ok, %{code: code, state: returned_state}} ->
-        redirect(redirect_uri, [code: code, state: returned_state], extra_headers)
+        redirect(redirect_uri, [code: code, state: returned_state], asked["response_mode"], extra_headers)
 
       {:error, :invalid_request} ->
         error(400, "invalid_request", "code_challenge must be S256 with a 43-character value")
@@ -246,28 +253,31 @@ defmodule SukhiApi.Capabilities.OAuth do
     redirect_uri = body["redirect_uri"] || ""
     scope = body["scope"] || "read"
     state = body["state"]
-    pkce = Map.take(body, ["code_challenge", "code_challenge_method"])
+    asked = Map.take(body, ["code_challenge", "code_challenge_method", "response_mode"])
     token_candidates = session_tokens_from_cookies(req[:headers] || [])
 
     cond do
       is_nil(client_id) or client_id == "" ->
         error(400, "invalid_request", "missing client_id")
 
+      asked["response_mode"] not in [nil, "query", "fragment"] ->
+        error(400, "invalid_request", "response_mode must be query or fragment")
+
       true ->
-        do_approve(client_id, redirect_uri, scope, state, pkce, token_candidates)
+        do_approve(client_id, redirect_uri, scope, state, asked, token_candidates)
     end
   end
 
-  defp do_approve(client_id, redirect_uri, scope, state, pkce, token_candidates) do
+  defp do_approve(client_id, redirect_uri, scope, state, asked, token_candidates) do
     with {:ok, account} <- resolve_session_any(token_candidates),
          {:ok, app} <- GatewayRpc.run(@gateway, :find_app_by_client_id, [client_id]),
          {:ok, %{code: code, state: returned_state}} <-
            GatewayRpc.run(@gateway, :create_authorization_code, [
              app,
              account,
-             Map.merge(pkce, %{redirect_uri: redirect_uri, scopes: scope, state: state})
+             Map.merge(asked, %{redirect_uri: redirect_uri, scopes: scope, state: state})
            ]) do
-      redirect(redirect_uri, code: code, state: returned_state)
+      redirect(redirect_uri, [code: code, state: returned_state], asked["response_mode"])
     else
       {:error, :no_session} ->
         error(401, "unauthorized", "log in first to authorize this app")
@@ -535,13 +545,23 @@ defmodule SukhiApi.Capabilities.OAuth do
      }}
   end
 
-  defp redirect(base, params, extra_headers \\ []) do
+  # The answer goes in the query, or in the fragment when the client asked
+  # for that. A redirect_uri that already has a query keeps it: the code is
+  # added after it.
+  defp redirect(base, params, response_mode, extra_headers \\ []) do
     qs =
       params
       |> Enum.reject(fn {_, v} -> is_nil(v) or v == "" end)
       |> URI.encode_query()
 
-    location = if qs == "", do: base, else: "#{base}?#{qs}"
+    location =
+      cond do
+        qs == "" -> base
+        response_mode == "fragment" -> "#{base}##{qs}"
+        String.contains?(base, "?") -> "#{base}&#{qs}"
+        true -> "#{base}?#{qs}"
+      end
+
     decision(%{decision: "redirect", location: location}, extra_headers)
   end
 

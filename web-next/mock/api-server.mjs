@@ -179,6 +179,14 @@ export async function startApiServer({ port = Number(process.env.PORT ?? 4000), 
     pending_email: null,
     totp_enabled: false,
     passkeys: [{ id: 1, nickname: 'ノート PC', created_at: '2026-09-01T00:00:00Z', last_used_at: '2026-10-28T06:00:00Z' }],
+    // Matrix のアプリの端末(アドオンの頁 /settings/matrix)。作りなおしの許しは、10 分。
+    matrix: {
+      devices: [
+        { device_id: 'PHONEABCDE', display_name: 'Element', last_seen_ts: Date.now() },
+        { device_id: 'LAPTOPABCD', display_name: 'Element Desktop', last_seen_ts: Date.parse('2026-10-20T10:00:00Z') }
+      ],
+      reset_until: null
+    },
     sessions: [
       { id: 1, ip: '203.0.113.x', user_agent: 'Mozilla/5.0 (X11; Linux x86_64; rv:130.0) Gecko/20100101 Firefox/130.0', created_at: '2026-10-01T00:00:00Z', last_seen_at: new Date().toISOString(), current: true },
       { id: 2, ip: '198.51.100.x', user_agent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1', created_at: '2026-09-15T00:00:00Z', last_seen_at: '2026-10-20T10:00:00Z', current: false }
@@ -258,6 +266,24 @@ export async function startApiServer({ port = Number(process.env.PORT ?? 4000), 
         if (!this.reauthOk(b)) return [403, { error: 'reauth' }];
         this.sessions = this.sessions.filter((x) => x.id !== Number(m[1]));
         return [200, { ok: true }];
+      }
+      if (method === 'GET' && path === '/settings/matrix/state') {
+        return [200, { user_id: '@kuro:sukhi.test', devices: this.matrix.devices, reset_until: this.matrix.reset_until }];
+      }
+      m = path.match(/^\/settings\/matrix\/devices\/([^/]+)\/sign_out$/);
+      if (m) {
+        if (!this.reauthOk(b)) return [403, { error: 'reauth' }];
+        const id = decodeURIComponent(m[1]);
+        if (!this.matrix.devices.some((d) => d.device_id === id)) return [404, { error: 'not_found' }];
+        this.matrix.devices = this.matrix.devices.filter((d) => d.device_id !== id);
+        requestLog.push(`matrix/sign_out ${id}`);
+        return [200, { ok: true }];
+      }
+      if (path === '/settings/matrix/reset') {
+        if (!this.reauthOk(b)) return [403, { error: 'reauth' }];
+        this.matrix.reset_until = Date.now() + 600000;
+        requestLog.push('matrix/reset');
+        return [200, { reset_until: this.matrix.reset_until }];
       }
       if (path === '/settings/password') {
         if (b.new_password !== b.confirm_password) return [422, { error: 'mismatch' }];
@@ -584,7 +610,7 @@ export async function startApiServer({ port = Number(process.env.PORT ?? 4000), 
       };
       const cookie = String(req.headers.cookie ?? '');
       const ask = method === 'GET' ? Object.fromEntries(new URL(req.url ?? '/', 'http://localhost').searchParams) : (json ?? {});
-      requestLog.push(`oauth ${method} client=${ask.client_id ?? ''} choose=${ask.choose ?? ''} cookie=[${cookie}] bearer=${req.headers.authorization ? 'yes' : 'no'}${ask.code_challenge ? ` pkce=${ask.code_challenge}/${ask.code_challenge_method ?? ''}` : ''}`);
+      requestLog.push(`oauth ${method} client=${ask.client_id ?? ''} choose=${ask.choose ?? ''} cookie=[${cookie}] bearer=${req.headers.authorization ? 'yes' : 'no'}${ask.code_challenge ? ` pkce=${ask.code_challenge}/${ask.code_challenge_method ?? ''}` : ''}${ask.response_mode ? ` mode=${ask.response_mode}` : ''}`);
       const signedIn = cookie.split(';').some((c) => c.trim().startsWith('session_token='));
       if (!signedIn) return method === 'POST' ? say(401, { error: 'unauthorized', error_description: 'log in first to authorize this app' }) : say(200, { decision: 'login' });
       if (ask.client_id === 'ghost') return say(404, { error: 'invalid_client', error_description: 'unknown client_id' });

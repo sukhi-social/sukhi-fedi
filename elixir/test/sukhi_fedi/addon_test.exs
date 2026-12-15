@@ -67,6 +67,15 @@ defmodule SukhiFedi.AddonTest do
     assert SukhiFedi.Addons.NodeinfoMonitor.id() == :nodeinfo_monitor
   end
 
+  test "nodeinfo_monitor stays off under :all until instance.json turns it on" do
+    Code.ensure_loaded(SukhiFedi.Addons.NodeinfoMonitor)
+    Application.put_env(:sukhi_fedi, :nodeinfo_monitor_configured, false)
+    Application.put_env(:sukhi_fedi, :enabled_addons, :all)
+    Application.put_env(:sukhi_fedi, :disabled_addons, [])
+
+    refute SukhiFedi.Addons.NodeinfoMonitor in Registry.all()
+  end
+
   defp restore(key, nil), do: Application.delete_env(:sukhi_fedi, key)
   defp restore(key, value), do: Application.put_env(:sukhi_fedi, key, value)
 

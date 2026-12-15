@@ -21,12 +21,20 @@ defmodule SukhiFedi.Addon.Registry do
   # noticed: in a release the set is fixed at boot.
   @cache {__MODULE__, :all}
 
+  # Addons that run only when /etc/sukhi/instance.json turns them on
+  # (`"addons": {"<id>": true}`), on top of ENABLED_ADDONS — so `all` does not
+  # switch them on. Each reaches past this server in a way an operator should
+  # choose: nodeinfo_monitor polls other servers; matrix answers /_matrix and
+  # mints ids under a server name that can never change afterwards.
+  # runtime.exs sets each flag from instance.json.
+  @opt_in [nodeinfo_monitor: :nodeinfo_monitor_configured, matrix: :matrix_configured]
+
   @spec all() :: [module()]
   def all do
     key = {
       Application.get_env(:sukhi_fedi, :enabled_addons, :all),
       Application.get_env(:sukhi_fedi, :disabled_addons, []),
-      Application.get_env(:sukhi_fedi, :nodeinfo_monitor_configured, false)
+      for({_id, flag} <- @opt_in, do: Application.get_env(:sukhi_fedi, flag, false))
     }
 
     case :persistent_term.get(@cache, nil) do
@@ -110,10 +118,13 @@ defmodule SukhiFedi.Addon.Registry do
         list when is_list(list) -> Enum.filter(mods, &(&1.id() in list))
       end
 
-    if Application.get_env(:sukhi_fedi, :nodeinfo_monitor_configured, false) do
-      enabled
-    else
-      Enum.reject(enabled, &(&1.id() == :nodeinfo_monitor))
+    Enum.filter(enabled, &opted_in?/1)
+  end
+
+  defp opted_in?(mod) do
+    case Keyword.fetch(@opt_in, mod.id()) do
+      {:ok, flag} -> Application.get_env(:sukhi_fedi, flag, false) == true
+      :error -> true
     end
   end
 

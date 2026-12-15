@@ -1,0 +1,42 @@
+(* 出力: main = ((Up "IPOWER" | <("PB" | "送り手が部屋にいない")>) | (Up "PB" | <>) | (Up "PB" | <>) | <"IPOWER", "P1", "P2">) *)
+(* SPDX-License-Identifier: AGPL-3.0-or-later *)
+(* 状態解決 v2.1(room version 12、MSC4297)。
+   bob は力を書きかえた(PB)あと、べつの枝で部屋を出た(LB)。LB は両方の枝にあり、食い違わない。
+   v2 は、食い違わない状態(bob は出ている)から規則に照らしはじめるので、PB を落とす(状態が巻きもどる)。
+   v2.1 は空の状態からはじめ、PB を PB 自身の auth_events で確かめるので、PB が残る。
+   最後の行は、食い違う IPOWER と P2 のあいだの道にある P1 が、conflicted state subgraph に入ること *)
+use matrix.event;
+use matrix.auth;
+use matrix.build;
+use matrix.stateres;
+
+room : Ev*;
+room := <
+  1 -> createIn "12" <> "CREATE" "@alice",
+  2 -> member "IMA" "@alice" "@alice" "join" <"CREATE"> -> after <"CREATE">,
+  3 -> power "IPOWER" "@alice" <("@bob" | 50)> <"IMA">,
+  4 -> rules "IJR" "@alice" "public" <"IMA", "IPOWER">,
+  5 -> member "IMB" "@bob" "@bob" "join" <"IJR", "IPOWER">,
+  6 -> member "IMZ" "@zara" "@zara" "join" <"IJR", "IPOWER">
+>;
+
+pb := 7 -> power "PB" "@bob" <("@bob" | 50), ("@zara" | 10)> <"IMB", "IPOWER">;
+lb := 8 -> member "LB" "@bob" "@bob" "leave" <"IMB", "IPOWER">;
+
+store : Ev*;
+store := room ++ <pb, lb>;
+
+forks : StateMap*;
+forks := <room ++ <pb, lb> -> map entryOf, room ++ <lb> -> map entryOf>;
+
+(* 解いた power_levels と、落ちたもの *)
+brief : Outcome => (u'Str +| d'() | (Str | Str)*);
+brief := _ -> o |-> (o.1 -> lookup ("m.room.power_levels" | "")? | o.2);
+
+p1 := 9 -> power "P1" "@alice" <("@bob" | 60)> <"IMA", "IPOWER">;
+p2 := 10 -> power "P2" "@alice" <("@bob" | 70)> <"IMA", "P1">;
+
+main := ( forks -> resolveAs (() -> Algo.V2) store tryAuthorize -> brief
+        | forks -> resolveAs (() -> Algo.V21) store tryAuthorize -> brief
+        | forks -> resolve store tryAuthorize -> brief
+        | <"P2", "IPOWER"> -> subgraph (store ++ <p1, p2> -> ctxOf) -> setOf -> keys );

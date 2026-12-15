@@ -403,6 +403,109 @@ defmodule SukhiFedi.Integration.OAuthTest do
     end
   end
 
+  describe "a public client (no secret: a Matrix client registering itself)" do
+    @redirect "io.element.app:/callback"
+    @verifier String.duplicate("z9Y8x7W6v5", 5)
+    @api "urn:matrix:client:api:*"
+    @device "urn:matrix:client:device:ABCDEFGHIJ"
+
+    defp public_app do
+      OAuth.register_public_app(%{name: "Element", redirect_uris: [@redirect], scopes: @api, website: "https://element.io"})
+    end
+
+    defp s256(v), do: :crypto.hash(:sha256, v) |> Base.url_encode64(padding: false)
+
+    defp code!(app, account, scopes) do
+      {:ok, %{code: code}} =
+        OAuth.create_authorization_code(app, account, %{
+          redirect_uri: @redirect,
+          scopes: scopes,
+          code_challenge: s256(@verifier),
+          code_challenge_method: "S256"
+        })
+
+      code
+    end
+
+    defp exchange(app, code) do
+      OAuth.exchange_code_for_token(%{
+        "client_id" => app.client_id,
+        "code" => code,
+        "redirect_uri" => @redirect,
+        "code_verifier" => @verifier
+      })
+    end
+
+    test "is registered with no secret handed out, and marked public" do
+      assert {:ok, app} = public_app()
+      assert app.public_client
+      assert SukhiFedi.AccountRepo.get!(OauthApp, app.id).public_client
+    end
+
+    test "cannot get a code without a PKCE challenge" do
+      {:ok, app} = public_app()
+
+      assert {:error, :invalid_request} =
+               OAuth.create_authorization_code(app, create_account!("u_pub0"), %{redirect_uri: @redirect, scopes: @api})
+    end
+
+    test "names its own device in the scope; the token carries it" do
+      {:ok, app} = public_app()
+      account = create_account!("u_pub1")
+
+      assert {:ok, %{access_token: t}} = exchange(app, code!(app, account, "#{@api} #{@device}"))
+      assert {:ok, %{scopes: scopes}} = OAuth.verify_bearer(t)
+      assert @api in scopes and @device in scopes
+    end
+
+    test "a device id that is too short or not unreserved characters is refused" do
+      {:ok, app} = public_app()
+      account = create_account!("u_pub2")
+
+      for bad <- ["urn:matrix:client:device:short", "urn:matrix:client:device:has space!x", "urn:matrix:client:device:*"] do
+        assert {:error, :invalid_scope} =
+                 OAuth.create_authorization_code(app, account, %{
+                   redirect_uri: @redirect,
+                   scopes: "#{@api} #{bad}",
+                   code_challenge: s256(@verifier),
+                   code_challenge_method: "S256"
+                 })
+      end
+    end
+
+    test "an app without the Matrix API scope cannot name a device" do
+      {:ok, %{app: app}} = register("NoMatrix", @redirect, "read")
+
+      assert {:error, :invalid_scope} =
+               OAuth.create_authorization_code(app, create_account!("u_pub3"), %{redirect_uri: @redirect, scopes: @device})
+    end
+
+    test "refreshes and revokes with its client_id alone; a secret sent anyway is refused" do
+      {:ok, app} = public_app()
+      {:ok, t1} = exchange(app, code!(app, create_account!("u_pub4"), "#{@api} #{@device}"))
+
+      assert {:error, :invalid_client} =
+               OAuth.refresh_token_grant(%{"client_id" => app.client_id, "client_secret" => "guess", "refresh_token" => t1.refresh_token})
+
+      assert {:ok, t2} = OAuth.refresh_token_grant(%{"client_id" => app.client_id, "refresh_token" => t1.refresh_token})
+      assert {:error, :revoked} = OAuth.verify_bearer(t1.access_token)
+
+      :ok = OAuth.revoke_token(%{"client_id" => app.client_id, "token" => t2.access_token})
+      assert {:error, :revoked} = OAuth.verify_bearer(t2.access_token)
+    end
+
+    test "a confidential app still needs its secret to refresh" do
+      {:ok, %{app: app, client_secret: secret}} = register("Conf", @redirect, "read")
+      account = create_account!("u_conf")
+      {:ok, %{code: code}} = OAuth.create_authorization_code(app, account, %{redirect_uri: @redirect, scopes: "read"})
+
+      {:ok, t1} =
+        OAuth.exchange_code_for_token(%{"client_id" => app.client_id, "client_secret" => secret, "code" => code, "redirect_uri" => @redirect})
+
+      assert {:error, :invalid_client} = OAuth.refresh_token_grant(%{"client_id" => app.client_id, "refresh_token" => t1.refresh_token})
+    end
+  end
+
   defp register(name, redirect \\ "urn:ietf:wg:oauth:2.0:oob", scopes \\ "read") do
     OAuth.register_app(%{
       "client_name" => name,

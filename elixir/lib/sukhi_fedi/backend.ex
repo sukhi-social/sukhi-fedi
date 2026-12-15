@@ -17,6 +17,11 @@ defmodule SukhiFedi.Backend do
       :linkify_scanner   SukhiFedi.Linkify.Scanner           …Scanner.Elixir
       :preview_meta      SukhiFedi.PreviewCards.Meta         …Meta.Elixir
       :markdown          SukhiFedi.Markdown.Renderer         …Renderer.Elixir
+      :matrix_rules      SukhiFedi.Matrix.Rules              …Rules.Polyjuice
+
+  `:matrix_rules` is the one seam that is not pure computation in every
+  implementation: `Matrix.Rules.Sara` asks a resident process. It is here for
+  the same switch — primary and shadow — not to become a NIF.
 
   ## Switching, and trying one out first
 
@@ -42,10 +47,11 @@ defmodule SukhiFedi.Backend do
     html_sanitizer: SukhiFedi.HTML.Sanitizer.Elixir,
     linkify_scanner: SukhiFedi.Linkify.Scanner.Elixir,
     preview_meta: SukhiFedi.PreviewCards.Meta.Elixir,
-    markdown: SukhiFedi.Markdown.Renderer.Elixir
+    markdown: SukhiFedi.Markdown.Renderer.Elixir,
+    matrix_rules: SukhiFedi.Matrix.Rules.Polyjuice
   }
 
-  @type seam :: :html_sanitizer | :linkify_scanner | :preview_meta | :markdown
+  @type seam :: :html_sanitizer | :linkify_scanner | :preview_meta | :markdown | :matrix_rules
 
   @doc "The implementation answering `seam`."
   @spec impl(seam()) :: module()
@@ -91,6 +97,8 @@ defmodule SukhiFedi.Backend do
     _kind, _reason -> :ok
   end
 
+  # An atom is a verdict (`:allowed`, `:rejected`), never content: show it.
+  defp size(term) when is_atom(term), do: inspect(term)
   defp size(term) when is_binary(term), do: "#{byte_size(term)}B"
   defp size(term), do: "#{:erlang.external_size(term)}B"
 end

@@ -64,6 +64,11 @@ defmodule SukhiFedi.Web.WebSurfaceTest do
     "post /settings/passkeys/:id/delete",
     "get /settings/sessions",
     "post /settings/sessions/:id/revoke",
+    # the Matrix account page's calls: the same cookie and re-proof as the
+    # ones above, and 404 while the addon is off
+    "get /settings/matrix/state",
+    "post /settings/matrix/devices/:device_id/sign_out",
+    "post /settings/matrix/reset",
 
     # ── Self-cleanup (archive own old posts; cookie-gated, reauth on execute)
     "post /settings/cleanup/preview",
@@ -162,7 +167,11 @@ defmodule SukhiFedi.Web.WebSurfaceTest do
     "match /api/v1/*_",
     "match /api/admin/*_",
     "match /api/v2/*_",
-    "match /oauth/*_"
+    "match /oauth/*_",
+
+    # ── Matrix (the :matrix addon; 404 unless instance.json turns it on)
+    "match /_matrix/*_",
+    "get /.well-known/matrix/*_"
   ]
 
   # Must not answer a stranger. Each one says why, and how it is held shut.

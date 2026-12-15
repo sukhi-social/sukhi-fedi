@@ -3,7 +3,7 @@ defmodule SukhiFedi.RpcGateTest do
   use ExUnit.Case, async: true
 
   alias SukhiFedi.RpcGate
-  alias SukhiFedi.Schema.{Account, OauthApp}
+  alias SukhiFedi.Schema.{Account, MatrixServerKey, OauthApp}
 
   # Any schema that carries a key, not only Account.
   defmodule Holder do
@@ -35,7 +35,9 @@ defmodule SukhiFedi.RpcGateTest do
   end
 
   defp assert_blank(%Account{} = a) do
-    for field <- RpcGate.secret_fields(), do: assert(Map.fetch!(a, field) == nil, "#{field} leaked")
+    for field <- RpcGate.secret_fields(),
+        field in Account.__schema__(:fields),
+        do: assert(Map.fetch!(a, field) == nil, "#{field} leaked")
   end
 
   describe "scrub/1" do
@@ -99,7 +101,7 @@ defmodule SukhiFedi.RpcGateTest do
     # One list, two doors: a field added to `secret_fields/0` that a schema
     # carries must be redacted there too.
     test "every gated secret a schema carries is redact: true" do
-      for schema <- [Account],
+      for schema <- [Account, MatrixServerKey],
           field <- RpcGate.secret_fields(),
           field in schema.__schema__(:fields) do
         assert field in schema.__schema__(:redact_fields),

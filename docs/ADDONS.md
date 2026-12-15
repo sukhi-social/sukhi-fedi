@@ -24,6 +24,15 @@ Discovery: `SukhiFedi.Addon.Registry` scans compiled modules for the
 `@sukhi_fedi_addon` persistent attribute and filters by
 `ENABLED_ADDONS` / `DISABLE_ADDONS` env vars.
 
+A few addons are **opt-in**: they run only when `/etc/sukhi/instance.json`
+says `"addons": {"<id>": true}`, so `ENABLED_ADDONS=all` alone does not start
+them. The list is `@opt_in` in `SukhiFedi.Addon.Registry`:
+
+| id                  | why it waits for the operator                                   |
+| ------------------- | --------------------------------------------------------------- |
+| `:nodeinfo_monitor` | polls other servers on a schedule                               |
+| `:matrix`           | answers `/_matrix` and `/.well-known/matrix/*`; the server name is `DOMAIN`, and the ids it mints carry it for good (docs/MATRIX_POLYJUICE_PLAN.ja.md) |
+
 ### API plugin-node side (`:sukhi_api`)
 
 REST routes live on the plugin node as `SukhiApi.Capability`

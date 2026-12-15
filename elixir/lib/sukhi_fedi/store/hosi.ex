@@ -71,7 +71,22 @@ defmodule SukhiFedi.Store.Hosi do
       SukhiFedi.Views.Server,
       SukhiFedi.Views.Nodeinfo,
       SukhiFedi.Views.Relay,
-      SukhiFedi.Views.Emoji
+      SukhiFedi.Views.Emoji,
+      SukhiFedi.Views.MatrixRoom,
+      SukhiFedi.Views.MatrixEvent,
+      SukhiFedi.Views.MatrixState,
+      SukhiFedi.Views.MatrixAccountData,
+      SukhiFedi.Views.MatrixDeviceKeys,
+      SukhiFedi.Views.MatrixOneTimeKey,
+      SukhiFedi.Views.MatrixFallbackKey,
+      SukhiFedi.Views.MatrixCrossSigningKey,
+      SukhiFedi.Views.MatrixKeySignature,
+      SukhiFedi.Views.MatrixToDevice,
+      SukhiFedi.Views.MatrixReceipt,
+      SukhiFedi.Views.MatrixDevice,
+      SukhiFedi.Views.MatrixAlias,
+      SukhiFedi.Views.MatrixPublicRoom,
+      SukhiFedi.Views.MatrixApproval
     ]
   end
 

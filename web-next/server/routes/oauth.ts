@@ -20,7 +20,7 @@ import { consentPage, CONSENT_CSP, deniedPage, pickPage, problemPage, type Asked
 const API = '/api/v1/sukhi/oauth/authorize';
 // api に渡す問いの名前。これ以外は、渡さない。
 // code_challenge(+method) は PKCE(静的な頁のアプリが、secret なしで入るため)。そのまま、同意の form にも運ぶ。
-const ASKED = ['client_id', 'redirect_uri', 'scope', 'state', 'response_type', 'choose', 'code_challenge', 'code_challenge_method'] as const;
+const ASKED = ['client_id', 'redirect_uri', 'scope', 'state', 'response_type', 'choose', 'code_challenge', 'code_challenge_method', 'response_mode'] as const;
 
 type Decision =
   | { decision: 'login' }
@@ -93,7 +93,7 @@ route('GET', '/oauth/authorize', async (ctx) => {
     }
     case 'consent': {
       const q = (k: string) => asked.get(k) ?? '';
-      const form: Asked = { client_id: q('client_id'), redirect_uri: q('redirect_uri'), scope: q('scope') || 'read', state: q('state'), code_challenge: q('code_challenge'), code_challenge_method: q('code_challenge_method') };
+      const form: Asked = { client_id: q('client_id'), redirect_uri: q('redirect_uri'), scope: q('scope') || 'read', state: q('state'), code_challenge: q('code_challenge'), code_challenge_method: q('code_challenge_method'), response_mode: q('response_mode') };
       return ok(consentPage(ctx, d.app, d.scopes, form, d.account?.username, reloginHref(asked)), 200, { 'content-security-policy': CONSENT_CSP });
     }
     case 'denied':
@@ -107,7 +107,7 @@ route('POST', '/oauth/authorize', async (ctx) => {
   const f = await ctx.form();
   const str = (k: string) => String(f.get(k) ?? '');
   const sent: Record<string, string> = { client_id: str('client_id'), redirect_uri: str('redirect_uri'), scope: str('scope') || 'read', state: str('state') };
-  for (const k of ['code_challenge', 'code_challenge_method']) if (str(k)) sent[k] = str(k);
+  for (const k of ['code_challenge', 'code_challenge_method', 'response_mode']) if (str(k)) sent[k] = str(k);
   const r = await gwBrowser<Decision & Problem>(ctx, 'POST', API, sent);
   if (r.status === 401) {
     // 同意を押すまでのあいだに、入っていたのが切れた。もういちど入って、同じ問いから。
