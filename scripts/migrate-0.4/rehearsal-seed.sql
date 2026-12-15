@@ -7,7 +7,7 @@ BEGIN;
 -- A remote note is inserted without ap_id and given it after: a6253f7's BEFORE INSERT
 -- trigger (notes_remote_id_from_published) would replace the id of a row that has one.
 INSERT INTO accounts (id, username, display_name, summary, is_admin, public_key_pem, public_key_jwk, private_key_jwk, emojis, fields, aliases, birthday, totp_secret, created_at) VALUES (1, 'alice', 'ね "こ"\ 
-	tab 😺', '<p>hi</p>', true, 'PEM-A', '{"kty":"RSA","n":"a"}', '{"kty":"RSA","d":"a"}', ARRAY['{"shortcode":"blob"}'::jsonb], '[{"name":"site","value":"x"}]', ARRAY['https://old.example/users/alice']::text[], '1969-12-31', '\x7333637265'::bytea, '2026-06-01 00:00:00');
+	tab 😺', '<p>hi</p>', true, 'PEM-A', '{"kty":"RSA","n":"a"}', '{"kty":"RSA","d":"a"}', ARRAY['{"shortcode":"blob"}'::jsonb], '[{"name":"site","value":"x"}]', ARRAY['https://old.example/users/alice']::text[], '1969-12-31', '\x733363726574'::bytea, '2026-06-01 00:00:00');
 INSERT INTO accounts (id, username, domain, actor_uri, inbox_url, shared_inbox_url, public_key_pem, public_key_id, created_at) VALUES (2, 'bob', 'remote.example', 'https://remote.example/users/bob', 'https://remote.example/users/bob/inbox', 'https://remote.example/inbox', 'PEM-B', 'https://remote.example/users/bob#main-key', '2026-06-01 00:00:00');
 INSERT INTO accounts (id, username, created_at) VALUES (3, 'dave', '2026-06-01 00:00:00');
 INSERT INTO accounts (id, username, deleted_at, created_at) VALUES (4, 'carol', '2026-06-01 00:00:09', '2026-06-01 00:00:00');
