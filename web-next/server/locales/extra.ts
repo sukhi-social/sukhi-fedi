@@ -206,6 +206,10 @@ export const jaExtra = {
   'oauth.scope.adminRead.d': 'このサーバの管理の画面(申し込みなど)を、読みます。管理する人にだけ、渡せます。',
   'oauth.scope.adminWrite': '管理: 書く',
   'oauth.scope.adminWrite.d': '申し込みへの返事など、管理の操作をします。管理する人にだけ、渡せます。',
+  'oauth.scope.matrix': 'Matrix のチャット',
+  'oauth.scope.matrix.d': 'あなたとして、Matrix のルームを読み、書き、入ったり出たりします。',
+  'oauth.scope.matrixDevice': 'Matrix の端末',
+  'oauth.scope.matrixDevice.d': 'このアプリを、あなたの端末のひとつとして覚えます。',
 } as const;
 
 export const koExtra: Record<keyof typeof jaExtra, string> = {
@@ -412,6 +416,10 @@ export const koExtra: Record<keyof typeof jaExtra, string> = {
   'oauth.scope.adminRead.d': '이 서버의 관리 화면(신청 등)을 읽어요. 관리하는 사람만 줄 수 있어요.',
   'oauth.scope.adminWrite': '관리: 쓰기',
   'oauth.scope.adminWrite.d': '신청에 답하는 등 관리 작업을 해요. 관리하는 사람만 줄 수 있어요.',
+  'oauth.scope.matrix': 'Matrix 채팅',
+  'oauth.scope.matrix.d': '당신으로서 Matrix 방을 읽고, 쓰고, 들어가고 나가요.',
+  'oauth.scope.matrixDevice': 'Matrix 기기',
+  'oauth.scope.matrixDevice.d': '이 앱을 당신의 기기 중 하나로 기억해요.',
 };
 
 // English. The voice is described in docs/ENGLISH_VOICE.md: plain, warm, in no hurry.
@@ -619,4 +627,8 @@ export const enExtra: Record<keyof typeof jaExtra, string> = {
   'oauth.scope.adminRead.d': 'Read this server’s admin screens (such as join applications). Only an admin can grant this.',
   'oauth.scope.adminWrite': 'Admin: write',
   'oauth.scope.adminWrite.d': 'Act on them, such as answering join applications. Only an admin can grant this.',
+  'oauth.scope.matrix': 'Matrix chat',
+  'oauth.scope.matrix.d': 'Read and write in Matrix rooms as you, and join or leave them.',
+  'oauth.scope.matrixDevice': 'Matrix device',
+  'oauth.scope.matrixDevice.d': 'Remember this app as one of your devices.',
 };

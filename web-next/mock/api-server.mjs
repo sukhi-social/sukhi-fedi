@@ -524,7 +524,7 @@ export async function startApiServer({ port = Number(process.env.PORT ?? 4000), 
       };
       const cookie = String(req.headers.cookie ?? '');
       const ask = method === 'GET' ? Object.fromEntries(new URL(req.url ?? '/', 'http://localhost').searchParams) : (json ?? {});
-      requestLog.push(`oauth ${method} client=${ask.client_id ?? ''} choose=${ask.choose ?? ''} cookie=[${cookie}] bearer=${req.headers.authorization ? 'yes' : 'no'}${ask.code_challenge ? ` pkce=${ask.code_challenge}/${ask.code_challenge_method ?? ''}` : ''}`);
+      requestLog.push(`oauth ${method} client=${ask.client_id ?? ''} choose=${ask.choose ?? ''} cookie=[${cookie}] bearer=${req.headers.authorization ? 'yes' : 'no'}${ask.code_challenge ? ` pkce=${ask.code_challenge}/${ask.code_challenge_method ?? ''}` : ''}${ask.response_mode ? ` mode=${ask.response_mode}` : ''}`);
       const signedIn = cookie.split(';').some((c) => c.trim().startsWith('session_token='));
       if (!signedIn) return method === 'POST' ? say(401, { error: 'unauthorized', error_description: 'log in first to authorize this app' }) : say(200, { decision: 'login' });
       if (ask.client_id === 'ghost') return say(404, { error: 'invalid_client', error_description: 'unknown client_id' });

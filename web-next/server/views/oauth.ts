@@ -28,10 +28,16 @@ const SCOPES: Record<string, [TranslationKey, TranslationKey]> = {
   'write:follows': ['oauth.scope.writeFollows', 'oauth.scope.writeFollows.d'],
   'write:notifications': ['oauth.scope.writeNotifications', 'oauth.scope.writeNotifications.d'],
   'admin:read': ['oauth.scope.adminRead', 'oauth.scope.adminRead.d'],
-  'admin:write': ['oauth.scope.adminWrite', 'oauth.scope.adminWrite.d']
+  'admin:write': ['oauth.scope.adminWrite', 'oauth.scope.adminWrite.d'],
+  'urn:matrix:client:api:*': ['oauth.scope.matrix', 'oauth.scope.matrix.d']
 };
 
-export type Asked = { client_id: string; redirect_uri: string; scope: string; state: string; code_challenge?: string; code_challenge_method?: string };
+// Matrix のクライアントは、端末の名前(device ID)を権限の名前に入れてくる。名前ごとに辞書は引けないので、頭で見分ける。
+const MATRIX_DEVICE = 'urn:matrix:client:device:';
+const scopeKeys = (s: string): [TranslationKey, TranslationKey] | undefined =>
+  s.startsWith(MATRIX_DEVICE) ? ['oauth.scope.matrixDevice', 'oauth.scope.matrixDevice.d'] : SCOPES[s];
+
+export type Asked = { client_id: string; redirect_uri: string; scope: string; state: string; code_challenge?: string; code_challenge_method?: string; response_mode?: string };
 
 export function pickPage(ctx: Ctx, accounts: { id: number; username: string }[], asked: URLSearchParams): SafeHtml {
   const t = ctx.t;
@@ -65,7 +71,7 @@ export function consentPage(ctx: Ctx, app: { name: string }, scopes: string[], a
       ${username ? html`<p class="prose-small">${t('oauth.signedInAs', { name: username })} ${switchHref ? html`<a href="${switchHref}">${t('oauth.switchAccount')}</a>` : ''}</p>` : ''}
       <ul class="scope-list">
         ${scopes.map((s) => {
-          const keys = SCOPES[s];
+          const keys = scopeKeys(s);
           return keys
             ? html`<li><strong>${t(keys[0])}</strong> — ${t(keys[1])}</li>`
             : html`<li><strong>${s}</strong> — ${t('oauth.scope.unknown')}</li>`;
@@ -78,6 +84,7 @@ export function consentPage(ctx: Ctx, app: { name: string }, scopes: string[], a
         <input type="hidden" name="scope" value="${asked.scope}" />
         <input type="hidden" name="state" value="${asked.state}" />
         ${asked.code_challenge ? html`<input type="hidden" name="code_challenge" value="${asked.code_challenge}" /><input type="hidden" name="code_challenge_method" value="${asked.code_challenge_method ?? ''}" />` : ''}
+        ${asked.response_mode ? html`<input type="hidden" name="response_mode" value="${asked.response_mode}" />` : ''}
         <button type="submit" class="btn px-6 py-2">${t('oauth.consentYes')}</button>
       </form>
       <p class="prose-small"><a href="/">${t('oauth.consentNo')}</a></p>

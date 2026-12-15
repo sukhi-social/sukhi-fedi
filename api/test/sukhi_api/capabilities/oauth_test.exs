@@ -411,6 +411,43 @@ defmodule SukhiApi.Capabilities.OAuthTest do
       assert location =~ "state=st"
     end
 
+    test "response_mode=fragment puts the code after #, not ?" do
+      Application.put_env(:sukhi_api, :fake_sessions, %{"t" => %{id: 5, username: "alice"}})
+
+      Application.put_env(:sukhi_api, :fake_oauth, %{
+        find_app_by_client_id: {:ok, %{id: 1, name: "web", client_id: "c", redirect_uri: "http://localhost:4000/cb"}},
+        create_authorization_code: {:ok, %{code: "frag_code", state: "st"}}
+      })
+
+      {:ok, resp} =
+        decide("client_id=c&redirect_uri=http://localhost:4000/cb&state=st&response_mode=fragment", [
+          {"cookie", "session_token=t"}
+        ])
+
+      assert %{"decision" => "redirect", "location" => location} = body(resp)
+      assert location == "http://localhost:4000/cb#code=frag_code&state=st"
+    end
+
+    test "a redirect_uri with its own query keeps it; the code comes after &" do
+      Application.put_env(:sukhi_api, :fake_sessions, %{"t" => %{id: 5, username: "alice"}})
+
+      Application.put_env(:sukhi_api, :fake_oauth, %{
+        find_app_by_client_id: {:ok, %{id: 1, name: "web", client_id: "c", redirect_uri: "http://localhost:4000/cb?x=1"}},
+        create_authorization_code: {:ok, %{code: "q_code", state: nil}}
+      })
+
+      {:ok, resp} =
+        decide("client_id=c&redirect_uri=http%3A%2F%2Flocalhost%3A4000%2Fcb%3Fx%3D1", [{"cookie", "session_token=t"}])
+
+      assert %{"location" => "http://localhost:4000/cb?x=1&code=q_code"} = body(resp)
+    end
+
+    test "a response_mode other than query or fragment is refused" do
+      {:ok, resp} = decide("client_id=c&redirect_uri=https://example.com/cb&response_mode=form_post")
+      assert resp.status == 400
+      assert %{"error" => "invalid_request"} = body(resp)
+    end
+
     test "a redirect_uri the app did not register is refused at minting (400)" do
       Application.put_env(:sukhi_api, :fake_sessions, %{"t" => %{id: 5, username: "alice"}})
 
