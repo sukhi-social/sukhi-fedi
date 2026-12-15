@@ -275,6 +275,32 @@ export async function startApiServer({ port = Number(process.env.PORT ?? 4000), 
     let json = null;
     try { json = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { /* JSON でない */ }
 
+    // マルチアカウント(test/accounts.test.ts)。コードが nabi で始まれば、二人目(nabi)のトークンを出す。
+    // verify_credentials は、そのトークンで来たら nabi を返す。ブラウザの cookie の並べかえと、取り消しは、呼びを残すだけ。
+    const bearer = String(req.headers.authorization ?? '').replace(/^Bearer /, '');
+    if (pathname === '/oauth/token' && method === 'POST' && String(json?.code ?? '').startsWith('nabi')) {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ access_token: 'mock-nabi', scope: 'read write push', created_at: 0 }));
+      return;
+    }
+    if (pathname === '/api/v1/accounts/verify_credentials' && method === 'GET' && bearer === 'mock-nabi') {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ ...me, id: '2', username: 'nabi', acct: 'nabi', display_name: 'なび' }));
+      return;
+    }
+    if ((pathname === '/auth/sessions/primary' || pathname === '/auth/sessions/remove') && method === 'POST') {
+      requestLog.push(`accounts ${pathname.split('/').at(-1)} ${JSON.stringify(json)}`);
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end('{"ok":true}');
+      return;
+    }
+    if (pathname === '/oauth/revoke' && method === 'POST') {
+      requestLog.push(`accounts revoke ${json?.token ?? ''}`);
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end('{}');
+      return;
+    }
+
     // 画像の置き場(POST /api/v1/media)。届いた名前・大きさ・alt を、requestLog に「media 名前 大きさ alt」と残す(テストが見る)。
     if (pathname === '/api/v1/media' && method === 'POST') {
       const f = await new Request('http://localhost/', { method: 'POST', headers: { 'content-type': req.headers['content-type'] ?? '' }, body: Buffer.concat(chunks) }).formData();

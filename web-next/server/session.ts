@@ -13,6 +13,13 @@ import type { Account, TokenSet } from './types.ts';
 
 export type JoinDraft = { email: string; call_name: string; found: string; hope: string };
 
+// 一つのアカウントの、預かりもの。いま使っているアカウントのぶんは Session の上に、そのほかは `others` に、同じ形で置く。
+// 切り替えは、この二つを入れ替えるだけ(seatOf / sit)── 頁の側は、いつも `session.token` と `session.me` だけを見ればいい。
+export type Seat = Pick<Session, 'token' | 'me' | 'meAt' | 'pending' | 'emailOk'> & { token: TokenSet };
+
+// ひとつのブラウザで持てるアカウントの数。gateway の cookie(session_token と、ほか 7 つ)に合わせる。
+export const MAX_ACCOUNTS = 8;
+
 export type Session = {
   id: string;
   token?: TokenSet;
@@ -44,6 +51,8 @@ export type Session = {
   pending?: { id: string; text: string; at: string }[];
   // メールの確認が済んでいる、と一度わかったら立てる(nudge.ts)。済んだ人に、頁ごとに gateway へ聞かないため。
   emailOk?: true;
+  // このブラウザで入っている、いま使っていないアカウント(マルチアカウント)。新しく入ったものが先。
+  others?: Seat[];
 };
 
 const file = `${config.dataDir}sessions.json`;
@@ -90,9 +99,99 @@ export function saveSession(s: Session): void {
 }
 
 // 手元の「自分」を置きかえる。置く場所はここ一か所 ── 時刻を一緒に覚えるため。
-export function setMe(s: Session, me: Account): void {
-  s.me = me;
-  s.meAt = Date.now();
+// `forToken` は、引きはじめたときのトークン。引いているあいだにアカウントが替わっていたら、いまの人には置かない
+// (その人が、まだ控えにいれば、そちらに置く)。
+export function setMe(s: Session, me: Account, forToken: TokenSet | undefined = s.token): void {
+  const seat = s.token === forToken ? s : s.others?.find((o) => o.token === forToken);
+  if (!seat) return;
+  seat.me = me;
+  seat.meAt = Date.now();
+  saveSession(s);
+}
+
+// ── マルチアカウント ────────────────────────────────────────────
+// 入れ替えは、ここ一か所。頁の側は、いつも上の段(token, me, …)だけを見る。
+
+const SEAT_KEYS = ['token', 'me', 'meAt', 'pending', 'emailOk'] as const;
+
+function seatOf(s: Session): Seat | undefined {
+  if (!s.token) return undefined;
+  return { token: s.token, me: s.me, meAt: s.meAt, pending: s.pending, emailOk: s.emailOk };
+}
+
+function sit(s: Session, seat: Seat | undefined): void {
+  for (const k of SEAT_KEYS) delete s[k];
+  if (seat) Object.assign(s, seat);
+}
+
+// 新しく入ったアカウントを、上の段に。いま使っているものがあれば、控えにまわす(消さない)。
+export function seatNew(s: Session, token: TokenSet): void {
+  const seat = seatOf(s);
+  if (seat) s.others = [seat, ...(s.others ?? [])];
+  sit(s, { token });
+  saveSession(s);
+}
+
+// 上の段の人が控えにもいたら(同じアカウントで、もう一度入った)、控えのほうを外して返す ── 呼び元が、そのトークンを返す。
+// 多すぎる控えも、古いほうから外す。上の段の「自分」が分かってから(ctx.me のあと)呼ぶ。
+export function settle(s: Session): Seat[] {
+  const others = s.others ?? [];
+  const dup = s.me ? others.filter((o) => o.me?.id === s.me!.id) : [];
+  let kept = others.filter((o) => !dup.includes(o));
+  const over = kept.slice(MAX_ACCOUNTS - 1);
+  kept = kept.slice(0, MAX_ACCOUNTS - 1);
+  s.others = kept.length ? kept : undefined;
+  saveSession(s);
+  return [...dup, ...over];
+}
+
+// このセッションが持っているアカウント(いまの人が先)。メニューと、「どのアカウントで?」の自動の選びに。
+export function heldAccounts(s: Session | undefined): Account[] {
+  if (!s?.token) return [];
+  return [s.me, ...(s.others ?? []).map((o) => o.me)].filter((a): a is Account => !!a);
+}
+
+// 控えの人(me.id)に切り替える。いまの人は、控えの先頭へ。見つからなければ何もしない(false)。
+export function switchTo(s: Session, id: string): boolean {
+  const i = (s.others ?? []).findIndex((o) => o.me?.id === id);
+  if (i < 0) return false;
+  const next = s.others![i];
+  const rest = s.others!.filter((_, j) => j !== i);
+  const seat = seatOf(s);
+  s.others = seat ? [seat, ...rest] : rest;
+  if (!s.others.length) s.others = undefined;
+  sit(s, next);
+  saveSession(s);
+  return true;
+}
+
+// いまの人を外す(出る・ログインが切れた)。控えがいれば、その先頭が上の段に。外した人を返す。
+export function dropActive(s: Session): Seat | undefined {
+  const gone = seatOf(s);
+  const [next, ...rest] = s.others ?? [];
+  s.others = rest.length ? rest : undefined;
+  sit(s, next);
+  saveSession(s);
+  return gone;
+}
+
+// ぜんぶ外す(ぜんぶから出る)。外した人たちを返す。
+export function dropAll(s: Session): Seat[] {
+  const all = [seatOf(s), ...(s.others ?? [])].filter((x): x is Seat => !!x);
+  s.others = undefined;
+  sit(s, undefined);
+  saveSession(s);
+  return all;
+}
+
+// refresh で新しくなったトークンを、持ち主の段に置きなおす。引きなおしているあいだに切り替わっていても、迷わない。
+export function replaceToken(s: Session, old: TokenSet, fresh: TokenSet): void {
+  if (s.token === old) s.token = fresh;
+  else {
+    const seat = s.others?.find((o) => o.token === old);
+    if (!seat) return;
+    seat.token = fresh;
+  }
   saveSession(s);
 }
 

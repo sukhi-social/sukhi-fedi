@@ -10,7 +10,7 @@
 
 import { config } from './config.ts';
 import { getClient } from './client.ts';
-import { destroySession, saveSession } from './session.ts';
+import { destroySession, dropActive, dropAll, replaceToken, type Seat } from './session.ts';
 import { Unauthorized, NotFound, type Ctx } from './http.ts';
 import type { Page, TokenSet } from './types.ts';
 
@@ -49,14 +49,18 @@ type Init = {
   background?: boolean; // だれも見ていない定期の取得。「後ろに回してよい」と名乗る(gateway の待機列が、人を先に通す)
 };
 
-// 同時に飛んだ 401 が、それぞれ refresh を叩かないように、セッションごとに一本へ束ねる。
+// 同時に飛んだ 401 が、それぞれ refresh を叩かないように、refresh token ごとに一本へ束ねる。
 // refresh token は使うと rotate するので、並行に叩くと片方が負ける。
+// (束ねる鍵はセッションではなく token そのもの ── マルチアカウントで、引きなおしのあいだに切り替わっても、
+// 新しいトークンは持ち主の段に戻る。session.ts の replaceToken。)
 const refreshing = new Map<string, Promise<TokenSet | null>>();
 
 async function refresh(ctx: Ctx): Promise<TokenSet | null> {
   const s = ctx.session;
-  if (!s?.token?.refresh_token) return null;
-  const inflight = refreshing.get(s.id);
+  const old = s?.token;
+  if (!s || !old?.refresh_token) return null;
+  const key = old.refresh_token;
+  const inflight = refreshing.get(key);
   if (inflight) return inflight;
 
   const p = (async () => {
@@ -67,21 +71,20 @@ async function refresh(ctx: Ctx): Promise<TokenSet | null> {
         headers: { 'content-type': 'application/json', ...clientHeaders(ctx) },
         body: JSON.stringify({
           grant_type: 'refresh_token',
-          refresh_token: s.token!.refresh_token,
+          refresh_token: key,
           client_id: client.client_id,
           client_secret: client.client_secret
         })
       });
       if (!res.ok) return null;
       const t = (await res.json()) as TokenSet;
-      s.token = t;
-      saveSession(s);
+      replaceToken(s, old, t);
       return t;
     } catch {
       return null;
     }
-  })().finally(() => refreshing.delete(s.id));
-  refreshing.set(s.id, p);
+  })().finally(() => refreshing.delete(key));
+  refreshing.set(key, p);
   return p;
 }
 
@@ -241,25 +244,55 @@ async function callCookie<T>(
   return { status: res.status, body: parsed, setCookies: res.headers.getSetCookie() };
 }
 
-// この郵便局の預かりものを閉じる(出る・合言葉を変えたあと)。gateway にも失効を伝える(RFC 7009、ベストエフォート)。
-export async function endSession(ctx: Ctx): Promise<void> {
-  const s = ctx.session;
-  if (s?.token) {
-    try {
-      const client = await getClient();
-      await fetch(`${config.gateway}/oauth/revoke`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', ...clientHeaders(ctx) },
-        body: JSON.stringify({
-          token: s.token.access_token,
-          client_id: client.client_id,
-          client_secret: client.client_secret
-        })
-      });
-    } catch {
-      // そっとしておく。落ちても、出るのは止めない。
-    }
+// gateway にトークンの失効を伝える(RFC 7009、ベストエフォート)。落ちても、出るのは止めない。
+async function revokeToken(ctx: Ctx, token: TokenSet): Promise<void> {
+  try {
+    const client = await getClient();
+    await fetch(`${config.gateway}/oauth/revoke`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', ...clientHeaders(ctx) },
+      body: JSON.stringify({ token: token.access_token, client_id: client.client_id, client_secret: client.client_secret })
+    });
+  } catch {
+    // そっとしておく。
   }
-  if (s) destroySession(s.id);
+}
+
+// 控えから外れたアカウント(同じ人で入りなおした・多すぎた)のトークンを返す。
+export async function revokeSeats(ctx: Ctx, seats: Seat[]): Promise<void> {
+  await Promise.all(seats.map((seat) => revokeToken(ctx, seat.token)));
+}
+
+// ブラウザの session cookie(gateway のもの)を、この郵便局のアカウントの並びに合わせる。
+//   forget   このブラウザから出たアカウント。残っていると、次に入るとき「どのアカウントで?」に並んでしまう
+//   primary  いま使っているアカウント。ログインと安全の設定(cookie 専用)は、cookie の先頭の人に効くので
+// 返ってきた Set-Cookie を、そのままブラウザへ。届かなくても、この郵便局の中の切り替えは済んでいる(ベストエフォート)。
+export async function alignBrowser(ctx: Ctx, opts: { forget?: string[]; primary?: string }): Promise<void> {
+  try {
+    if (opts.forget?.length) {
+      const r = await gwBrowser(ctx, 'POST', '/auth/sessions/remove', { usernames: opts.forget });
+      for (const c of r.setCookies) ctx.cookies.push(c);
+    }
+    if (opts.primary) {
+      const r = await gwBrowser(ctx, 'POST', '/auth/sessions/primary', { username: opts.primary });
+      for (const c of r.setCookies) ctx.cookies.push(c);
+    }
+  } catch {
+    // そっとしておく。
+  }
+}
+
+// この郵便局から、いまのアカウントを外す(出る・合言葉を変えたあと)。gateway にも失効を伝える。
+// ほかのアカウントが残っていれば、その先頭がいまの人になり、札(sukhi_sid)は残る。`all` なら、ぜんぶ外して札も閉じる。
+export async function endSession(ctx: Ctx, opts: { all?: boolean } = {}): Promise<void> {
+  const s = ctx.session;
+  if (s) {
+    const gone = opts.all ? dropAll(s) : [dropActive(s)].filter((x): x is Seat => !!x);
+    await revokeSeats(ctx, gone);
+    const forget = gone.map((seat) => seat.me?.username).filter((u): u is string => !!u);
+    await alignBrowser(ctx, { forget, primary: s.me?.username });
+    if (s.token) return;
+    destroySession(s.id);
+  }
   ctx.setCookie('sukhi_sid', '', { maxAge: 0, httpOnly: true });
 }

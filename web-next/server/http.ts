@@ -14,7 +14,7 @@ import { themedManifest } from './theme.ts';
 import { locate, locateIn } from './assets.ts';
 import { detectLocale, makeT, type Locale, type T } from './i18n.ts';
 import { validTz } from './time.ts';
-import { createSession, getSession, saveSession, setMe, type Session } from './session.ts';
+import { createSession, dropActive, getSession, saveSession, setMe, type Session } from './session.ts';
 import type { Account } from './types.ts';
 import { SafeHtml } from './html.ts';
 
@@ -143,8 +143,9 @@ async function makeCtx(req: IncomingMessage, params: Record<string, string>): Pr
       const young = s.meAt !== undefined && Date.now() - s.meAt < config.meTtlMs;
       if (s.me && young && !opts?.fresh) return s.me;
       const { gwJson } = await import('./gateway.ts');
+      const token = s.token;
       try {
-        setMe(s, await gwJson<Account>(ctx, 'GET', '/api/v1/accounts/verify_credentials'));
+        setMe(s, await gwJson<Account>(ctx, 'GET', '/api/v1/accounts/verify_credentials'), token);
       } catch (e) {
         if (e instanceof Unauthorized || !s.me) throw e;
         // 古いひかえのまま。次の機会にまた試す。
@@ -463,13 +464,16 @@ export function serve(port: number): ReturnType<typeof createServer> {
           reply = await matched.route.handler(ctx);
         } catch (e) {
           if (e instanceof Unauthorized) {
+            // いまのアカウントのログインが切れた。外して、ほかのアカウントが残っていれば、その人でおうちへ
+            // (切れた人は、ひとこと添えて知らせる。もう一度使うなら「アカウントを追加」から)。
             const s = ctx.session;
-            if (s) {
-              s.token = undefined;
-              s.me = undefined;
-              saveSession(s);
+            const gone = s ? dropActive(s) : undefined;
+            if (s?.token) {
+              if (gone?.me) ctx.flash('notice', ctx.t('accounts.expired', { acct: gone.me.acct }));
+              reply = redirect('/');
+            } else {
+              reply = redirect('/login?again=true');
             }
-            reply = redirect('/login?again=true');
           } else if (e instanceof NotFound) {
             reply = errorPage(ctx, 404);
           } else {

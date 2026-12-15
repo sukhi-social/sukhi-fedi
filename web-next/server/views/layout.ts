@@ -11,6 +11,7 @@ import { config } from '../config.ts';
 import { html, type SafeHtml } from '../html.ts';
 import type { Ctx } from '../http.ts';
 import { nudgeSlot } from '../nudge.ts';
+import { MAX_ACCOUNTS } from '../session.ts';
 import { THEMES } from '../theme.ts';
 import type { Account } from '../types.ts';
 import { avatar, icon, entranceBar, legalFooter, type IconName } from './parts.ts';
@@ -47,11 +48,29 @@ function flowLink(ctx: Ctx, f: Flow, where: Where): SafeHtml {
   </a>`;
 }
 
+// マルチアカウント: 控えの人へ切り替えるボタンと、「アカウントを足す」。切り替えは、ふつうのフォーム(フルリロード)。
+function accountItems(ctx: Ctx): SafeHtml {
+  const others = ctx.session?.others ?? [];
+  const items = others.flatMap((o) => {
+    if (!o.me) return [];
+    const name = o.me.display_name || o.me.username;
+    return [html`<form method="post" action="/account/switch">
+      <input type="hidden" name="id" value="${o.me.id}" />
+      <button type="submit" class="nav-menu-item nav-menu-account" role="menuitem" aria-label="${ctx.t('accounts.switchTo', { acct: o.me.acct })}">${avatar(o.me.avatar, name, 'nav-menu-avatar')}<span>@${o.me.acct}</span></button>
+    </form>`];
+  });
+  const add = others.length + 1 < MAX_ACCOUNTS
+    ? html`<a class="nav-menu-item" role="menuitem" href="/login?add=true">${icon('plus')}<span>${ctx.t('nav.addAccount')}</span></a>`
+    : '';
+  return html`${items}${add}<div class="nav-menu-sep" role="separator"></div>`;
+}
+
 function appNav(ctx: Ctx, me: Account): SafeHtml {
   const name = me.display_name || me.username;
   const top = [FLOW.compose, FLOW.home, FLOW.notifications, FLOW.search];
   const bottom = [FLOW.home, FLOW.search, FLOW.compose, FLOW.notifications];
   const profileHref = `/@${me.acct}`;
+  const others = ctx.session?.others ?? [];
   return html`<header class="app-nav" data-notif="/notifications/unseen" data-notif-stream="/notifications/stream">
     <div class="wrap app-nav-row">
       <a class="app-nav-name" href="/" up-preload>
@@ -71,9 +90,14 @@ function appNav(ctx: Ctx, me: Account): SafeHtml {
             <a class="nav-menu-item" role="menuitem" href="/lists" aria-current="${ctx.url.pathname === '/lists' ? 'page' : null}">${icon('list')}<span>${ctx.t('nav.lists')}</span></a>
             <a class="nav-menu-item" role="menuitem" href="/settings" aria-current="${ctx.url.pathname === '/settings' ? 'page' : null}">${icon('settings')}<span>${ctx.t('nav.settings')}</span></a>
             <div class="nav-menu-sep" role="separator"></div>
+            ${accountItems(ctx)}
             <form method="post" action="/logout">
               <button type="submit" class="nav-menu-item" role="menuitem">${icon('logout')}<span>${ctx.t('nav.logout')}</span></button>
             </form>
+            ${others.length ? html`<form method="post" action="/logout">
+              <input type="hidden" name="all" value="1" />
+              <button type="submit" class="nav-menu-item" role="menuitem">${icon('logout')}<span>${ctx.t('accounts.logoutAll')}</span></button>
+            </form>` : ''}
           </div>
         </div>
       </nav>

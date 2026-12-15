@@ -26,6 +26,7 @@ up.form.config.noSubmitSelectors.push(
   'form[action^="/login"]',
   'form[action^="/signup"]',
   'form[action^="/logout"]',
+  'form[action^="/account"]',
   'form[action^="/oauth"]',
   'form[action^="/api"]',
   'form[action^="/lang"]',

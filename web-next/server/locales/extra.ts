@@ -207,6 +207,14 @@ export const jaExtra = {
   'oauth.scope.adminRead.d': 'このサーバの管理の画面(申し込みなど)を、読みます。管理する人にだけ、渡せます。',
   'oauth.scope.adminWrite': '管理: 書く',
   'oauth.scope.adminWrite.d': '申し込みへの返事など、管理の操作をします。管理する人にだけ、渡せます。',
+  'accounts.switchTo': '@{acct} に切り替える',
+  'accounts.now': '@{acct} で使っています。',
+  'accounts.addNote': '@{acct} のまま、もうひとつのアカウントで入ります。入ったら、そちらに切り替わります。',
+  'accounts.addCancel': '足すのをやめて、もどる',
+  'accounts.full': 'このブラウザで入れるのは {n} アカウントまでです。どれかから出ると、足せます。',
+  'accounts.left': '出ました。いまは @{acct} で使っています。',
+  'accounts.expired': 'ひとつのアカウントの入場が切れたので、@{acct} に切り替えました。',
+  'accounts.logoutAll': 'ぜんぶのアカウントから出る',
 } as const;
 
 export const koExtra: Record<keyof typeof jaExtra, string> = {
@@ -414,6 +422,14 @@ export const koExtra: Record<keyof typeof jaExtra, string> = {
   'oauth.scope.adminRead.d': '이 서버의 관리 화면(신청 등)을 읽어요. 관리하는 사람만 줄 수 있어요.',
   'oauth.scope.adminWrite': '관리: 쓰기',
   'oauth.scope.adminWrite.d': '신청에 답하는 등 관리 작업을 해요. 관리하는 사람만 줄 수 있어요.',
+  'accounts.switchTo': '@{acct}(으)로 전환',
+  'accounts.now': '지금 @{acct}(으)로 쓰고 있어요.',
+  'accounts.addNote': '@{acct}은(는) 그대로 두고, 다른 계정으로 들어갑니다. 들어가면 그 계정으로 바뀝니다.',
+  'accounts.addCancel': '추가하지 않고 돌아가기',
+  'accounts.full': '이 브라우저에서는 계정을 {n}개까지 쓸 수 있어요. 하나에서 나가면 추가할 수 있어요.',
+  'accounts.left': '나갔어요. 지금은 @{acct}(으)로 쓰고 있어요.',
+  'accounts.expired': '한 계정의 로그인이 끝나서, @{acct}(으)로 바꿨어요.',
+  'accounts.logoutAll': '모든 계정에서 나가기',
 };
 
 // English. The voice is described in docs/ENGLISH_VOICE.md: plain, warm, in no hurry.
@@ -622,4 +638,12 @@ export const enExtra: Record<keyof typeof jaExtra, string> = {
   'oauth.scope.adminRead.d': 'Read this server’s admin screens (such as join applications). Only an admin can grant this.',
   'oauth.scope.adminWrite': 'Admin: write',
   'oauth.scope.adminWrite.d': 'Act on them, such as answering join applications. Only an admin can grant this.',
+  'accounts.switchTo': 'Switch to @{acct}',
+  'accounts.now': 'You are now using @{acct}.',
+  'accounts.addNote': 'You stay signed in as @{acct} and sign in to another account. Once in, you switch to it.',
+  'accounts.addCancel': 'Never mind, go back',
+  'accounts.full': 'This browser can hold up to {n} accounts. Log out of one to add another.',
+  'accounts.left': 'Logged out. You are now using @{acct}.',
+  'accounts.expired': 'One account’s sign-in ran out, so you are now using @{acct}.',
+  'accounts.logoutAll': 'Log out of all accounts',
 };

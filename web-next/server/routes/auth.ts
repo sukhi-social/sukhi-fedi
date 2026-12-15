@@ -11,10 +11,10 @@
 import { randomUUID } from "node:crypto";
 import { config } from "../config.ts";
 import { getClient } from "../client.ts";
-import { clientHeaders, endSession, forwardCookies, gw, gwJson, GatewayError } from "../gateway.ts";
+import { clientHeaders, endSession, forwardCookies, gw, gwJson, GatewayError, revokeSeats } from "../gateway.ts";
 import { html, raw, type SafeHtml } from "../html.ts";
 import { ok, redirect, route, type Ctx, type Reply } from "../http.ts";
-import { saveSession, type Session } from "../session.ts";
+import { MAX_ACCOUNTS, saveSession, seatNew, settle, type Session } from "../session.ts";
 import type { TokenSet } from "../types.ts";
 import { layout } from "../views/layout.ts";
 import { entranceBar, legalFooter } from "../views/parts.ts";
@@ -175,13 +175,17 @@ route("GET", "/app/callback", async (ctx) => {
     }),
   });
   if (!res.ok) return fail(`token exchange failed: ${res.status}`);
-  s.token = (await res.json()) as TokenSet;
-  s.me = undefined; // アカウントが替わったかもしれない。引きなおす。
+  // 入った人が、いまの人に。もうだれかが入っていたら、その人は控えへ(マルチアカウント)。
+  const adding = Boolean(s.token);
+  seatNew(s, (await res.json()) as TokenSet);
   // 外のアプリの問い(/oauth/authorize)で入りなおしに来た人は、その問いへ戻す(routes/oauth.ts が置いたもの)。
   const back = s.next?.startsWith("/oauth/authorize?") ? s.next : undefined;
   s.next = undefined;
   saveSession(s);
-  await ctx.me().catch(() => null); // 言語を、最初の画面から使うため、いまのうちに引いておく。
+  const me = await ctx.me().catch(() => null); // 言語を、最初の画面から使うため、いまのうちに引いておく。
+  // 同じ人で入りなおしたなら、控えの古いほうは返す。
+  await revokeSeats(ctx, settle(s));
+  if (adding && me && !back) ctx.flash("notice", ctx.t("accounts.now", { acct: me.acct }));
   return redirect(back ?? "/");
 });
 
@@ -194,10 +198,19 @@ type LoginView = {
   error?: string;
 };
 
-// 入り口の種類。welcome=はじめての人(加入を目立たせる)、again=ログインが切れた人(そっと)。
-function loginMode(ctx: Ctx): "welcome" | "again" | null {
+// 入り口の種類。welcome=はじめての人(加入を目立たせる)、again=ログインが切れた人(そっと)、
+// add=もう入っている人が、もうひとつのアカウントで入る(マルチアカウント。いまの人は、そのまま残る)。
+function loginMode(ctx: Ctx): "welcome" | "again" | "add" | null {
   const q = ctx.url.searchParams;
+  if (q.get("add") === "true" && ctx.session?.token) return "add";
   return q.get("welcome") === "true" ? "welcome" : q.get("again") === "true" ? "again" : null;
+}
+
+// gateway の入り口に「足す」と伝えるか。この郵便局で、もうだれかが入っているとき ── そのときブラウザの
+// session cookie も、いまの人を残したまま、もうひとつ増える(gateway の mint_additional)。
+// 入ったあとは、そのアカウントがいまの人になり、前の人は控えに残る(/app/callback)。
+function addMode(ctx: Ctx): { mode?: "add" } {
+  return ctx.session?.token ? { mode: "add" } : {};
 }
 
 function loginPage(ctx: Ctx, v: LoginView = {}, status = 200): Reply {
@@ -213,6 +226,7 @@ function loginPage(ctx: Ctx, v: LoginView = {}, status = 200): Reply {
       <p class="tagline">${t("login.tagline")}</p>
     </section>
     ${mode === "again" && step === "first" ? html`<p class="notice">${t("login.again")}</p>` : ""}
+    ${mode === "add" && step === "first" ? html`<p class="notice">${t("accounts.addNote", { acct: ctx.session?.me?.acct ?? "" })}</p>` : ""}
     ${
       joinFirst
         ? html`<a class="lane-door" data-lane="use" href="/signup"
@@ -377,14 +391,14 @@ function loginPage(ctx: Ctx, v: LoginView = {}, status = 200): Reply {
                 </form>
               </div>
               ${
-                joinFirst
+                joinFirst || mode === "add"
                   ? ""
                   : html`<p class="prose-small">
                       <a href="/signup">${t("login.toSignup")}</a>
                     </p>`
               }
               <p class="prose-small">
-                <a href="/">${t("signup.backToFront")}</a>
+                <a href="/">${t(mode === "add" ? "accounts.addCancel" : "signup.backToFront")}</a>
               </p>`
     }
   </div>`;
@@ -395,7 +409,15 @@ function loginPage(ctx: Ctx, v: LoginView = {}, status = 200): Reply {
 }
 
 route("GET", "/login", async (ctx) => {
-  if (ctx.session?.token) return redirect("/");
+  const s = ctx.session;
+  if (s?.token) {
+    if (ctx.url.searchParams.get("add") !== "true") return redirect("/");
+    // これ以上は、ブラウザの cookie に入らない(gateway の上限)。
+    if ((s.others?.length ?? 0) + 1 >= MAX_ACCOUNTS) {
+      ctx.flash("notice", ctx.t("accounts.full", { n: MAX_ACCOUNTS }));
+      return redirect("/");
+    }
+  }
   return loginPage(ctx);
 });
 
@@ -423,7 +445,7 @@ route("POST", "/login", async (ctx) => {
     if (step === "totp") {
       const res = await gw(ctx, "POST", "/login/totp", {
         auth: false,
-        json: { pending: str("pending"), code: str("code") },
+        json: { pending: str("pending"), code: str("code"), ...addMode(ctx) },
       });
       forwardCookies(ctx, res);
       return toCheck(ctx, { intent: "login" });
@@ -434,6 +456,7 @@ route("POST", "/login", async (ctx) => {
         json: {
           username: str("username"),
           password: String(f.get("password") ?? ""),
+          ...addMode(ctx),
         },
       });
       return afterFirstFactor(ctx, res);
@@ -442,7 +465,7 @@ route("POST", "/login", async (ctx) => {
     if (step === "confirm") {
       const res = await gw(ctx, "POST", "/login/email", {
         auth: false,
-        json: { email, code: str("code") },
+        json: { email, code: str("code"), ...addMode(ctx) },
       });
       return afterFirstFactor(ctx, res);
     }
@@ -511,7 +534,7 @@ route("POST", "/login/passkey/options", async (ctx) => {
 route("POST", "/login/passkey", async (ctx) => {
   const body = await readJson(ctx);
   try {
-    const res = await gw(ctx, "POST", "/login/passkey", { auth: false, json: body });
+    const res = await gw(ctx, "POST", "/login/passkey", { auth: false, json: { ...body, ...addMode(ctx) } });
     forwardCookies(ctx, res);
     const to = toCheck(ctx, { intent: "login" });
     return json({ ok: true, redirect: to.headers.location });
@@ -970,12 +993,12 @@ async function finishSignup(
       );
 
     const s = ctx.sess();
-    s.token = made;
-    s.me = undefined;
+    seatNew(s, made);
     s.signupDraft = undefined;
     s.entry = undefined;
     saveSession(s);
     await ctx.me().catch(() => null);
+    await revokeSeats(ctx, settle(s));
 
     // メールで加入した人も、パスワードログインと同じ地位に(cookie 専用の管理面が、二度目のログイン無しで開くように)。
     // best-effort: 失敗しても、その画面に来たときメールの道で入りなおせる。
@@ -1028,8 +1051,15 @@ async function finishSignup(
 }
 
 // ── logout / lang ───────────────────────────────────────────────
+// 出るのは、いまのアカウントだけ。ほかのアカウントが残っていれば、その人でおうちへ。
+// `all=1` なら、このブラウザで入っている、ぜんぶのアカウントから。
 route("POST", "/logout", async (ctx) => {
-  await endSession(ctx);
+  const f = await ctx.form().catch(() => null);
+  const all = String(f?.get("all") ?? "") === "1";
+  await endSession(ctx, { all });
+  // ほかのアカウントが残ったなら、だれで続けているかを一言。
+  const now = ctx.session?.token ? ctx.session.me?.acct : undefined;
+  if (now) ctx.flash("notice", ctx.t("accounts.left", { acct: now }));
   return redirect("/");
 });
 

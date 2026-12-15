@@ -88,9 +88,13 @@ route(
   'POST',
   '/push/unsubscribe',
   guard(async (ctx) => {
-    const endpoint = String((await ctx.form()).get('endpoint') ?? '');
+    const form = await ctx.form();
+    const endpoint = String(form.get('endpoint') ?? '');
     // gateway の購読は、アカウントに一つ。別の端末のものを、ここから外してしまわない。
-    if (endpoint && endpoint === (await currentEndpoint(ctx))) await gw(ctx, 'DELETE', '/api/v1/push/subscription');
-    return json({ ok: true });
+    const mine = Boolean(endpoint) && endpoint === (await currentEndpoint(ctx));
+    if (mine) await gw(ctx, 'DELETE', '/api/v1/push/subscription');
+    // マルチアカウント: この端末の購読が、出ていく人のものでなく、ほかに残る人がいるなら、ブラウザの購読は残す。
+    const keep = !mine && form.get('all') !== '1' && (ctx.session?.others?.length ?? 0) > 0;
+    return json({ ok: true, keep });
   })
 );

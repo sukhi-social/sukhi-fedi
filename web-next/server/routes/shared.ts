@@ -4,7 +4,7 @@
 import { html, type SafeHtml } from '../html.ts';
 import { gwJson, GatewayError } from '../gateway.ts';
 import { empty, NotFound, redirect, ok, Unauthorized, type Ctx, type Reply } from '../http.ts';
-import { saveSession } from '../session.ts';
+import { dropActive } from '../session.ts';
 import type { Account, Status } from '../types.ts';
 import { warmTranslation } from '../translate.ts';
 import { MAX_ATTACHMENTS } from '../views/media.ts';
@@ -35,18 +35,18 @@ export function quiet(handler: (ctx: Ctx) => Promise<Reply>) {
 }
 
 // 公開の頁のための「入っていれば、入っている人」。トークンが古くて戻せなかったら、静かに「入っていない人」。
+// マルチアカウント: いまの人が切れていたら外し、控えの次の人で、もう一度(その人も切れていれば、また次へ)。
 export async function maybeMe(ctx: Ctx): Promise<Account | null> {
-  try {
-    return await ctx.me();
-  } catch (e) {
-    if (!(e instanceof Unauthorized)) throw e;
-    const s = ctx.session;
-    if (s) {
-      s.token = undefined;
-      s.me = undefined;
-      saveSession(s);
+  for (;;) {
+    try {
+      return await ctx.me();
+    } catch (e) {
+      if (!(e instanceof Unauthorized)) throw e;
+      const s = ctx.session;
+      if (!s) return null;
+      dropActive(s);
+      if (!s.token) return null;
     }
-    return null;
   }
 }
 

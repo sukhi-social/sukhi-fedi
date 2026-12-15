@@ -30,6 +30,9 @@ defmodule SukhiFedi.Web.WebSurfaceTest do
     "post /login/passkey/options",
     "post /login/passkey",
     "post /logout",
+    # the browser's accounts, one at a time (switch / sign one out); cookie only
+    "post /auth/sessions/primary",
+    "post /auth/sessions/remove",
     "post /signup/email/request",
     "post /signup/email/confirm",
     "post /signup/session",

@@ -71,10 +71,14 @@ document.addEventListener(
   async (event) => {
     const form = event.target;
     if (!(form instanceof HTMLFormElement)) return;
-    if (!form.getAttribute("action")?.startsWith("/logout")) return;
+    const action = form.getAttribute("action") ?? "";
+    // アカウントの切り替えも、読んだ頁を持ち越さない(頁の中身は、アカウントごと)。
+    const switching = action.startsWith("/account/switch");
+    if (!action.startsWith("/logout") && !switching) return;
     event.preventDefault();
     try {
-      await tidy();
+      if (switching) await dropPages();
+      else await tidy(new FormData(form).get("all") === "1");
     } catch {
       // 片づけきれなくても、出るのは止めない。
     }
@@ -83,22 +87,27 @@ document.addEventListener(
   true,
 );
 
-async function tidy() {
-  if ("caches" in window) {
-    await Promise.all(
-      ["sukhi-pages", "sukhi-media"].map((name) => caches.delete(name)),
-    );
-  }
+async function dropPages() {
+  if (!("caches" in window)) return;
+  await Promise.all(
+    ["sukhi-pages", "sukhi-media"].map((name) => caches.delete(name)),
+  );
+}
+
+async function tidy(all) {
+  await dropPages();
   if (!("serviceWorker" in navigator)) return;
   const reg = await navigator.serviceWorker.getRegistration();
   const sub = await reg?.pushManager.getSubscription();
   if (!sub) return;
   // 先に郵便局へ(まだ入っているうちに)。この端末の購読のときだけ、gateway から外れる。
-  await fetch("/push/unsubscribe", {
+  // 購読が、残るほかのアカウントのものなら、ブラウザの購読はそのまま(keep)。
+  const res = await fetch("/push/unsubscribe", {
     method: "POST",
-    body: new URLSearchParams({ endpoint: sub.endpoint }),
-  }).catch(() => {});
-  await sub.unsubscribe();
+    body: new URLSearchParams({ endpoint: sub.endpoint, all: all ? "1" : "" }),
+  }).catch(() => null);
+  const answer = res?.ok ? await res.json().catch(() => ({})) : {};
+  if (!answer.keep) await sub.unsubscribe();
 }
 
 // ── 知らせ(push)────────────────────────────────────────────────
