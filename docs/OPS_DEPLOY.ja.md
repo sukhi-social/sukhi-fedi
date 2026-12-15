@@ -76,7 +76,8 @@ curl -sI https://example.tld/ | head -1
 curl -s https://example.tld/.well-known/webfinger?resource=acct:<ユーザー>@example.tld | head -c 200
 ```
 
-- 管理画面 `/admin`(ブラウザ)に入れる。
+- 管理の画面 gov(`https://gov.example.tld/`)に入れる。置き方は [`JOIN.md`](JOIN.md) の「Putting web-gov up」。
+  `/admin` はまだ開くが、各ページの上に「gov に移りました」と出て、次のリリースで閉じる。
 - 登録 → メールの確認コード → 投稿ができる。
 - **メールが飛ばない**ときは、SMTP の設定を見る。ログに確認コードが出ている(`SMTP_*` が未設定の場合)。
 

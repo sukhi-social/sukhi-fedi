@@ -175,33 +175,32 @@ defmodule SukhiFedi.Web.Auth.SessionCookie do
   both cookies (same end state as `drop/1`).
   """
   @spec remove(Plug.Conn.t(), integer()) :: Plug.Conn.t()
-  def remove(conn, account_id) do
-    sessions = all_sessions(conn)
+  def remove(conn, account_id), do: remove_many(conn, [account_id])
 
-    case Enum.find(sessions, &(&1.account.id == account_id)) do
-      nil ->
+  @doc """
+  Sign this browser out of several accounts at once, revoking each one's
+  session row — `remove/2` for a list. Laid out once, from the request's
+  cookies: a fold over `remove/2` would read the same request cookies
+  each time, and only the last layout would reach the browser. Accounts
+  this browser doesn't hold are skipped (no cookie is touched when none
+  is held); taking out every account clears all three cookies, same as
+  `drop/1`. The first remaining one becomes primary.
+  """
+  @spec remove_many(Plug.Conn.t(), [term()]) :: Plug.Conn.t()
+  def remove_many(conn, account_ids) do
+    {gone, kept} = conn |> all_sessions() |> Enum.split_with(&(&1.account.id in account_ids))
+
+    case {gone, kept} do
+      {[], _} ->
         conn
 
-      target ->
-        LocalAccounts.revoke_session_by_token(target.token)
+      {_, []} ->
+        Enum.each(gone, &LocalAccounts.revoke_session_by_token(&1.token))
+        drop(conn)
 
-        case layout_for_remove(sessions, account_id) do
-          {nil, []} -> drop(conn)
-          {primary, extras} -> conn |> put_primary_cookie(primary) |> put_extra_cookie(extras)
-        end
-    end
-  end
-
-  @doc "Pure layout math behind `remove/2`."
-  @spec layout_for_remove([session()], integer()) :: {String.t() | nil, [String.t()]} | :not_found
-  def layout_for_remove(sessions, account_id) do
-    if Enum.any?(sessions, &(&1.account.id == account_id)) do
-      case Enum.reject(sessions, &(&1.account.id == account_id)) do
-        [] -> {nil, []}
-        [new_primary | rest] -> {new_primary.token, Enum.map(rest, & &1.token)}
-      end
-    else
-      :not_found
+      {_, [primary | rest]} ->
+        Enum.each(gone, &LocalAccounts.revoke_session_by_token(&1.token))
+        conn |> put_primary_cookie(primary.token) |> put_extra_cookie(Enum.map(rest, & &1.token))
     end
   end
 

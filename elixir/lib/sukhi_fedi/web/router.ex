@@ -21,6 +21,7 @@ defmodule SukhiFedi.Web.Router do
   alias SukhiFedi.Web.MetricsController
   alias SukhiFedi.Web.StreamingController
   alias SukhiFedi.Web.StreamingSseController
+  alias SukhiFedi.Web.Auth.BrowserSessionsController
   alias SukhiFedi.Web.Auth.EmailLoginController
   alias SukhiFedi.Web.Auth.LoginController
   alias SukhiFedi.Web.Auth.PasskeyLoginController
@@ -169,6 +170,16 @@ defmodule SukhiFedi.Web.Router do
 
   post "/logout" do
     LoginController.logout(conn)
+  end
+
+  # The browser's accounts, one at a time (switch / sign one out) —
+  # the front's account menu. Cookie only; see BrowserSessionsController.
+  post "/auth/sessions/primary" do
+    BrowserSessionsController.primary(conn)
+  end
+
+  post "/auth/sessions/remove" do
+    BrowserSessionsController.remove(conn)
   end
 
   # Pre-signup mailbox proof: code mail + exchange for the signed

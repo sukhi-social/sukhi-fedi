@@ -22,7 +22,8 @@ defmodule SukhiFedi.Integration.RelaysTest do
   alias SukhiFedi.AP.Instructions
   alias SukhiFedi.AP.Instructions.{Follows, Relayed}
   alias SukhiFedi.Relays
-  alias SukhiFedi.Schema.Account
+  alias SukhiFedi.AccountRepo
+  alias SukhiFedi.Schema.{Account, AdminAudit}
   alias SukhiFedi.Views.Note
   alias SukhiFedi.Views.Notification
   alias SukhiFedi.Views.Relay
@@ -78,11 +79,12 @@ defmodule SukhiFedi.Integration.RelaysTest do
     end
   end
 
-  describe "unsubscribe/1" do
+  describe "unsubscribe/2" do
     test "sends the Undo that echoes our Follow, then drops the row" do
       relay = accepted_relay!()
+      admin = local!("relay_admin")
 
-      assert {:ok, _} = manual(fn -> Relays.unsubscribe(relay.id) end)
+      assert {:ok, _} = manual(fn -> Relays.unsubscribe(relay.id, admin.id) end)
 
       assert [job] = delivered_jobs()
       assert job.args["inbox_url"] == @relay_inbox
@@ -97,20 +99,30 @@ defmodule SukhiFedi.Integration.RelaysTest do
       assert undo["object"]["object"] == @public
 
       assert Repo.get(Relay, relay.id) == nil
+
+      audit = AccountRepo.get_by!(AdminAudit, action: "relay_unsubscribed")
+      assert audit.admin_account_id == admin.id
+      assert audit.target_domain == "relay.example"
+      assert audit.metadata["actor_uri"] == @relay_actor
     end
 
     test "a row from before we recorded the Follow leaves locally, quietly" do
       relay =
         Repo.insert!(Relay.changeset(%Relay{}, %{actor_uri: @relay_actor, inbox_uri: @relay_inbox, state: "accepted"}))
 
-      assert {:ok, _} = manual(fn -> Relays.unsubscribe(relay.id) end)
+      admin = local!("relay_admin")
+
+      assert {:ok, _} = manual(fn -> Relays.unsubscribe(relay.id, admin.id) end)
 
       assert delivered_jobs() == []
       assert Repo.get(Relay, relay.id) == nil
     end
 
-    test "an unknown id is not found" do
-      assert {:error, :not_found} = Relays.unsubscribe(999_999)
+    test "an unknown id is not found, and writes no audit" do
+      admin = local!("relay_admin")
+
+      assert {:error, :not_found} = Relays.unsubscribe(999_999, admin.id)
+      refute AccountRepo.exists?(from(a in AdminAudit, where: a.admin_account_id == ^admin.id))
     end
   end
 

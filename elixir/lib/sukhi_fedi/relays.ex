@@ -20,12 +20,14 @@ defmodule SukhiFedi.Relays do
   """
 
   import Ecto.Query
+  import SukhiShared.Uuid, only: [is_uuid: 1]
 
+  alias Ecto.Multi
   alias SukhiFedi.AP.ActorJson
   alias SukhiFedi.AP.Instructions.Extract
   alias SukhiFedi.Federation.ActorFetcher
   alias SukhiShared.UrlGuard
-  alias SukhiFedi.Repo
+  alias SukhiFedi.{Audit, Repo}
   alias SukhiFedi.Schema.Account
   alias SukhiFedi.Views.Relay
 
@@ -44,7 +46,8 @@ defmodule SukhiFedi.Relays do
   The actor is fetched first: it decides the canonical `actor_uri` (the
   `id` the relay calls itself, which may differ from the URL typed in)
   and the inbox we deliver to. A relay we can't fetch is a relay we
-  can't follow, so nothing is written in that case.
+  can't follow, so nothing is written in that case. The row and its audit
+  row (`relay_subscribed`) are written together, before the `Follow` goes.
   """
   @spec subscribe(String.t(), Account.t()) ::
           {:ok, Relay.t()}
@@ -67,13 +70,14 @@ defmodule SukhiFedi.Relays do
   end
 
   @doc """
-  Unsubscribe: send the `Undo` that matches the original `Follow`, then
-  drop the row. The row goes whether or not the Undo can be built — a
-  subscription we can no longer address is one we should stop honouring
-  locally either way.
+  Unsubscribe, as the admin `by_id`: send the `Undo` that matches the
+  original `Follow`, then drop the row and write its audit row
+  (`relay_unsubscribed`). The row goes whether or not the Undo can be
+  built — a subscription we can no longer address is one we should stop
+  honouring locally either way.
   """
-  @spec unsubscribe(String.t()) :: {:ok, Relay.t()} | {:error, :not_found}
-  def unsubscribe(id) do
+  @spec unsubscribe(term(), String.t()) :: {:ok, Relay.t()} | {:error, :not_found | term()}
+  def unsubscribe(id, by_id) when is_uuid(by_id) do
     case (uuid = SukhiFedi.Coercion.parse_uuid(id)) && Repo.get(Relay, uuid) do
       nil ->
         {:error, :not_found}
@@ -84,7 +88,14 @@ defmodule SukhiFedi.Relays do
           activity -> deliver(activity, relay)
         end
 
-        Repo.delete(relay)
+        Multi.new()
+        |> Multi.delete(:relay, relay)
+        |> Audit.add_multi(fn _ -> audit("relay_unsubscribed", relay, by_id) end)
+        |> Repo.transaction()
+        |> case do
+          {:ok, %{relay: gone}} -> {:ok, gone}
+          {:error, _step, reason, _so_far} -> {:error, reason}
+        end
     end
   end
 
@@ -161,25 +172,41 @@ defmodule SukhiFedi.Relays do
   end
 
   defp insert(actor_uri, inbox_uri, %Account{} = admin) do
-    %Relay{}
-    |> Relay.changeset(%{
-      actor_uri: actor_uri,
-      inbox_uri: inbox_uri,
-      state: "pending",
-      decided_by_id: admin.id,
-      follow_actor_uri: ActorJson.actor_uri(admin),
-      follow_activity_id: mint_activity_id()
-    })
-    |> Repo.insert()
+    changeset =
+      Relay.changeset(%Relay{}, %{
+        actor_uri: actor_uri,
+        inbox_uri: inbox_uri,
+        state: "pending",
+        decided_by_id: admin.id,
+        follow_actor_uri: ActorJson.actor_uri(admin),
+        follow_activity_id: mint_activity_id()
+      })
+
+    Multi.new()
+    |> Multi.insert(:relay, changeset)
+    |> Audit.add_multi(fn %{relay: relay} -> audit("relay_subscribed", relay, admin.id) end)
+    |> Repo.transaction()
     |> case do
-      {:ok, %Relay{} = relay} ->
+      {:ok, %{relay: relay}} ->
         {:ok, relay}
 
       # `relay_endpoints/2` already guaranteed both required fields, so
-      # the only changeset left that can fail is the unique actor_uri.
-      {:error, _changeset} ->
+      # the only way the row itself fails is the unique actor_uri.
+      {:error, :relay, _changeset, _so_far} ->
         {:error, :already_subscribed}
+
+      {:error, _step, reason, _so_far} ->
+        {:error, reason}
     end
+  end
+
+  defp audit(action, %Relay{} = relay, by_id) do
+    %{
+      action: action,
+      admin_account_id: by_id,
+      target_domain: Extract.actor_host(relay.actor_uri),
+      metadata: %{actor_uri: relay.actor_uri}
+    }
   end
 
   defp mint_activity_id do

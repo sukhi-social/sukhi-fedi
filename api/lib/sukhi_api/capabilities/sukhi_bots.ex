@@ -18,13 +18,14 @@ defmodule SukhiApi.Capabilities.SukhiBots do
 
   認可は `/api/admin/*` の admin scope ではなく「write scope + admin か」
   ── web も natadeco も token に admin scope を頼んでいないので、板を
-  立てる口(`Deco`)と同じ流儀にしている。中身は gateway の
-  `SukhiFedi.LocalAccounts.create_bot/2` と `rotate_bot_token/2`。
+  立てる口(`Deco`)と同じ流儀にしている。admin かどうかはルートの
+  `admin: true` を見てルーター(`SukhiApi.AdminAuth`)が確かめる。
+  中身は gateway の `SukhiFedi.LocalAccounts.create_bot/2` と `rotate_bot_token/2`。
   """
 
   use SukhiApi.Capability, addon: :mastodon_api
 
-  alias SukhiApi.{AdminAuth, GatewayRpc}
+  alias SukhiApi.GatewayRpc
   alias SukhiApi.Views.MastodonAccount
 
   @gateway SukhiFedi.LocalAccounts
@@ -32,28 +33,25 @@ defmodule SukhiApi.Capabilities.SukhiBots do
   @impl true
   def routes do
     [
-      {:post, "/api/v1/sukhi/bots", &create/1, scope: "write:accounts"},
-      {:post, "/api/v1/sukhi/bots/:id/token", &rotate_token/1, scope: "write:accounts"},
+      {:post, "/api/v1/sukhi/bots", &create/1, scope: "write:accounts", admin: true},
+      {:post, "/api/v1/sukhi/bots/:id/token", &rotate_token/1, scope: "write:accounts", admin: true},
       {:post, "/api/v1/sukhi/tokens", &issue_token/1, scope: "write:accounts"}
     ]
   end
 
   def create(req) do
-    with {:ok, admin} <- AdminAuth.require_admin(req) do
-      body = decode_body(req)
-      attrs = Map.take(body, ["username", "display_name"])
-      call(:create_bot, [admin.id, attrs], &ok(201, render(&1)))
-    else
-      {:error, :forbidden} -> ok(403, %{error: "admin_required"})
-    end
+    admin = req.assigns.current_account
+    body = decode_body(req)
+    attrs = Map.take(body, ["username", "display_name"])
+    call(:create_bot, [admin.id, attrs], &ok(201, render(&1)))
   end
 
   def rotate_token(req) do
-    with {:ok, admin} <- AdminAuth.require_admin(req),
-         {:ok, id} <- SukhiShared.Uuid.cast(req[:path_params]["id"]) do
+    admin = req.assigns.current_account
+
+    with {:ok, id} <- SukhiShared.Uuid.cast(req[:path_params]["id"]) do
       call(:rotate_bot_token, [admin.id, id], &ok(200, render(&1)))
     else
-      {:error, :forbidden} -> ok(403, %{error: "admin_required"})
       _ -> ok(400, %{error: "invalid_id"})
     end
   end

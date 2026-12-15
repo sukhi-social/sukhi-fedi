@@ -105,7 +105,11 @@ both stores.
 ## web-gov
 
 `web-gov/` is a static Svelte 5 page (no server of its own). Without a token it shows
-only the public window (who looks, which day). Logging in adds the greeter's tools.
+only the public window (who looks, which day). Logging in adds the greeter's tools,
+and the rest of the admin screens: きょうのこと, reports, accounts, feedback,
+つながる (blocks, bubble, relays, map), invites, announcements, emoji and 様子. These
+replace the gateway's old `/admin`, which now points each page at gov and closes in the
+next release ([GOV_PLAN.ja.md](GOV_PLAN.ja.md)). web-next's 設定 → 管理 links here.
 
 Login is OAuth authorization code **with PKCE (S256)**, as a public client: no secret
 is shipped to the browser. The page sends the visitor to `/oauth/authorize` on
@@ -118,11 +122,20 @@ and the app is owned by an admin; otherwise the consent is refused.
 
 ### Putting web-gov up
 
-Build settings are compile-time:
+One build serves every server. The page reads `/config.json` from beside its own
+files each time it starts:
+
+```json
+{"api_base": "https://sukhi.social", "client_id": "<client_id>"}
+```
+
+(`web-gov/config.example.json`). With no `config.json`, it falls back to
+`VITE_API_BASE` / `VITE_CLIENT_ID` given at build time, which is how `pnpm dev`
+runs; with neither, it talks to its own origin.
 
 ```bash
 cd web-gov
-VITE_API_BASE=https://sukhi.social VITE_CLIENT_ID=<client_id> pnpm build
+pnpm build
 ```
 
 1. **Register the app once** (an operator step, from the gateway's remote console;
@@ -138,7 +151,11 @@ VITE_API_BASE=https://sukhi.social VITE_CLIENT_ID=<client_id> pnpm build
    ```
 
    `redirect_uris` must match the page's address character for character (the trailing `/`).
-2. Build with that `client_id` (above), and copy `dist/` to `/srv/sukhi-gov` on the box.
+2. Build (above), copy `dist/` to `/srv/sukhi-gov` on the box, and put `config.json`
+   with that `client_id` next to it. When you copy a new build, keep `config.json`
+   (for example `rsync -a --delete --exclude config.json dist/ /srv/sukhi-gov/`).
+   If `api_base` is not `https://sukhi.social`, change `connect-src` in the nginx
+   config to match.
 3. nginx: [`infra/nginx/sukhi-gov.conf`](../infra/nginx/sukhi-gov.conf). The box's 443 is a
    `stream` that routes by SNI to an inner http server on 127.0.0.1:8443, so gov is
    one more line in the stream `map` (`gov.sukhi.social 127.0.0.1:8443;`), this
@@ -147,6 +164,8 @@ VITE_API_BASE=https://sukhi.social VITE_CLIENT_ID=<client_id> pnpm build
    certificate that covers `*.sukhi.social`. The config lists `X25519MLKEM768` first, or
    Cloudflare gets a 525.
 4. `JOIN_GREETER` and `JOIN_CHECK_DAYS` ([`ENV.md`](ENV.md)) set on the gateway.
+5. If gov is not at `gov.<your domain>`, set `GOV_URL` on the gateway and on web-next
+   ([`ENV.md`](ENV.md)) so their links to gov go to the right place.
 
 CORS: the gateway already answers `*` with the `Authorization` header, so nothing to add.
 

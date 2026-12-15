@@ -187,6 +187,51 @@ defmodule SukhiFedi.Integration.ModerationTest do
     end
   end
 
+  describe "report_context/1" do
+    test "gathers the other reports on the account and what admins did to it and its server" do
+      admin = create_account!("rc_admin")
+      reporter = create_account!("rc_reporter")
+      crook = create_remote_account!("crook", "shady.example")
+      bystander = create_remote_account!("someone", "elsewhere.example")
+
+      {:ok, earlier} = Moderation.create_report(%{account_id: reporter.id, target_id: crook.id, comment: "first"})
+      {:ok, _} = Moderation.resolve_report(earlier.id, admin.id)
+      {:ok, _} = Moderation.create_report(%{account_id: reporter.id, target_id: crook.id, comment: "second"})
+      {:ok, _} = Moderation.create_report(%{account_id: reporter.id, target_id: bystander.id})
+      {:ok, this} = Moderation.create_report(%{account_id: reporter.id, target_id: crook.id, comment: "now"})
+
+      {:ok, _} = Moderation.suspend_account(crook.id, admin.id, "spam")
+      {:ok, _} = Moderation.block_instance("shady.example", "silence", "spam farm", admin.id)
+      {:ok, _} = Moderation.block_instance("elsewhere.example", "silence", nil, admin.id)
+
+      assert {:ok, context} = Moderation.report_context(this.id)
+
+      assert context.reports.total == 2
+      assert context.reports.open == 1
+      assert context.reports.recent |> Enum.map(& &1.comment) |> Enum.sort() == ["first", "second"]
+      refute Enum.any?(context.reports.recent, &(&1.id == this.id))
+
+      assert context.actions |> Enum.map(& &1.action) |> Enum.sort() ==
+               ["account_suspended", "instance_blocked", "report_resolved"]
+
+      assert Enum.all?(context.actions, &(&1.admin_account_id == admin.id))
+      refute Enum.any?(context.actions, &(&1.target_domain == "elsewhere.example"))
+    end
+
+    test "a first report has nothing beside it" do
+      reporter = create_account!("rc_first_reporter")
+      target = create_account!("rc_first_target")
+      {:ok, report} = Moderation.create_report(%{account_id: reporter.id, target_id: target.id})
+
+      assert {:ok, %{reports: %{open: 0, total: 0, recent: []}, actions: []}} =
+               Moderation.report_context(report.id)
+    end
+
+    test "an unknown report is not found" do
+      assert {:error, :not_found} = Moderation.report_context(Ecto.UUID.generate(version: 7))
+    end
+  end
+
   defp create_account!(username) do
     %Account{username: username, display_name: username, summary: ""}
     |> insert_account!()

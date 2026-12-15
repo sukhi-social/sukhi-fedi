@@ -8,7 +8,10 @@
 pnpm install
 pnpm test    # vitest
 pnpm dev     # VITE_API_BASE に、api の origin
-VITE_API_BASE=https://sukhi.social VITE_CLIENT_ID=<client_id> pnpm build
+pnpm build   # どのサーバーにも同じ dist
 ```
+
+どこの API か・client_id は、ビルドに焼かず、置いた先の `/config.json` から起動のたびに読む
+(形は `config.example.json`)。無ければ `VITE_API_BASE` / `VITE_CLIENT_ID` に戻る。
 
 ログインは OAuth(PKCE)。登録した `redirect_uri` は、この頁のトップ(`origin/`)。
