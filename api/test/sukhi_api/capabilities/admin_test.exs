@@ -11,6 +11,7 @@ defmodule SukhiApi.Capabilities.AdminTest do
     def call(SukhiFedi.Addons.Moderation, fun, args, _t), do: lookup(:fake_moderation, fun, args)
     def call(SukhiFedi.Stats, fun, args, _t), do: lookup(:fake_stats, fun, args)
     def call(SukhiFedi.OAuth, fun, args, _t), do: lookup(:fake_oauth, fun, args)
+    def call(SukhiFedi.BlockImpact, fun, args, _t), do: lookup(:fake_impact, fun, args)
     def call(_, _, _, _), do: {:error, :not_connected}
 
     defp lookup(env_key, fun, args) do
@@ -36,7 +37,8 @@ defmodule SukhiApi.Capabilities.AdminTest do
       accounts: Application.get_env(:sukhi_api, :fake_accounts),
       moderation: Application.get_env(:sukhi_api, :fake_moderation),
       stats: Application.get_env(:sukhi_api, :fake_stats),
-      oauth: Application.get_env(:sukhi_api, :fake_oauth)
+      oauth: Application.get_env(:sukhi_api, :fake_oauth),
+      impact: Application.get_env(:sukhi_api, :fake_impact)
     }
 
     Application.put_env(:sukhi_api, :gateway_rpc_impl, FakeRpc)
@@ -44,6 +46,7 @@ defmodule SukhiApi.Capabilities.AdminTest do
     Application.put_env(:sukhi_api, :fake_accounts, %{})
     Application.put_env(:sukhi_api, :fake_moderation, %{})
     Application.put_env(:sukhi_api, :fake_stats, %{})
+    Application.put_env(:sukhi_api, :fake_impact, %{})
 
     on_exit(fn ->
       restore(:gateway_rpc_impl, prev.rpc)
@@ -52,6 +55,7 @@ defmodule SukhiApi.Capabilities.AdminTest do
       restore(:fake_moderation, prev.moderation)
       restore(:fake_stats, prev.stats)
       restore(:fake_oauth, prev.oauth)
+      restore(:fake_impact, prev.impact)
     end)
 
     :ok
@@ -388,6 +392,45 @@ defmodule SukhiApi.Capabilities.AdminTest do
 
       {:ok, resp} = Router.handle(req)
       assert resp.status == 404
+    end
+  end
+
+  describe "GET /api/admin/domain_blocks/impact" do
+    test "what blocking the domain would cut, for the domain asked, lower-cased" do
+      impact = %{
+        domain: "evil.example",
+        known_accounts: 12,
+        we_follow: %{follows: 5, people: 3},
+        they_follow: %{follows: 7, people: 4},
+        reports: %{open: 2, total: 6},
+        block: nil
+      }
+
+      Application.put_env(:sukhi_api, :fake_impact, %{{:for_domain, ["evil.example"]} => impact})
+
+      req =
+        authed("GET", "/api/admin/domain_blocks/impact", admin_fixture(), ["admin:read"], %{
+          query: "domain=Evil.Example"
+        })
+
+      {:ok, resp} = Router.handle(req)
+      assert resp.status == 200
+
+      assert %{
+               "domain" => "evil.example",
+               "known_accounts" => 12,
+               "we_follow" => %{"follows" => 5, "people" => 3},
+               "they_follow" => %{"follows" => 7, "people" => 4},
+               "reports" => %{"open" => 2, "total" => 6},
+               "block" => nil
+             } = JSON.decode!(resp.body)
+    end
+
+    test "missing domain → 422" do
+      req = authed("GET", "/api/admin/domain_blocks/impact", admin_fixture(), ["admin:read"], %{query: ""})
+
+      {:ok, resp} = Router.handle(req)
+      assert resp.status == 422
     end
   end
 
