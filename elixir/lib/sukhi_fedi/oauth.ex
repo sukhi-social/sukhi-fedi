@@ -452,6 +452,34 @@ defmodule SukhiFedi.OAuth do
     n
   end
 
+  @doc """
+  The sessions an account holds whose scopes carry `prefix` (a fixed scope
+  prefix, such as a Matrix device's): each token not revoked that is still
+  live or can still be refreshed, with its scopes, its app's name and when
+  it was last used. A refresh revokes the token it replaces, so one
+  sign-in is one row here.
+  """
+  @spec scoped_sessions(String.t(), String.t()) :: [
+          %{scopes: [String.t()], app_name: String.t() | nil, last_used_at: DateTime.t() | nil}
+        ]
+  def scoped_sessions(account_id, prefix) when is_uuid(account_id) and is_binary(prefix) do
+    now = utc_now()
+    # the prefix is ours, not a caller's: escape LIKE's own characters all the same
+    pattern = "%" <> String.replace(prefix, ~r/[\\%_]/, "\\\\\\0") <> "%"
+
+    from(t in OauthAccessToken,
+      join: a in OauthApp,
+      on: a.id == t.app_id,
+      where:
+        t.account_id == ^account_id and is_nil(t.revoked_at) and
+          (is_nil(t.expires_at) or t.expires_at > ^now or not is_nil(t.refresh_token_hash)) and
+          like(t.scopes, ^pattern),
+      select: %{scopes: t.scopes, app_name: a.name, last_used_at: t.last_used_at}
+    )
+    |> AccountRepo.all()
+    |> Enum.map(&%{&1 | scopes: split_scopes(&1.scopes)})
+  end
+
   # ── internals ────────────────────────────────────────────────────────────
 
   # Access tokens previously never expired (expires_at NULL), so a leaked

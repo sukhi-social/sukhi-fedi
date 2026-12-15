@@ -137,4 +137,37 @@ defmodule SukhiFedi.Integration.MatrixClientTest do
     token = token!(app, suspended, "#{@api} #{@device}")
     assert {403, %{"errcode" => "M_USER_SUSPENDED"}} = whoami(token)
   end
+
+  defp call(method, path, token, params \\ nil) do
+    conn = if params, do: conn(method, path, params), else: conn(method, path)
+    conn = conn |> Plug.Conn.put_req_header("authorization", "Bearer " <> token) |> Matrix.Plug.call([])
+    {conn.status, JSON.decode!(conn.resp_body)}
+  end
+
+  test "a user's devices are their sign-ins, named by their app until they name them" do
+    {_, app} = element()
+    account = account!("mx_erin")
+    phone = token!(app, account, "#{@api} #{@device}")
+    laptop = token!(app, account, "#{@api} urn:matrix:client:device:LAPTOPABCD")
+    # another person's device is not listed
+    _ = token!(app, account!("mx_frank"), "#{@api} urn:matrix:client:device:FRANKPHONE")
+
+    assert {200, %{"devices" => devices}} = call(:get, "/_matrix/client/v3/devices", phone)
+    assert Enum.map(devices, & &1["device_id"]) |> Enum.sort() == ["LAPTOPABCD", "PHONEABCDE"]
+    assert Enum.all?(devices, &(&1["display_name"] == "Element"))
+    # the phone's token has just been used
+    assert %{"last_seen_ts" => seen} = Enum.find(devices, &(&1["device_id"] == "PHONEABCDE"))
+    assert is_integer(seen)
+
+    assert {200, %{}} = call(:put, "/_matrix/client/v3/devices/LAPTOPABCD", phone, %{"display_name" => "Laptop"})
+    assert {200, %{"display_name" => "Laptop"}} = call(:get, "/_matrix/client/v3/devices/LAPTOPABCD", laptop)
+
+    assert {404, %{"errcode" => "M_NOT_FOUND"}} = call(:get, "/_matrix/client/v3/devices/FRANKPHONE", phone)
+    assert {404, %{"errcode" => "M_NOT_FOUND"}} = call(:put, "/_matrix/client/v3/devices/FRANKPHONE", phone, %{"display_name" => "x"})
+    assert {403, %{"errcode" => "M_FORBIDDEN"}} = call(:delete, "/_matrix/client/v3/devices/LAPTOPABCD", phone)
+
+    # a signed-out device is gone from the list
+    :ok = OAuth.revoke_token(%{"client_id" => app.client_id, "token" => laptop})
+    assert {200, %{"devices" => [%{"device_id" => "PHONEABCDE"}]}} = call(:get, "/_matrix/client/v3/devices", phone)
+  end
 end

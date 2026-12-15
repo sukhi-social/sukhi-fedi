@@ -25,6 +25,7 @@ defmodule SukhiFedi.Addons.Matrix do
       `SukhiFedi.Matrix.Client.Keys`; the server never reads a message.
       Who is typing and how far each member has read are passed on by
       `SukhiFedi.Matrix.Client.Ephemeral`; who is typing is kept in memory only.
+      A user's devices are their sign-ins (`SukhiFedi.Matrix.Client.Devices`).
 
   Every other `/_matrix/*` path gets what the spec says for an endpoint a
   server does not implement (404 `M_UNRECOGNIZED`).

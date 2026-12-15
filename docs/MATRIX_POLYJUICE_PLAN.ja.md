@@ -258,6 +258,12 @@ Matrix.Room ──► Matrix.Rules.check/3, resolve/3 ──► 主 (答えを�
 - `/sync` の参加しているルームの `ephemeral` に、`m.typing` と `m.receipt` を入れる。何も話されていなくても、入力中や既読が変わったルームは来る。新しく入ったルームには、それまでの既読を全部つける。置いたら、見える人の待っている sync を鳴らす(ルームの人、private と読んだ印は本人だけ)。
 - 知っている弱いところ: 入力中の時間切れは、待っている sync を鳴らさない(待ちの時間が切れたときに拾う)。入力中はノードごとのメモリなので、ノードが二つ以上になったら、ほかのノードの人には見えない(ルームのプロセスと同じく、いまは一つのノード)。
 
+**端末の一覧:**
+- `SukhiFedi.Matrix.Client.Devices`。端末とは、サインインのこと: そのアカウントの OAuth トークンで、端末の scope(`urn:matrix:client:device:<id>`)をもち、取り消されておらず、生きているか、まだ refresh できるもの(`SukhiFedi.OAuth.scoped_sessions/2`)。だから一覧はいつも「まだ呼んでこられるもの」で、それを別に持つ表はない。同じ端末の二度のサインインは一つにまとめる。
+- 名前は、本人がつけるまではアプリの名前(Element など)。つけた名前だけを `SukhiFedi.Views.MatrixDevice` に置く(`SukhiFedi.Matrix.Store.Devices`)。最後に見えた時は、トークンが最後に使われた時。つけた名前は `keys/query` の `unsigned.device_display_name` にも出る。
+- 道: `GET /devices`、`GET`・`PUT /devices/{deviceId}`。見えるのも名前を変えられるのも自分の端末だけ。
+- **端末のサインアウト(`DELETE /devices/{deviceId}`、`POST /delete_devices`)は、いまは断る(403)。** 仕様ではもう一度本人だと確かめることが要り、cross-signing の置き換えと同じ問題。→ §6 の Q6。
+
 ## 5. テスト
 
 - **sara の試し**(`sara/matrix/tests/`、16 本)は、そのまま CI で走らせる。stage0(isara)と sara2c の実行ファイルの両方で同じ答えになることも見る。
@@ -292,8 +298,9 @@ Matrix.Room ──► Matrix.Rules.check/3, resolve/3 ──► 主 (答えを�
   drops 自身の依存は `nimble_options` と `telemetry`(ecto は optional)。
 - 推し: 受け入れる。固定のコミットを mix.lock で見張る。外すと、型の部分だけ polyjuice_util を写すことになる。
 
-**Q6. cross-signing の鍵の置き換えを、どう確かめるか。**(2026-12-15、§4.4 の E2EE から)
-- いまは、一度置いたら置き換えられない(断る)。すべての端末をなくした人が、自分を確かめなおせない。
+**Q6. cross-signing の鍵の置き換えと、端末のサインアウトを、どう確かめるか。**(2026-12-15、§4.4 の E2EE と端末の一覧から)
+- いまは、cross-signing の鍵は一度置いたら置き換えられない(断る)。すべての端末をなくした人が、自分を確かめなおせない。
+- 端末のサインアウトも、Matrix からは断っている。なくした端末を切るには、いまは sukhi 側でトークンを取り消すしかない。
 - 推し: sukhi の設定に「cross-signing を作りなおす」の承認ボタンを置き、押してから 10 分だけ置き換えを通す(Matrix 1.15 の `m.oauth` の段がこの形)。
 - もう一つの道: パスワードかパスキーで、その場で確かめる(UIA の `m.login.password` に近い)。
 

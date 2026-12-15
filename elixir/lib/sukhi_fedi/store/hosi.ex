@@ -82,7 +82,8 @@ defmodule SukhiFedi.Store.Hosi do
       SukhiFedi.Views.MatrixCrossSigningKey,
       SukhiFedi.Views.MatrixKeySignature,
       SukhiFedi.Views.MatrixToDevice,
-      SukhiFedi.Views.MatrixReceipt
+      SukhiFedi.Views.MatrixReceipt,
+      SukhiFedi.Views.MatrixDevice
     ]
   end
 

@@ -43,6 +43,7 @@ defmodule SukhiFedi.Matrix.Client.Keys do
   alias SukhiFedi.Matrix.{Keys, Store, Wake}
   alias SukhiFedi.Matrix.Client.Auth
   alias SukhiFedi.Matrix.Store.Keys, as: KeyStore
+  alias SukhiFedi.Matrix.Store.Devices, as: DeviceStore
 
   @type reply :: {pos_integer(), map()}
 
@@ -159,6 +160,7 @@ defmodule SukhiFedi.Matrix.Client.Keys do
       {local, remote} = Enum.split_with(Map.keys(wanted), &Matrix.local_user?/1)
 
       devices = Enum.group_by(KeyStore.device_keys(local), & &1.user_id)
+      names = DeviceStore.names(local)
 
       device_keys =
         Map.new(local, fn user_id ->
@@ -168,7 +170,7 @@ defmodule SukhiFedi.Matrix.Client.Keys do
             for row <- Map.get(devices, user_id, []),
                 only == [] or row.device_id in only,
                 into: %{},
-                do: {row.device_id, row.keys}
+                do: {row.device_id, named(row, names)}
 
           {user_id, shown}
         end)
@@ -185,6 +187,14 @@ defmodule SukhiFedi.Matrix.Client.Keys do
            cross |> Enum.filter(&(&1.user_id == who.user_id)) |> cross_signing("user_signing", fn _, k -> k end),
          "failures" => failures(remote)
        }}
+    end
+  end
+
+  # the name the user gave the device, as the spec carries it
+  defp named(row, names) do
+    case names[{row.user_id, row.device_id}] do
+      nil -> row.keys
+      name -> Map.update(row.keys, "unsigned", %{"device_display_name" => name}, &Map.put(&1, "device_display_name", name))
     end
   end
 

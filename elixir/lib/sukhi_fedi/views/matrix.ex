@@ -490,3 +490,40 @@ defmodule SukhiFedi.Views.MatrixReceipt do
   def read_changeset(row, event_id, event_at, ts, stream),
     do: change(row, event_id: event_id, event_at: event_at, ts: ts, stream: stream)
 end
+
+defmodule SukhiFedi.Views.MatrixDevice do
+  @moduledoc """
+  The name a local user gave one of their Matrix devices. A device itself
+  is a sign-in (an OAuth token granted for it), so only the name is kept
+  here, and only once the user has set one: before that, a device goes by
+  its app's name.
+  """
+  use Ecto.Schema
+  use Ecto.Hosi.View
+  import Ecto.Changeset
+
+  hosi_where(type: "matrix-device")
+  hosi_owner(:nobody)
+  hosi_final([:user_id, :device_id])
+  hosi_unique([:user_id, :device_id], name: "matrix_devices_user_device_index")
+
+  @primary_key {:id, Ecto.Hosi.UUIDv7, read_after_writes: true}
+  schema "matrix_devices" do
+    hosi_attributes(SukhiFedi.Views.ActivityPub, type: :type, registered_at: :registered_at)
+
+    field :user_id, :string, source: :"matrix-device/user-id"
+    field :device_id, :string, source: :"matrix-device/device-id"
+    field :display_name, :string, source: :"matrix-device/display-name"
+  end
+
+  def changeset(row, attrs) do
+    row
+    |> cast(attrs, [:user_id, :device_id, :display_name])
+    |> validate_required([:user_id, :device_id, :display_name])
+    |> SukhiFedi.Views.Ids.put_new_id(:registered_at)
+    |> unique_constraint([:user_id, :device_id], name: "matrix_devices_user_device_index")
+  end
+
+  @doc "A new name."
+  def name_changeset(row, name), do: change(row, display_name: name)
+end

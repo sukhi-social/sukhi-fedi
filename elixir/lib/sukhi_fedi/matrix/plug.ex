@@ -25,7 +25,8 @@ defmodule SukhiFedi.Matrix.Plug do
   account data and push rules (`SukhiFedi.Matrix.Client.AccountData`),
   profiles (`SukhiFedi.Matrix.Client.Profile`), encryption keys and
   to-device messages (`SukhiFedi.Matrix.Client.Keys`), typing, receipts and
-  the read marker (`SukhiFedi.Matrix.Client.Ephemeral`) and files
+  the read marker (`SukhiFedi.Matrix.Client.Ephemeral`), the user's devices
+  (`SukhiFedi.Matrix.Client.Devices`) and files
   (`SukhiFedi.Matrix.Client.Media`: `POST /_matrix/media/v3/upload`, and
   `config`, `download` and `thumbnail` under `/_matrix/client/v1/media`). Each of
   these but the first four needs a user: `SukhiFedi.Matrix.Client.Auth` says
@@ -43,7 +44,7 @@ defmodule SukhiFedi.Matrix.Plug do
 
   alias SukhiFedi.Matrix
   alias SukhiFedi.Matrix.{Client, ClientRegistration, ServerKeys}
-  alias SukhiFedi.Matrix.Client.{AccountData, Auth, Ephemeral, Keys, Media, Profile}
+  alias SukhiFedi.Matrix.Client.{AccountData, Auth, Devices, Ephemeral, Keys, Media, Profile}
 
   @unrecognized JSON.encode!(%{"errcode" => "M_UNRECOGNIZED", "error" => "Unrecognized request"})
 
@@ -177,6 +178,19 @@ defmodule SukhiFedi.Matrix.Plug do
 
   defp user(["sendToDevice", type, txn]),
     do: {:user, %{"PUT" => fn conn, who -> Keys.send_to_device(who, type, txn, body(conn)) end}}
+
+  defp user(["devices"]), do: {:user, %{"GET" => fn _, who -> Devices.list(who) end}}
+
+  defp user(["devices", device_id]) do
+    {:user,
+     %{
+       "GET" => fn _, who -> Devices.get(who, device_id) end,
+       "PUT" => fn conn, who -> Devices.put(who, device_id, body(conn)) end,
+       "DELETE" => fn _, who -> Devices.delete(who) end
+     }}
+  end
+
+  defp user(["delete_devices"]), do: {:user, %{"POST" => fn _, who -> Devices.delete(who) end}}
 
   defp user(["rooms", room | rest]), do: room(room, rest)
   defp user(_), do: nil

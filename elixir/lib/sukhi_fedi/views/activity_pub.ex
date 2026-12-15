@@ -67,7 +67,8 @@ defmodule SukhiFedi.Views.ActivityPub do
     "matrix-cross-signing-key",
     "matrix-key-signature",
     "matrix-to-device",
-    "matrix-receipt"
+    "matrix-receipt",
+    "matrix-device"
   ]
 
   attribute(:type, :keyword, values: @types, record_type: true)
