@@ -338,6 +338,11 @@ defmodule SukhiFedi.Release do
       do: raise("the gateway is running here: stop it, then run this with eval")
 
     load_app()
+
+    # before anything is moved: the target must not be a 0.4 server's database
+    {:ok, _, _} =
+      Ecto.Migrator.with_repo(SukhiFedi.AccountRepo, fn _ -> SukhiFedi.Legacy.Import.ensure_new_database!() end)
+
     dir = Path.join(SukhiFedi.Store.Config.current().dir, "ecto_hosi")
 
     if File.exists?(dir) do

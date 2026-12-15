@@ -30,6 +30,7 @@
 #   SUKHI_CLI         podman | docker                               (podman if found, else docker)
 #   SUKHI_WORK_DIR    where the dump, rows.edn and the reports go   (./sukhi-migrate-0.4)
 #   SUKHI_UNIT        the new gateway's unit, which must be stopped (sukhi-gateway)
+#   SUKHI_ASSUME_STOPPED=1  the new gateway is not that unit (or runs as another user): you say it is stopped
 #   SUKHI_SCOPE       user | system                                 (user)
 #   SUKHI_PG_IMAGE    for pg_dump when the host has none            (docker.io/library/postgres:16)
 #   SUKHI_ALLOW_PENDING=1  export even with an undelivered outbox or due jobs (they are dropped)
@@ -75,6 +76,25 @@ url_parts() {
   echo "$host $port $name"
 }
 
+# ecto://USER:PASS@HOST:PORT/NAME → postgresql://USER@HOST:PORT/NAME, and the percent-decoded PASS
+# alone, so the password goes to pg_dump in PGPASSWORD and not in its command line (`ps`).
+pg_url() {
+  local rest="${OLD_DATABASE_URL#*://}"
+  case "$rest" in
+    *@*) local user="${rest%%@*}"; echo "postgresql://${user%%:*}@${rest#*@}" ;;
+    *) echo "postgresql://$rest" ;;
+  esac
+}
+
+pg_pass() {
+  local rest="${OLD_DATABASE_URL#*://}" userinfo pass
+  case "$rest" in *@*) ;; *) return 0 ;; esac
+  userinfo="${rest%%@*}"
+  case "$userinfo" in *:*) ;; *) return 0 ;; esac
+  pass="${userinfo#*:}"
+  printf '%b' "${pass//%/\\x}"
+}
+
 env_value() { sed -n "s/^$1=//p" "$SUKHI_ENV_FILE" | tail -n 1 | tr -d '"'"'"; }
 
 # The import and the reset write the NEW database: refuse if it is the old one.
@@ -92,10 +112,20 @@ not_the_old_db() {
   fi
 }
 
+# Only "inactive" or "failed" says stopped. An answer that is not one of those (no user bus when
+# run as another user or root, a unit of another name) is not "stopped": the reset empties tables,
+# so say so by hand with SUKHI_ASSUME_STOPPED=1 (the new gateway runs some other way and is stopped).
 unit_stopped() {
-  if "${SCTL[@]}" is-active --quiet "$UNIT" 2>/dev/null; then
-    die "$UNIT is running. The import opens the store itself: ${SCTL[*]} stop $UNIT"
-  fi
+  [ "${SUKHI_ASSUME_STOPPED:-0}" = 1 ] && return 0
+  local state
+  state="$("${SCTL[@]}" is-active "$UNIT" 2>&1 || true)"
+  case "$state" in
+    inactive|failed) ;;
+    active|activating|reloading|deactivating)
+      die "$UNIT is running. The import opens the store itself: ${SCTL[*]} stop $UNIT" ;;
+    *)
+      die "cannot tell whether $UNIT is stopped (${SCTL[*]} says: ${state:-nothing}). Run this as the user of the unit (SUKHI_SCOPE), or stop the new gateway yourself and set SUKHI_ASSUME_STOPPED=1" ;;
+  esac
 }
 
 # One run of the new image: `bin/combined eval CODE`, with the new server's settings.
@@ -124,16 +154,19 @@ cmd_backup() {
   read -r host port name <<<"$(url_parts "$OLD_DATABASE_URL")"
   local out
   out="$WORK/old-$name-$(date -u +%Y%m%dT%H%M%SZ).dump"
-  local pgurl="postgresql://${OLD_DATABASE_URL#*://}"
+  local pgurl
+  pgurl="$(pg_url)"
+  export PGPASSWORD
+  PGPASSWORD="$(pg_pass)"
   say "pg_dump $name → $out"
   if command -v pg_dump >/dev/null; then
     pg_dump --format=custom --file="$out" "$pgurl"
-    pg_restore --list "$out" >/dev/null || die "the dump does not read back: $out" 3
+    pg_restore --list "$out" >/dev/null || die "the dump's table of contents does not read: $out" 3
   else
     # shellcheck disable=SC2206
-    "$CLI" run --rm ${SUKHI_PODMAN_ARGS:-} -v "$(cd "$WORK" && pwd):/dump:Z" "$PG_IMAGE" \
+    "$CLI" run --rm -e PGPASSWORD ${SUKHI_PODMAN_ARGS:-} -v "$(cd "$WORK" && pwd):/dump:Z" "$PG_IMAGE" \
       sh -c "pg_dump --format=custom --file=/dump/$(basename "$out") '$pgurl' && pg_restore --list /dump/$(basename "$out") >/dev/null" \
-      || die "pg_dump failed (or the dump does not read back)" 3
+      || die "pg_dump failed (or the dump's table of contents does not read)" 3
   fi
   say "backup: $out ($(du -h "$out" | cut -f1))"
 }

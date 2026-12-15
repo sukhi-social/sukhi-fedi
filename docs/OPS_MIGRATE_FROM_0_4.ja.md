@@ -46,7 +46,7 @@
 - 古いサーバーが **ちょうど a6253f7** であること。違う版なら書き出しが止まる(最新のマイグレーションが `20261029000001` か見る)。先に a6253f7 へ上げて、一度起動しておく。
 - 新しい版の設定一式(`docs/OPS_PREPARE.ja.md` と `OPS_DEPLOY.ja.md`): combined の image(`ghcr.io/sukhi-social/sukhi-fedi-combined:v1`)、環境変数のファイル(`LEGAL_FLAVOR`、`DB_*` は**新しい DB 名**、`SUKHI_STORE` は**消す**)、`instance.json`、データのボリューム。ドメインは同じにする(アドレスが変わると別人になる)。
 - 古い compose に **watchtower** があるなら止めておく(移している最中に古い側の image が替わらないように)。
-- 置き場: 控えと rows.edn が入るだけの空き(目安: DB の大きさの 2〜3 倍)。
+- 置き場: 控えと rows.edn が入るだけの空き(目安: DB の大きさの 2〜3 倍)。`reset` は新しいストアを消さずに**よける**ので、やり直すたびにその分も増える。
 
 スクリプトの設定(詳しくは `scripts/sukhi-migrate-0.4.sh` の先頭):
 
@@ -64,7 +64,7 @@ export SUKHI_WORK_DIR=/srv/sukhi-migrate-0.4
 
 1. **知らせる。** いつ止めるか、予約投稿は前日までに投稿か取り消しを、と伝える。
 2. **数える(何も書かない):** `scripts/sukhi-migrate-0.4.sh check`
-   表ごとの行数、外す表と理由、送り残し(`outbox` / `jobs_due`)、先の予定の仕事(`jobs_booked`、仕事の種類ごと)が出る。版が違えばここで止まる。
+   表ごとの行数、外す表と理由、送り残し(`outbox` / `jobs_due`)と、`jobs_due` の内訳(仕事の種類と状態ごと: `jobs_due_by`)、先の予定の仕事(`jobs_booked`、仕事の種類ごと)が出る。版が違えばここで止まる。時刻を過ぎた予約(`scheduled`)は、止まっているサーバーが動かさないので `jobs_due` に数える。
 3. **受け付けを止めて、送り残しを待つ。** 入口(cloudflared や nginx)を止めて、外からの受信と書き込みを止める。他のサーバーは 5xx を受けると、あとで送り直してくれる。古いアプリはそのまま動かして、`check` の `outbox` と `jobs_due` が 0 になるまで待つ。
 4. **古いアプリを止める**(PostgreSQL だけ残す): `docker compose stop gateway delivery bun api`
 5. **控え:** `scripts/sukhi-migrate-0.4.sh backup` — `pg_dump -Fc` を取り、読み戻せるかも確かめる。
@@ -73,6 +73,8 @@ export SUKHI_WORK_DIR=/srv/sukhi-migrate-0.4
    rows.edn が manifest と同じか確かめ、新しい DB の表を作ってから取り込む。最後に、書き出した行が全部読まれたかを表ごとに照らす。表ごとのレポート(書いた数・飛ばした理由)は `import.log` に残る。
 8. **新しい版を起動して、確かめてから開ける。** 管理者でサインインできる、自分の投稿とフォロワー数が見える、デコの看板がある、を見てから入口を戻す。
 
+**compose でない古い側**(haloy など、アプリが単一のコンテナで、DB や NATS が別コンテナの箱)では、3・4 の「入口を止める」「`docker compose stop gateway delivery bun api`」を、その箱のやり方に読み替える。入口(nginx など)が**他のサーバーと共用**なら、それごとは止めない(止めると巻き込む)。そのサーバーの名前だけ、前段(Cloudflare など)で受け付けを止める。
+
 時間の目安: 取り込みは行数しだい(未計測)。止めている時間を短くしたければ、前日に 2・5・6・7 を練習として通しておく(`reset` で新しい側は何度でも空にできる)。
 
 ## 5. 途中で止まったら
@@ -80,6 +82,7 @@ export SUKHI_WORK_DIR=/srv/sukhi-migrate-0.4
 - `check` / `export` が止まった: 古い DB は読んだだけ。理由を読んで直し、もう一度。
 - `import` が止まった: 新しい側に半分入っている。新しいユニットは止めたまま、
   `scripts/sukhi-migrate-0.4.sh reset --confirm "erase the new server's data"` → `import`。
+  `reset` は、対象の DB が 0.4 のもの(a6253f7 の最新の migration が入っている)なら、何も動かさずに止まる。新しい unit が systemd で見えないとき(別のユーザーで実行している、unit の名前が違う、など)は「止まっているか分からない」として止まる。自分で止めたうえで `SUKHI_ASSUME_STOPPED=1` を付ける。
   `reset` は新しいストアのディレクトリを `ecto_hosi.before-reset-<時刻>` に**よけて**(消さない)、取り込みが書く PostgreSQL の表を空にする。古い DB には触らない。
 
 ## 6. 決めたこと(既定)
@@ -99,5 +102,7 @@ export SUKHI_WORK_DIR=/srv/sukhi-migrate-0.4
 
 - `scripts/sukhi-migrate-0.4.sh` を実際の箱(docker / podman、ネットワーク、秘密の渡し方)で通していない。
 - 本物の大きさのデータでの時間と、hosigraph の書き込みの重さ。
+- **メモリ。** 取り込みは、移す表の行を、表ごとにメモリへ全部持つ(`Rows.stream` は一行ずつだが、集めてから書く)。投稿が数百万件の箱では、上限を実データで測ってから。
+- `jobs_due` が 0 にならない箱。古い `retryable` や `available` が残っていると、書き出しは `SUKHI_ALLOW_PENDING=1` でしか通らない。何が残っているかは、止まったときの内訳で見る。
 - ブースト・いいね・フォローの activity のアドレス(新しい版が作り直すもの)が、0.4 で送ったものと同じになるか。違うと、取り消し(Undo)が相手に届かないことがある。
 - 新しい版を開けた直後に、他のサーバーの送り直しがまとめて届いたときの重さ。

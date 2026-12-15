@@ -24,7 +24,7 @@ defmodule SukhiFedi.Legacy.Import do
   import Ecto.Query, only: [from: 2]
 
   alias SukhiFedi.{AccountRepo, Repo}
-  alias SukhiFedi.Legacy.Rows
+  alias SukhiFedi.Legacy.{ExportPg, Rows}
   alias SukhiFedi.Schema
   alias SukhiFedi.Views
 
@@ -90,6 +90,7 @@ defmodule SukhiFedi.Legacy.Import do
   """
   @spec run(Path.t()) :: map()
   def run(rows_path) do
+    ensure_new_database!()
     ensure_known!(rows_path)
     ensure_empty!()
     ensure_clean_pg!()
@@ -992,6 +993,7 @@ defmodule SukhiFedi.Legacy.Import do
         %{
           id: uuid(d["created_at"], d["id"]),
           username: SukhiFedi.AP.GroupJson.deco_username(d["slug"]),
+          slug: d["slug"],
           display_name: d["name"],
           summary: d["description"] || "",
           actor_type: "Group",
@@ -1011,7 +1013,7 @@ defmodule SukhiFedi.Legacy.Import do
     ctx = if clash == [], do: ctx, else: count(ctx, "decos", {:left, :plate_name_taken}, length(clash))
 
     rows
-    |> Enum.map(&Map.delete(&1, :old))
+    |> Enum.map(&Map.drop(&1, [:old, :slug]))
     |> Enum.chunk_every(@batch)
     |> Enum.each(&AccountRepo.insert_all(Schema.Account, &1))
 
@@ -1022,7 +1024,7 @@ defmodule SukhiFedi.Legacy.Import do
          |> struct()
          |> Views.Actor.changeset(%{
            id: p.id,
-           ap_id: SukhiFedi.AP.GroupJson.actor_uri(String.trim_trailing(p.username, "-deco")),
+           ap_id: SukhiFedi.AP.GroupJson.actor_uri(p.slug),
            username: p.username,
            kind: "Group"
          })}
@@ -1071,6 +1073,31 @@ defmodule SukhiFedi.Legacy.Import do
 
   # The PostgreSQL tables the import writes besides `accounts` (`@pg`, `legacy_ids`) must be empty
   # too: an alias row from an earlier try would stop the import after it had written the rest.
+  @doc """
+  Raises if the database `AccountRepo` points at is a 0.4 server's, i.e. has a6253f7's newest
+  migration in `schema_migrations`. Import and reset write and migrate their target; aimed at the
+  old database by mistake (a host name the script cannot tell apart), they would break the one
+  thing the move promises: the old database is only read.
+  """
+  def ensure_new_database! do
+    %{rows: [[present]]} =
+      AccountRepo.query!(
+        """
+        SELECT to_regclass('schema_migrations') IS NOT NULL
+           AND EXISTS (SELECT 1 FROM schema_migrations WHERE version = $1)
+        """,
+        [ExportPg.version()]
+      )
+
+    if present do
+      raise "this database holds a6253f7's newest migration (#{ExportPg.version()}): it is a " <>
+              "0.4 server's, not the new one's. The import and the reset write their target, " <>
+              "and the old database is only ever read. Point DB_NAME at the new database."
+    end
+
+    :ok
+  end
+
   defp ensure_clean_pg! do
     case Enum.find(["legacy_ids" | Enum.map(@pg, &elem(&1, 0))], fn table ->
            AccountRepo.exists?(from(r in table, select: 1))

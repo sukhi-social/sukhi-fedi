@@ -61,6 +61,37 @@ defmodule SukhiFedi.Integration.LegacyRehearsalTest do
     end
   end
 
+  test "a scheduled job whose time has passed is unfinished work; one for later is booked",
+       %{tmp_dir: dir} do
+    {:ok, pid} = Postgrex.start_link(Ecto.Repo.Supervisor.parse_url(@url))
+
+    insert = """
+    INSERT INTO oban_jobs (state, queue, worker, args, scheduled_at, inserted_at)
+    VALUES ('scheduled', 'default', $1, '{}', now() + ($2::text)::interval, now())
+    RETURNING id
+    """
+
+    %{rows: [[late]]} = Postgrex.query!(pid, insert, ["Rehearsal.Late", "-1 hour"])
+    %{rows: [[later]]} = Postgrex.query!(pid, insert, ["Rehearsal.Later", "1 day"])
+
+    try do
+      error =
+        assert_raise RuntimeError, ~r/jobs due/, fn ->
+          Legacy.ExportPg.run(@url, Path.join(dir, "rows.edn"))
+        end
+
+      assert error.message =~ "Rehearsal.Late (scheduled) 1"
+      refute error.message =~ "Rehearsal.Later"
+
+      manifest = Legacy.ExportPg.run(@url, Path.join(dir, "rows.edn"), dry_run: true, allow_pending: true)
+      assert manifest["pending"]["jobs_due"] == 1
+      assert manifest["pending"]["jobs_booked"] == %{"Rehearsal.Later" => 1}
+    after
+      Postgrex.query!(pid, "DELETE FROM oban_jobs WHERE id = ANY($1)", [[late, later]])
+      GenServer.stop(pid)
+    end
+  end
+
   test "a 0.4 store moves over: every row read, the people and their things on new ids",
        %{tmp_dir: dir} do
     out = Path.join(dir, "rows.edn")

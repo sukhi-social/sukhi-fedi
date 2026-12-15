@@ -95,6 +95,10 @@ defmodule SukhiFedi.Integration.LegacyImport04Test do
         has_actor: true, public_key_pem: "PEM", public_key_jwk: ~s({"kty":"RSA","n":"p"}),
         private_key_jwk: ~s({"kty":"RSA","d":"s"}), kind: "thread", created_at: @t0),
       line("decos", id: 71, slug: "dogs", name: "Dogs", has_actor: false, created_at: @t0),
+      # a slug that itself ends in "-deco": its address is `cats-deco-deco`, not `cats`'s
+      line("decos", id: 75, slug: "cats-deco", name: "Cats again", has_actor: true,
+        public_key_pem: "PEM2", public_key_jwk: ~s({"kty":"RSA","n":"q"}),
+        private_key_jwk: ~s({"kty":"RSA","d":"t"}), kind: "thread", created_at: @t0),
       line("deco_notes", id: 72, deco_id: 70, note_id: 1000, local_only: false,
         created_at: @t0),
       line("deco_followers", id: 73, deco_id: 70, follower_uri: @bob,
@@ -200,6 +204,11 @@ defmodule SukhiFedi.Integration.LegacyImport04Test do
     name = Repo.get!(Views.Actor, cats.actor_id)
     assert name.ap_id == "https://localhost:4000/users/cats-deco" and name.kind == "Group"
 
+    # a board whose slug ends in "-deco" keeps its own address, apart from the board `cats`
+    again = decos["cats-deco"]
+    assert Repo.get!(Views.Actor, again.actor_id).ap_id ==
+             "https://localhost:4000/users/cats-deco-deco"
+
     cats_id = cats.id
     assert %{account_id: ^alice, deco_id: ^cats_id, note_id: ^mine} = Repo.one!(Views.DecoNote)
     assert %{follower_id: ^bob, deco_id: ^cats_id} = Repo.one!(Views.DecoFollower)
@@ -224,5 +233,20 @@ defmodule SukhiFedi.Integration.LegacyImport04Test do
     # what is left is not refused, and not written
     refute Map.has_key?(report, "webauthn_challenges")
     refute Map.has_key?(report, "pull_peers")
+  end
+
+  test "a 0.4 server's own database is refused before anything is written", %{tmp_dir: dir} do
+    version = Legacy.ExportPg.version()
+    path = Path.join(dir, "missing.edn")
+
+    AccountRepo.query!("INSERT INTO schema_migrations (version, inserted_at) VALUES ($1, now())", [
+      version
+    ])
+
+    try do
+      assert_raise RuntimeError, ~r/0\.4 server's/, fn -> Legacy.Import.run(path) end
+    after
+      AccountRepo.query!("DELETE FROM schema_migrations WHERE version = $1", [version])
+    end
   end
 end

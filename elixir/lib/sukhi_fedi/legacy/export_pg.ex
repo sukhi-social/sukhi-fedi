@@ -14,8 +14,8 @@ defmodule SukhiFedi.Legacy.ExportPg do
     * one with work the old server has not finished (`allow_pending: true` goes on): activities in
       `outbox` not yet handed to delivery, and Oban jobs due now. The import moves neither.
 
-  Jobs booked for later (a scheduled post, a closing after its grace day) are not refused but
-  counted in the manifest by worker: the runbook says what to do with each.
+  Jobs booked for later (a scheduled post, a closing after its grace day: `scheduled`, and not yet
+  due) are not refused but counted in the manifest by worker: the runbook says what to do with each.
 
   Next to `rows.edn` it writes `rows.manifest.json`: rows per table, what was left out and why,
   the newest migration, the file's sha256.
@@ -132,44 +132,63 @@ defmodule SukhiFedi.Legacy.ExportPg do
     end
   end
 
-  # Work not finished: `due` is what would run now; `booked` is for later, by worker.
+  # Work not finished: `due` is what would run now (a `scheduled` job whose time has passed counts:
+  # Oban promotes it on a staging tick, which a stopped server never runs); `due_by` says which
+  # workers and states it is; `booked` is for later, by worker.
   defp pending(c, columns) do
     outbox =
       if Map.has_key?(columns, "outbox"),
         do: one(c, "SELECT count(*) FROM outbox WHERE status = 'pending'"),
         else: 0
 
-    {due, booked} =
+    {due, due_by, booked} =
       if Map.has_key?(columns, "oban_jobs") do
-        due =
-          one(c, """
-          SELECT count(*) FROM oban_jobs
-          WHERE state IN ('available', 'executing', 'retryable')
-          """)
+        due_by =
+          Postgrex.query!(
+            c,
+            """
+            SELECT worker || ' (' || state || ')', count(*) FROM oban_jobs
+            WHERE state IN ('available', 'executing', 'retryable')
+               OR (state = 'scheduled' AND scheduled_at <= transaction_timestamp())
+            GROUP BY 1
+            """,
+            []
+          ).rows
+          |> Map.new(fn [k, n] -> {k, n} end)
 
         booked =
           Postgrex.query!(
             c,
-            "SELECT worker, count(*) FROM oban_jobs WHERE state = 'scheduled' GROUP BY worker",
+            """
+            SELECT worker, count(*) FROM oban_jobs
+            WHERE state = 'scheduled' AND scheduled_at > transaction_timestamp()
+            GROUP BY worker
+            """,
             []
           ).rows
           |> Map.new(fn [w, n] -> {w, n} end)
 
-        {due, booked}
+        {due_by |> Map.values() |> Enum.sum(), due_by, booked}
       else
-        {0, %{}}
+        {0, %{}, %{}}
       end
 
-    %{"outbox" => outbox, "jobs_due" => due, "jobs_booked" => booked}
+    %{"outbox" => outbox, "jobs_due" => due, "jobs_due_by" => due_by, "jobs_booked" => booked}
   end
 
-  defp check_pending!(%{"outbox" => outbox, "jobs_due" => due}, opts) do
+  defp check_pending!(%{"outbox" => outbox, "jobs_due" => due} = pending, opts) do
     if (outbox > 0 or due > 0) and !opts[:allow_pending] do
       raise "the old server still has unfinished work (#{outbox} activities in outbox, " <>
-              "#{due} jobs due). The import moves neither: let the old server deliver it, " <>
-              "with its inbox closed, and export again. allow_pending: true drops it knowingly."
+              "#{due} jobs due: #{by(pending["jobs_due_by"])}). The import moves neither: let the " <>
+              "old server deliver it, with its inbox closed, and export again. " <>
+              "allow_pending: true drops it knowingly."
     end
   end
+
+  defp by(map) when map_size(map) == 0, do: "none"
+
+  defp by(map),
+    do: map |> Enum.sort_by(&{-elem(&1, 1), elem(&1, 0)}) |> Enum.map_join(", ", fn {k, n} -> "#{k} #{n}" end)
 
   defp choose(columns, opts) do
     columns
