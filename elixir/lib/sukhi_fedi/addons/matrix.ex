@@ -23,6 +23,8 @@ defmodule SukhiFedi.Addons.Matrix do
       and their files are sukhi uploads (`SukhiFedi.Matrix.Client.Media`).
       Encryption keys and to-device messages are kept and handed out by
       `SukhiFedi.Matrix.Client.Keys`; the server never reads a message.
+      Who is typing and how far each member has read are passed on by
+      `SukhiFedi.Matrix.Client.Ephemeral`; who is typing is kept in memory only.
 
   Every other `/_matrix/*` path gets what the spec says for an endpoint a
   server does not implement (404 `M_UNRECOGNIZED`).

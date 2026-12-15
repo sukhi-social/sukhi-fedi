@@ -23,14 +23,16 @@ defmodule SukhiFedi.Matrix.Room do
 
   @doc """
   What the addon supervises: the registry of room processes, their
-  supervisor, and where `/sync` waits for them (`SukhiFedi.Matrix.Wake`).
+  supervisor, where `/sync` waits for them (`SukhiFedi.Matrix.Wake`), and
+  who is typing (`SukhiFedi.Matrix.Typing`).
   """
   @spec children() :: [Supervisor.child_spec() | {module(), term()}]
   def children do
     [
       {Registry, keys: :unique, name: @registry},
       {DynamicSupervisor, name: @supervisor, strategy: :one_for_one},
-      Wake
+      Wake,
+      SukhiFedi.Matrix.Typing
     ]
   end
 

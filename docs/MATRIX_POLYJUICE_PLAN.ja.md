@@ -249,6 +249,15 @@ Matrix.Room ──► Matrix.Rules.check/3, resolve/3 ──► 主 (答えを�
 - `/sync` に足したもの: `to_device`(渡したら、そのとき作ったトークンを付けておき、そのトークン以降からの sync が来たら消す。答えが届かなかったときは、もう一度渡す。一度に 100 まで)、`device_lists`(同じルームにいる人と自分の、鍵が変わった人、新しく同じルームに来た人。もう同じルームにいない人は `left`)、`device_one_time_keys_count`、`device_unused_fallback_key_types`。便りや鍵の変化は、待っている sync を鳴らす。
 - 知っている弱いところ: 便りを受けた端末が sync したあとで、同じ transaction ID が送りなおされると二度届く。`device_lists` は sync のたびに、参加しているルームの人数ぶんの鍵を読む(大きなルームが増えたら、変わったものだけを引けるようにする)。ほかのサーバーの人の鍵は `failures` に入れる(連合まで)。端末の表示名は、端末の一覧と一緒に足す。
 
+**入力中と既読:**
+- `SukhiFedi.Matrix.Client.Ephemeral` が入口。どれも「自分の、参加しているルームでのこと」だけで、その確かめはここの一か所。
+- 入力中は `SukhiFedi.Matrix.Typing`。store には入れず、メモリ(ETS の表)だけに持つ。一分たてば意味のないものなので。知らせは頼まれた長さ(既定 30 秒、最長 2 分)で切れる。ルームごとに「流れの中の場所」(UUIDv7)を持ち、だれかが打ち始めた・やめた・時間切れになったときに進める。`/sync` は、それがトークンより後のルームにだけ `m.typing` を出すので、時間切れでやめたことも届く。
+- 既読は `SukhiFedi.Views.MatrixReceipt` に、`{room_id, user_id, 種類, thread_id}` で一つ(ルーム全体は thread_id が "")。種類は `m.read`(みんなに見える)と `m.read.private`(本人だけ)。既読は前にしか進まない: 前の出来事への既読が来ても、いまのを残す。
+- 読んだ印 `m.fully_read` は、仕様どおり本人のルームの account data に置く(`/rooms/{roomId}/read_markers` と、receipt の道から)。`read_markers` は、全部を確かめてから一つも欠けずに置く。
+- 道: `PUT /rooms/{roomId}/typing/{userId}`、`POST /rooms/{roomId}/receipt/{receiptType}/{eventId}`、`POST /rooms/{roomId}/read_markers`。
+- `/sync` の参加しているルームの `ephemeral` に、`m.typing` と `m.receipt` を入れる。何も話されていなくても、入力中や既読が変わったルームは来る。新しく入ったルームには、それまでの既読を全部つける。置いたら、見える人の待っている sync を鳴らす(ルームの人、private と読んだ印は本人だけ)。
+- 知っている弱いところ: 入力中の時間切れは、待っている sync を鳴らさない(待ちの時間が切れたときに拾う)。入力中はノードごとのメモリなので、ノードが二つ以上になったら、ほかのノードの人には見えない(ルームのプロセスと同じく、いまは一つのノード)。
+
 ## 5. テスト
 
 - **sara の試し**(`sara/matrix/tests/`、16 本)は、そのまま CI で走らせる。stage0(isara)と sara2c の実行ファイルの両方で同じ答えになることも見る。

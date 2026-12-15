@@ -24,7 +24,8 @@ defmodule SukhiFedi.Matrix.Plug do
   leave, invite, send, state, redact, members, messages and sync; then
   account data and push rules (`SukhiFedi.Matrix.Client.AccountData`),
   profiles (`SukhiFedi.Matrix.Client.Profile`), encryption keys and
-  to-device messages (`SukhiFedi.Matrix.Client.Keys`) and files
+  to-device messages (`SukhiFedi.Matrix.Client.Keys`), typing, receipts and
+  the read marker (`SukhiFedi.Matrix.Client.Ephemeral`) and files
   (`SukhiFedi.Matrix.Client.Media`: `POST /_matrix/media/v3/upload`, and
   `config`, `download` and `thumbnail` under `/_matrix/client/v1/media`). Each of
   these but the first four needs a user: `SukhiFedi.Matrix.Client.Auth` says
@@ -42,7 +43,7 @@ defmodule SukhiFedi.Matrix.Plug do
 
   alias SukhiFedi.Matrix
   alias SukhiFedi.Matrix.{Client, ClientRegistration, ServerKeys}
-  alias SukhiFedi.Matrix.Client.{AccountData, Auth, Keys, Media, Profile}
+  alias SukhiFedi.Matrix.Client.{AccountData, Auth, Ephemeral, Keys, Media, Profile}
 
   @unrecognized JSON.encode!(%{"errcode" => "M_UNRECOGNIZED", "error" => "Unrecognized request"})
 
@@ -219,6 +220,15 @@ defmodule SukhiFedi.Matrix.Plug do
 
   defp room(room, ["messages"]),
     do: {:user, %{"GET" => fn conn, who -> Client.messages(who, room, query(conn)) end}}
+
+  defp room(room, ["typing", user_id]),
+    do: {:user, %{"PUT" => fn conn, who -> Ephemeral.typing(who, room, user_id, body(conn)) end}}
+
+  defp room(room, ["receipt", type, event_id]),
+    do: {:user, %{"POST" => fn conn, who -> Ephemeral.receipt(who, room, type, event_id, body(conn)) end}}
+
+  defp room(room, ["read_markers"]),
+    do: {:user, %{"POST" => fn conn, who -> Ephemeral.read_markers(who, room, body(conn)) end}}
 
   defp room(_room, _), do: nil
 

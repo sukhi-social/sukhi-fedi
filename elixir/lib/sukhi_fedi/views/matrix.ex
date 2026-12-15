@@ -434,3 +434,59 @@ defmodule SukhiFedi.Views.MatrixToDevice do
   @doc "Given to the device under this sync token."
   def delivered_changeset(row, token), do: change(row, delivered: token)
 end
+
+defmodule SukhiFedi.Views.MatrixReceipt do
+  @moduledoc """
+  How far a local user has read in a room (Matrix receipts): one record per
+  `{room_id, user_id, receipt_type, thread_id}`, `thread_id` being "" for a
+  receipt on the whole room. `receipt_type` is `m.read` (everyone in the
+  room sees it) or `m.read.private` (only its owner does).
+
+  `event_at` is the record ID of the event read, so a receipt only moves
+  forward in the room. `stream` is a UUIDv7 made at each write, as account
+  data's is: `/sync` gives the receipts whose `stream` is past its token.
+  """
+  use Ecto.Schema
+  use Ecto.Hosi.View
+  import Ecto.Changeset
+
+  hosi_where(type: "matrix-receipt")
+  hosi_owner(:nobody)
+  hosi_final([:room_id, :user_id, :receipt_type, :thread_id])
+
+  hosi_unique([:room_id, :user_id, :receipt_type, :thread_id],
+    name: "matrix_receipts_room_user_type_thread_index"
+  )
+
+  @primary_key {:id, Ecto.Hosi.UUIDv7, read_after_writes: true}
+  schema "matrix_receipts" do
+    hosi_attributes(SukhiFedi.Views.ActivityPub, type: :type, registered_at: :registered_at)
+
+    field :room_id, :string, source: :"matrix-receipt/room-id"
+    field :user_id, :string, source: :"matrix-receipt/user-id"
+    field :receipt_type, :string, source: :"matrix-receipt/type"
+    field :thread_id, :string, source: :"matrix-receipt/thread-id"
+    field :event_id, :string, source: :"matrix-receipt/event-id"
+    field :event_at, :string, source: :"matrix-receipt/event-at"
+    field :ts, :integer, source: :"matrix-receipt/ts"
+    field :stream, :string, source: :"matrix-receipt/stream"
+  end
+
+  def changeset(row, attrs) do
+    row
+    # "" is the whole room, not a blank thread
+    |> cast(attrs, [:room_id, :user_id, :receipt_type, :thread_id, :event_id, :event_at, :ts, :stream],
+      empty_values: []
+    )
+    |> validate_required([:room_id, :user_id, :receipt_type, :event_id, :event_at, :ts, :stream])
+    |> then(&if(get_field(&1, :thread_id), do: &1, else: add_error(&1, :thread_id, "is missing")))
+    |> SukhiFedi.Views.Ids.put_new_id(:registered_at)
+    |> unique_constraint([:room_id, :user_id, :receipt_type, :thread_id],
+      name: "matrix_receipts_room_user_type_thread_index"
+    )
+  end
+
+  @doc "Read up to a later event, at a new place in the stream."
+  def read_changeset(row, event_id, event_at, ts, stream),
+    do: change(row, event_id: event_id, event_at: event_at, ts: ts, stream: stream)
+end

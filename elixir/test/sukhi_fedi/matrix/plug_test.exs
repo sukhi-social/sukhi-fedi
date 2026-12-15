@@ -220,7 +220,10 @@ defmodule SukhiFedi.Matrix.PlugTest do
           {:get, "/_matrix/client/v3/keys/changes"},
           {:post, "/_matrix/client/v3/keys/device_signing/upload"},
           {:post, "/_matrix/client/v3/keys/signatures/upload"},
-          {:put, "/_matrix/client/v3/sendToDevice/m.room_key_request/t1"}
+          {:put, "/_matrix/client/v3/sendToDevice/m.room_key_request/t1"},
+          {:put, "/_matrix/client/v3/rooms/!r:sukhi.social/typing/@a:sukhi.social"},
+          {:post, "/_matrix/client/v3/rooms/!r:sukhi.social/receipt/m.read/$e"},
+          {:post, "/_matrix/client/v3/rooms/!r:sukhi.social/read_markers"}
         ] do
       conn = Matrix.Plug.call(conn(method, path), [])
       assert conn.status == 401, "#{method} #{path}"
