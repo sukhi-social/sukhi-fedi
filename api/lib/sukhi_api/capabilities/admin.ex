@@ -39,6 +39,7 @@ defmodule SukhiApi.Capabilities.Admin do
 
       # domain blocks
       {:get, "/api/admin/domain_blocks", &list_domain_blocks/1, scope: "admin:read"},
+      {:get, "/api/admin/domain_blocks/impact", &domain_block_impact/1, scope: "admin:read"},
       {:post, "/api/admin/domain_blocks", &create_domain_block/1, scope: "admin:write"},
       {:delete, "/api/admin/domain_blocks", &delete_domain_block/1, scope: "admin:write"},
 
@@ -173,12 +174,22 @@ defmodule SukhiApi.Capabilities.Admin do
   def show_report(req) do
     with {:ok, id} <- parse_id(req[:path_params]["id"]) do
       case GatewayRpc.run(SukhiFedi.Addons.Moderation, :get_report, [id]) do
-        {:ok, report} -> ok(200, AdminReport.render(report))
+        {:ok, report} -> ok(200, Map.put(AdminReport.render(report), :context, report_context(id)))
         {:error, :not_found} -> ok(404, %{error: "report_not_found"})
         other -> rpc_error(other)
       end
     else
       {:error, :bad_id} -> ok(400, %{error: "invalid_id"})
+    end
+  end
+
+  # The other reports about the same account and what admins already did,
+  # beside the report (GOV_PLAN §3b, 2). Missing it does not hide the
+  # report: `context` is then null.
+  defp report_context(id) do
+    case GatewayRpc.run(SukhiFedi.Addons.Moderation, :report_context, [id]) do
+      {:ok, %{} = context} -> AdminReport.render_context(context)
+      _ -> nil
     end
   end
 
@@ -215,6 +226,26 @@ defmodule SukhiApi.Capabilities.Admin do
 
       other ->
         rpc_error(other)
+    end
+  end
+
+  @doc """
+  `GET /api/admin/domain_blocks/impact?domain=` — what blocking `domain`
+  would cut, to read before deciding (`SukhiFedi.BlockImpact.for_domain/1`):
+  `known_accounts`, `we_follow` and `they_follow` (`follows`, and `people`
+  on our side), `reports` (`open`, `total`), and `block` (the one in place,
+  or `null`).
+  """
+  def domain_block_impact(req) do
+    case req[:query] |> parse_query() |> Map.get("domain") |> normalize_domain() do
+      nil ->
+        ok(422, %{error: "validation_failed", details: %{domain: ["can't be blank"]}})
+
+      domain ->
+        case GatewayRpc.run(SukhiFedi.BlockImpact, :for_domain, [domain]) do
+          {:ok, %{} = impact} -> ok(200, impact)
+          other -> rpc_error(other)
+        end
     end
   end
 

@@ -142,6 +142,7 @@ defmodule SukhiApi.AdminGateTest do
             {:get, "/api/admin/delivery_suspensions"},
             {:post, "/api/admin/emojis"},
             {:get, "/api/v1/admin/feedback"},
+            {:get, "/api/admin/feedback"},
             {:post, "/api/v1/deco"},
             {:post, "/api/v1/sukhi/bots"}
           ] do

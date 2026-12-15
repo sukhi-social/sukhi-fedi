@@ -83,6 +83,28 @@ defmodule SukhiFedi.Integration.MaintenanceProgressTest do
     assert ServerActivity.quiet?(ServerActivity.snapshot())
   end
 
+  test "ServerActivity.work: 走っているものは進み具合、終わったものは一日だけ" do
+    run = Progress.start("wipe_remote", :execute, 10, "deleting")
+    {_, run} = Progress.map(run, 1..5, fn _ -> :ok end)
+    _ = Progress.stage(run, "deleting", 10)
+
+    broken = Progress.start("refetch_actors", :execute, 2)
+    Progress.fail(broken, "boom")
+
+    work = ServerActivity.work()
+
+    assert [%{name: "wipe_remote", stage: "deleting", stale: false, total: 10} = r] = work.running
+    assert r.percent in 0..100
+    assert [%{name: "refetch_actors", state: "failed", last_error: "boom"} = e] = work.ended
+    assert e.rerun_command =~ "RefetchActors"
+
+    Progress.finish(run)
+    assert %{running: []} = ServerActivity.work()
+
+    later = DateTime.add(DateTime.utc_now(), 2 * 86_400, :second)
+    assert %{ended: []} = ServerActivity.work(later)
+  end
+
   test "ServerActivity.snapshot: キュー・outbox・失敗を読める" do
     snap = ServerActivity.snapshot()
     assert is_list(snap.queues)
