@@ -4,8 +4,8 @@ defmodule SukhiFedi.Integration.InviteCodesTest do
 
   @moduletag :integration
 
-  alias SukhiFedi.InviteCodes
-  alias SukhiFedi.Schema.Account
+  alias SukhiFedi.{AccountRepo, InviteCodes}
+  alias SukhiFedi.Schema.{Account, AdminAudit}
 
   defp account!(username),
     do: insert_account!(%Account{username: username, display_name: username, summary: ""})
@@ -88,5 +88,18 @@ defmodule SukhiFedi.Integration.InviteCodesTest do
     assert {:error, :expired} = InviteCodes.preview(expired.code)
 
     assert {:error, :invalid} = InviteCodes.preview("does-not-exist")
+  end
+
+  test "issuing a code writes its audit row, which names the invite but not the code" do
+    admin = account!("inv_audit_admin")
+    friend = account!("inv_audit_friend")
+
+    {:ok, code} = InviteCodes.issue(admin.id, on_behalf_of_id: friend.id, max_uses: 2)
+
+    audit = AccountRepo.get_by!(AdminAudit, action: "invite_issued")
+    assert audit.admin_account_id == admin.id
+    assert audit.target_account_id == friend.id
+    assert audit.metadata == %{"invite_id" => code.id, "max_uses" => 2}
+    refute inspect(audit) =~ code.code
   end
 end

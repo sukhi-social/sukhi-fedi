@@ -37,17 +37,21 @@ defmodule SukhiFedi.Notes.Ids do
   The id and AP id of a note `account_id` is about to write here: `%{id:, ap_id:}`, to put in
   the note's attrs. Nil when the account is not a local one.
   """
-  @spec new_local(String.t()) :: %{id: String.t(), ap_id: String.t()} | nil
-  def new_local(account_id) do
+  @spec new_local(String.t(), String.t() | nil) :: %{id: String.t(), ap_id: String.t()} | nil
+  def new_local(account_id, id \\ nil) do
     case Accounts.get(account_id) do
       %Account{domain: nil, username: username} ->
-        id = Ecto.UUID.generate(version: 7, precision: :monotonic)
+        id = id || new_id()
         %{id: id, ap_id: local_url(username, id)}
 
       _ ->
         nil
     end
   end
+
+  @doc "A new note id (UUIDv7): made in the order of writing, as the timelines read it."
+  @spec new_id() :: String.t()
+  def new_id, do: Ecto.UUID.generate(version: 7, precision: :monotonic)
 
   @doc "The AP URL of a local note."
   def local_url(username, note_id),

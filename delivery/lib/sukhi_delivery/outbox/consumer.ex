@@ -46,10 +46,12 @@ defmodule SukhiDelivery.Outbox.Consumer do
 
   ## Recipient inbox resolution
 
-  Local actor (`actor_uri` host == ours) → `<actor_uri>/inbox`
-  (no network hop). Remote actor → `Federation.ActorFetcher.inbox_for/1`,
-  which prefers `endpoints.sharedInbox` then `inbox` from the
-  remote's actor JSON and falls back to the convention.
+  Local actor (`actor_uri` host == ours) → `<actor_uri>/inbox`. Remote
+  actor → the `shared_inbox_url`, then the `inbox_url`, on its `accounts`
+  row, which the gateway filled from the actor JSON it fetched (through
+  its guarded fetch); the convention when the row has neither
+  (`Recipients.inboxes_for_actor_uris/1`). Delivery fetches no actor
+  document itself.
   """
 
   require Logger

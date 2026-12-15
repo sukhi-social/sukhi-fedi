@@ -30,6 +30,15 @@ defmodule SukhiDelivery.Accounts do
   def by_actor_uri(uri) when is_binary(uri),
     do: QueueRepo.one(from(a in Account, where: a.actor_uri == ^uri, limit: 1))
 
+  @doc "`%{actor_uri => account}` for these actor URIs. A URI with no row is absent."
+  @spec by_actor_uris([String.t()]) :: %{String.t() => Account.t()}
+  def by_actor_uris([]), do: %{}
+
+  def by_actor_uris(uris) when is_list(uris) do
+    QueueRepo.all(from(a in Account, where: a.actor_uri in ^Enum.uniq(uris)))
+    |> Map.new(&{&1.actor_uri, &1})
+  end
+
   @doc "Every account of this server."
   @spec local() :: [Account.t()]
   def local, do: QueueRepo.all(from(a in Account, where: is_nil(a.domain)))

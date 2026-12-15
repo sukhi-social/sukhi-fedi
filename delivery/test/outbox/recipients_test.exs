@@ -56,4 +56,28 @@ defmodule SukhiDelivery.Outbox.RecipientsTest do
       assert [] = Recipients.note_author_inbox(@misskey_note, "not-an-int")
     end
   end
+
+  describe "remote_inbox/2 — the inbox the gateway kept, never a fetch" do
+    @uri "https://misskey.example/users/9xyz"
+
+    test "the shared inbox first" do
+      a = %Account{
+        actor_uri: @uri,
+        inbox_url: "#{@uri}/inbox",
+        shared_inbox_url: "https://misskey.example/inbox"
+      }
+
+      assert "https://misskey.example/inbox" == Recipients.remote_inbox(a, @uri)
+    end
+
+    test "then the personal inbox" do
+      a = %Account{actor_uri: @uri, inbox_url: "https://misskey.example/inbox/9xyz"}
+      assert "https://misskey.example/inbox/9xyz" == Recipients.remote_inbox(a, @uri)
+    end
+
+    test "the convention when the row has neither, or there is no row" do
+      assert "#{@uri}/inbox" == Recipients.remote_inbox(%Account{actor_uri: @uri}, @uri)
+      assert "#{@uri}/inbox" == Recipients.remote_inbox(nil, @uri)
+    end
+  end
 end

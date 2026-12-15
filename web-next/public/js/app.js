@@ -26,6 +26,7 @@ up.form.config.noSubmitSelectors.push(
   'form[action^="/login"]',
   'form[action^="/signup"]',
   'form[action^="/logout"]',
+  'form[action^="/account"]',
   'form[action^="/oauth"]',
   'form[action^="/api"]',
   'form[action^="/lang"]',
@@ -551,8 +552,10 @@ up.compiler("form[data-passkey-add]", (form) => {
     if (button.disabled) return;
     button.disabled = true;
     errorEl.hidden = true;
+    // 頁に出ている人(?as=)を、そのまま添える ── 別のタブで切り替わっていたら、サーバーが断る。
+    const shownAs = new URL(form.action, location.href).search;
     try {
-      const { ref, publicKey: o } = await post("/settings/security/passkeys/options", {});
+      const { ref, publicKey: o } = await post("/settings/security/passkeys/options" + shownAs, {});
       const cred = await navigator.credentials.create({
         publicKey: {
           ...o,
@@ -565,7 +568,7 @@ up.compiler("form[data-passkey-add]", (form) => {
         },
       });
       if (!cred) return;
-      await post("/settings/security/passkeys", {
+      await post("/settings/security/passkeys" + shownAs, {
         ref,
         nickname: form.elements.nickname.value,
         attestation_object: bufToB64u(cred.response.attestationObject),

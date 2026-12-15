@@ -65,6 +65,9 @@ Start at [`DEVELOPING.md`](DEVELOPING.md), then [`ARCHITECTURE.md`](ARCHITECTURE
 | The addon contract | [`ADDONS.md`](ADDONS.md) |
 | Running the tests | [`TESTING.md`](TESTING.md) |
 | Which doors face the internet | [`web-surface.md`](web-surface.md) |
+| Writing an admin route (`/api/admin/*`, used by gov) | [`ADMIN_API.md`](ADMIN_API.md) |
+| Plan: one door for admin screens, gov.sukhi.social | [`GOV_PLAN.ja.md`](GOV_PLAN.ja.md) (ja) |
+| Where old premises still shape the code, and the smallest step out of each | [`FORCED_EXTENSIONS.ja.md`](FORCED_EXTENSIONS.ja.md) (ja) |
 | What a press, key and back gesture do, per OS | [`UX_CONTRACT.md`](UX_CONTRACT.md) |
 | How sukhi sounds in English, and why | [`ENGLISH_VOICE.md`](ENGLISH_VOICE.md) |
 | The HTML / CSS subset we use | [`CSS_SUBSET.md`](CSS_SUBSET.md) (ja) |

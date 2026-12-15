@@ -534,6 +534,8 @@ defmodule SukhiApi.Capabilities.MastodonAccounts do
       nil -> ok(403, %{error: "this endpoint requires a user-bound token"})
       {:error, :bad_id} -> ok(400, %{error: "invalid_id"})
       {:error, :not_found} -> ok(404, %{error: "follow_request_not_found"})
+      # a block either way took the request away
+      {:error, :blocked} -> ok(404, %{error: "follow_request_not_found"})
       {:unavailable, why} -> ok(503, GatewayRpc.unavailable_body(why))
       _ -> ok(500, %{error: "internal_error"})
     end
