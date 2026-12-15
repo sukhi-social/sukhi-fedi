@@ -25,8 +25,6 @@ defmodule SukhiFedi.Legacy.ExportPg do
   strings (text; json, jsonb and arrays as JSON text; bytea as Base64; anything else as its text).
   """
 
-  require Logger
-
   # The newest migration of a6253f7 (core and addons).
   @version 20_261_029_000_001
 

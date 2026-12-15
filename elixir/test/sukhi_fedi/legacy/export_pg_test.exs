@@ -11,7 +11,7 @@ defmodule SukhiFedi.Legacy.ExportPgTest do
   defp line(table, names, row), do: table |> ExportPg.edn_line(names, row) |> IO.iodata_to_binary()
 
   test "a row comes back as it went, NULL columns left out" do
-    text = "ね \"こ\"\\ \n\ttab\r\b\f\u0001\u007f 😺  "
+    text = "ね \"こ\"\\ \n\ttab\r\b\f\u0001\u007f 😺 \u2028"
 
     row = %{
       "id" => 1,
