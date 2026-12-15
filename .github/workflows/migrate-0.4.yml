@@ -8,7 +8,7 @@
 #   2. scripts/migrate-0.4/rehearsal-seed.sql fills them;
 #   3. test/integration/legacy_rehearsal_test.exs exports that database with this version's
 #      Legacy.ExportPg and imports the file with Legacy.Import, on a fresh store and pgrust,
-#      as scripts/test-pgrust.sh runs every integration test.
+#      as `make test-pgrust` runs every integration test.
 #
 # Runs on changes to the importer, the exporter and this rehearsal, and by hand.
 name: migrate-0.4
@@ -91,7 +91,7 @@ jobs:
           DB_NAME: sukhi_old
         run: |
           mix deps.get
-          mix do ecto.create, sukhi.migrate
+          mix do ecto.create + sukhi.migrate
 
       - name: Fill it
         env:
@@ -116,8 +116,7 @@ jobs:
         env:
           LEGACY_PG_URL: ecto://postgres:postgres@127.0.0.1:5432/sukhi_old
         run: |
-          scripts/test-pgrust.sh test/integration/legacy_rehearsal_test.exs \
-            test/integration/legacy_import_0_4_test.exs test/integration/legacy_import_test.exs \
+          make test-pgrust ARGS="test/integration/legacy_rehearsal_test.exs test/integration/legacy_import_0_4_test.exs test/integration/legacy_import_test.exs" \
             2>&1 | tee "$RUNNER_TEMP/rehearsal.log"; exit "${PIPESTATUS[0]}"
 
       - name: Failed tests
