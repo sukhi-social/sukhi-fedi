@@ -161,3 +161,16 @@ test('cookie の先頭が前の人のままなら、合言葉の頁は一度だ�
   assert.equal(again.status, 409, '二度目は並べなおさず、食い違いを知らせる');
   assert.ok(!(await again.text()).includes('name="new_password"'), '別の人の合言葉の欄は出さない');
 });
+
+test('返事は、作り終えたときのいまの人を X-Sukhi-Me で言う(断片の返事も)', async () => {
+  const b = browser();
+  await b.signIn('c');
+  await b.signIn('nabi-7');
+  const fragment = { headers: { 'x-up-version': '3.15.0', 'x-up-target': 'main' } };
+  assert.equal((await b.go('/', fragment)).headers.get('x-sukhi-me'), '2');
+  await b.form('/account/switch', { id: '1' });
+  assert.equal((await b.go('/', fragment)).headers.get('x-sukhi-me'), '1');
+  await b.form('/logout', { all: '1' });
+  const out = (await b.go('/')).headers.get('x-sukhi-me');
+  assert.ok(out === null || out === '', '出たあとは、だれも言わない');
+});

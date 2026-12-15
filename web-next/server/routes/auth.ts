@@ -986,11 +986,14 @@ async function finishSignup(
       );
 
     const s = ctx.sess();
+    // 加入の頁を開いたあとで、別のタブから入っていたら、その人は控えに残り、cookie も足す形で(entryInit と同じ)。
+    const entry = entryInit(ctx, { email_proof: proof });
+    const adding = !!s.token;
     seatNew(s, made);
     s.signupDraft = undefined;
     s.entry = undefined;
     saveSession(s);
-    await ctx.me().catch(() => null);
+    const me = await ctx.me().catch(() => null);
     await revokeSeats(ctx, settle(s));
 
     // メールで加入した人も、パスワードログインと同じ地位に(cookie 専用の管理面が、二度目のログイン無しで開くように)。
@@ -998,11 +1001,9 @@ async function finishSignup(
     try {
       forwardCookies(
         ctx,
-        await gw(ctx, "POST", "/signup/session", {
-          auth: false,
-          json: { email_proof: proof },
-        }),
+        await gw(ctx, "POST", "/signup/session", entry),
       );
+      if (adding && me) await alignBrowser(ctx, { primary: me.username });
     } catch {
       // そっとしておく。
     }

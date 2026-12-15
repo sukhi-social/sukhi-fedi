@@ -497,6 +497,11 @@ export function serve(port: number): ReturnType<typeof createServer> {
       status = reply.status;
       const headers: Record<string, string | string[]> = { ...reply.headers, vary: 'X-Up-Version, Cookie' };
       if (ctx.cookies.length) headers['set-cookie'] = ctx.cookies;
+      // この返事を作り終えたときの、いまの人(入っていなければ空)。頁の断片(「もっと読む」など)にも付くので、
+      // 返事のあいだにログインが切れて控えの人に替わったことを、pwa.js が <main> の無い返事でも気づける。
+      // 「自分」をまだ読めていないあいだは付けない(分からないものを、替わったと言わない)。
+      const holder = ctx.session;
+      if (holder && (!holder.token || holder.me)) headers['x-sukhi-me'] = holder.me?.id ?? '';
       if (reply.stream) {
         // 流す返事は、長さを持たない。HEAD には、はじめから「もう居ない」と伝えて、すぐ手を放させる。
         if (!headers['cache-control']) headers['cache-control'] = 'no-store';

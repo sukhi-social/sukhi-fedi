@@ -132,6 +132,16 @@ document.addEventListener("up:fragment:inserted", (event) => {
   // Unpoly は <main> だけを差し替えるので、ナビは前の人のまま。頁ごと読みなおす。
   if (now && shown && now !== shown) dropPages().finally(() => location.reload());
 });
+// <main> の無い断片(「もっと読む」など)の返事も、サーバが X-Sukhi-Me で、いまの人を言う。
+// この窓の人と違えば、差し込まずに、置いた頁を捨てて読みなおす。
+up.on("up:fragment:loaded", (event) => {
+  const now = event.response?.header?.("X-Sukhi-Me");
+  if (now == null) return;
+  const shown = meOf(document.querySelector(".app-nav"));
+  if (!shown || now === shown) return;
+  event.preventDefault();
+  dropPages().finally(() => location.reload());
+});
 
 // ── 知らせ(push)────────────────────────────────────────────────
 // 押しつけない ── 起動時に許可を訊かない。設定で、その人が入れたときだけブラウザに訊く
