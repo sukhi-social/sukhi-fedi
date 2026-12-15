@@ -55,8 +55,11 @@ defmodule SukhiDelivery.Outbox.Fanout do
   # before translation; here the activity is only logged and the hosts told.
   @doc false
   def enqueue_jobs(body, actor_uri, activity_id, inboxes, pull \\ nil) do
-    pushed = push_jobs(body, actor_uri, activity_id, inboxes)
+    # The log first: appending again is a no-op (`PullFederation.Log.append/3`
+    # answers `:existing`), inserting push jobs again is not. A crash between
+    # the two then leaves nothing to do twice when the dispatch job runs again.
     pulled = pull_jobs(pull, activity_id, body)
+    pushed = push_jobs(body, actor_uri, activity_id, inboxes)
 
     # Only the activities that *could* have gone by notification are counted,
     # so the push/pull ratio on the dashboard compares like with like.
