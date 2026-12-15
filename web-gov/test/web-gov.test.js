@@ -135,11 +135,12 @@ test('きょうのこと: hash から。一行は、何が何件、いちばん�
     external: false,
     oldest: ''
   });
-  // どこにも画面が無いものは、開く先なし
   expect(todayItem({ kind: 'feedback', count: 4, oldest_at: '2026-12-15T01:00:00Z' }, '', now)).toMatchObject({
-    href: null,
+    href: '#/feedback',
     oldest: 'きょう'
   });
+  // 知らない種類は、そのままの名前で、開く先なし
+  expect(todayItem({ kind: 'new_kind', count: 1 }, '', now)).toMatchObject({ label: 'new_kind', href: null });
 });
 
 test('きょうのことの口には Bearer を付ける', async () => {
@@ -182,4 +183,18 @@ test('通報の口: 一覧は status を限り、止めるときは理由を本�
   expect(url).toBe('/api/admin/accounts/acc1/suspend');
   expect(init.headers.authorization).toBe('Bearer tok');
   expect(JSON.parse(init.body)).toEqual({ reason: 'spam' });
+});
+
+test('フィードバック: hash から。読んだものとまだのもの、読んだら handled に', async () => {
+  expect(parse('#/feedback')).toEqual({ name: 'feedback', handled: false });
+  expect(parse('#/feedback/handled')).toEqual({ name: 'feedback', handled: true });
+  const f = vi.fn(async () => new Response(JSON.stringify({ items: [], pagination: { total: 0 } }), { status: 200 }));
+  vi.stubGlobal('fetch', f);
+  vi.stubGlobal('sessionStorage', { getItem: () => 'tok', setItem() {}, removeItem() {} });
+  const { feedback } = await import('../src/api.js');
+  await feedback.list();
+  expect(f.mock.calls[0][0]).toBe('/api/admin/feedback?handled=false&per_page=100');
+  await feedback.handled('7');
+  expect(f.mock.calls[1][0]).toBe('/api/admin/feedback/7/handled');
+  expect(f.mock.calls[1][1].method).toBe('POST');
 });

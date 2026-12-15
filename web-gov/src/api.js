@@ -89,6 +89,12 @@ export const reports = {
   suspend: (accountId, reason) => adminCall('POST', `/api/admin/accounts/${encodeURIComponent(accountId)}/suspend`, { reason })
 };
 
+// フィードバック(使う人が「ここが困った」と送ってきたもの)。読んだら handled にする。
+export const feedback = {
+  list: (handled = false) => adminCall('GET', `/api/admin/feedback?handled=${handled ? 'true' : 'false'}&per_page=100`),
+  handled: (id) => adminCall('POST', `/api/admin/feedback/${encodeURIComponent(id)}/handled`, {})
+};
+
 // 失敗を、そっと言える一文に。
 export function sayError(e) {
   if (!(e instanceof ApiError)) return 'うまくいきませんでした。';
@@ -107,6 +113,8 @@ export function sayError(e) {
       return 'この通報は、見つかりませんでした。';
     case 'account_not_found':
       return 'このアカウントは、もうありません。';
+    case 'feedback_not_found':
+      return 'このフィードバックは、もうありません。';
     case 'admin_required':
       return 'このトークンの人は、管理する人ではありません。';
     case 'insufficient_scope':
