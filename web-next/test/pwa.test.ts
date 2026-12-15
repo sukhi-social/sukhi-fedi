@@ -150,6 +150,15 @@ test('pwa.js: Unpoly の 502 で、差し替えを止めて帯を出す', () => 
   assert.match(src, /\[502, 503, 504\]/);
 });
 
+test('pwa.js: 断片の返事でも、いまの人が替わっていたら、置いた頁を捨てて読みなおす', () => {
+  const src = readFileSync('public/js/pwa.js', 'utf8');
+  const at = src.indexOf('header?.("X-Sukhi-Me")');
+  assert.ok(at > 0, 'up:fragment:loaded で X-Sukhi-Me を見る');
+  const block = src.slice(src.lastIndexOf('up.on("up:fragment:loaded"', at), src.indexOf('});', at));
+  assert.match(block, /event\.preventDefault\(\)/);
+  assert.match(block, /dropPages\(\)\.finally\(\(\) => location\.reload\(\)\)/);
+});
+
 test('/.sukhi/web.json: gateway に渡す申告書。道は route() から作られ、札の名前だけを申告する', async () => {
   const res = await fetch(`${BASE}/.sukhi/web.json`);
   assert.equal(res.status, 200);

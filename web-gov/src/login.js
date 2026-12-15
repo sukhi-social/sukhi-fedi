@@ -3,9 +3,9 @@
 // 行きに verifier と state を sessionStorage に置き、戻ったらコードを verifier と引き換える。
 
 import { token } from './api.js';
+import { config } from './config.js';
 
-const env = import.meta.env ?? {};
-const base = () => (env.VITE_API_BASE ?? '').replace(/\/$/, '');
+const base = () => config().apiBase;
 const SCOPE = 'admin:read admin:write';
 const K = { verifier: 'gov.verifier', state: 'gov.state' };
 
@@ -39,7 +39,7 @@ export async function begin() {
   const state = randomString();
   sessionStorage.setItem(K.verifier, verifier);
   sessionStorage.setItem(K.state, state);
-  location.assign(authorizeUrl({ clientId: env.VITE_CLIENT_ID ?? '', challenge: await challengeOf(verifier), state, redirect: redirectUri() }));
+  location.assign(authorizeUrl({ clientId: config().clientId, challenge: await challengeOf(verifier), state, redirect: redirectUri() }));
 }
 
 // 戻ってきたとき(?code=…&state=…)。トークンを置けたら true。URL からコードは消す。
@@ -60,7 +60,7 @@ export async function finish(search = location.search, fetcher = fetch) {
     res = await fetcher(`${base()}/oauth/token`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ grant_type: 'authorization_code', client_id: env.VITE_CLIENT_ID ?? '', code, redirect_uri: redirectUri(), code_verifier: verifier })
+      body: JSON.stringify({ grant_type: 'authorization_code', client_id: config().clientId, code, redirect_uri: redirectUri(), code_verifier: verifier })
     });
   } catch {
     return false;

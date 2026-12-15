@@ -100,7 +100,7 @@ test('流れの読み: 空行で一フレーム。心拍(コメント)・\\r\\n�
 
 test('ナビのしるしの置き場は、四つとも空で来る(頁を待たせない)。通知のリンクにだけ付く', async () => {
   const page = await text('/settings');
-  assert.match(page, /<header class="app-nav" data-notif="\/notifications\/unseen" data-notif-stream="\/notifications\/stream">/);
+  assert.match(page, /<header class="app-nav" data-me="1" data-notif="\/notifications\/unseen" data-notif-stream="\/notifications\/stream">/);
   for (const id of ['notif-direct-top', 'notif-ambient-top', 'notif-direct-bottom', 'notif-ambient-bottom']) {
     assert.match(page, new RegExp(`<span class="notif-slot" id="${id}"></span>`));
   }

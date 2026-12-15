@@ -5,11 +5,11 @@
 // 上がる ── そのあいだは「お預かり」として、見直せて、とりやめられる。送信ボタンの前の、深呼吸。
 
 import { config } from '../config.ts';
-import { gw, gwJson, gwPage, GatewayError } from '../gateway.ts';
+import { gw, gwJson, gwPage, GatewayError, updateMe } from '../gateway.ts';
 import { html, raw, type SafeHtml } from '../html.ts';
 import { ok, redirect, route, type Ctx, type Reply } from '../http.ts';
 import { DIRECT, dividerAfter, markerOf, pace } from '../notify.ts';
-import { saveSession, setMe } from '../session.ts';
+import { saveSession } from '../session.ts';
 import { delayWords, timeWords } from '../time.ts';
 import type { Account, Notification, Poll, Relationship, Status } from '../types.ts';
 import { layout } from '../views/layout.ts';
@@ -81,8 +81,7 @@ route('POST', '/timeline/default', async (ctx) => {
   const fd = new FormData();
   fd.set('home_filter', value);
   try {
-    const updated = await gwJson<Account>(ctx, 'PATCH', '/api/v1/accounts/update_credentials', { form: fd });
-    setMe(ctx.sess(), updated);
+    await updateMe(ctx, fd);
     ctx.flash('notice', t(clear || !value ? 'timeline.defaultCleared' : 'timeline.defaultSaved'));
   } catch (e) {
     if (!(e instanceof GatewayError || e instanceof TypeError)) throw e;
@@ -138,8 +137,9 @@ route('POST', '/accounts/:id/:verb', async (ctx) => {
 });
 
 // ── 書く(compose) ──────────────────────────────────────────────
-type Scheduled = { id: string; scheduled_at: string; params?: { text?: string } };
-type Held = { id: string; text: string; at: string };
+// failed: gateway が上げられなかった(本文が断られた)とき、その短い理由。Mastodon には無い欄。
+type Scheduled = { id: string; scheduled_at: string; params?: { text?: string }; failed?: string | null };
+type Held = { id: string; text: string; at: string; failed?: boolean };
 
 // 題の上限。gateway(`Notes.Create` の @title_max)と同じ数。
 const ARTICLE_TITLE_MAX = 120;
@@ -168,7 +168,7 @@ type ComposeView = {
 async function heldList(ctx: Ctx): Promise<Held[]> {
   try {
     const list = await gwJson<Scheduled[]>(ctx, 'GET', '/api/v1/scheduled_statuses');
-    if (Array.isArray(list)) return list.map((s) => ({ id: s.id, text: s.params?.text ?? '', at: s.scheduled_at }));
+    if (Array.isArray(list)) return list.map((s) => ({ id: s.id, text: s.params?.text ?? '', at: s.scheduled_at, failed: !!s.failed }));
   } catch {
     // 一覧の口が無い(または落ちている)。手元のひかえへ。
   }
@@ -341,7 +341,9 @@ async function composePage(ctx: Ctx, me: Account, v: ComposeView = {}, status = 
             ${held.map(
               (h) => html`<article class="held-item">
                 <p class="held-text">${[...h.text].length > 140 ? `${[...h.text].slice(0, 140).join('')}…` : h.text}</p>
-                <p class="muted">${t('compose.holdingUntil', { when: timeWords(h.at, ctx.locale, new Date(), ctx.tz) })}</p>
+                <p class="muted">${h.failed
+                  ? t('compose.holdingFailed')
+                  : t('compose.holdingUntil', { when: timeWords(h.at, ctx.locale, new Date(), ctx.tz) })}</p>
                 <form method="post" action="/compose/withdraw">
                   <input type="hidden" name="id" value="${h.id}" />
                   <button type="submit" class="chip">${t('compose.withdraw')}</button>

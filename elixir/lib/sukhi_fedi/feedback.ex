@@ -38,6 +38,10 @@ defmodule SukhiFedi.Feedback do
     {items, Repo.aggregate(base, :count, :id)}
   end
 
+  @doc "Feedback no admin has marked handled, as a query (`SukhiFedi.Today`)."
+  @spec unhandled_query() :: Ecto.Query.t()
+  def unhandled_query, do: filter(Item, false)
+
   defp filter(q, nil), do: q
   defp filter(q, true), do: from(f in q, where: not is_nil(f.handled_at))
   defp filter(q, false), do: from(f in q, where: is_nil(f.handled_at))

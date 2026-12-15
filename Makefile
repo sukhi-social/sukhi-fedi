@@ -3,7 +3,7 @@
 # One place to start from. `make` on its own lists everything.
 
 .DEFAULT_GOAL := help
-.PHONY: help setup dev ui-lab test test-shared test-elixir test-delivery test-api test-web check-specs \
+.PHONY: help setup dev ui-lab test test-shared test-elixir test-delivery test-api test-web test-gov check-specs \
         test-pgrust check check-presets env-audit script-tests need-tsubaki up down preflight \
         natadeco-images
 
@@ -57,7 +57,7 @@ down:  ## stop that stack (volumes are kept)
 
 # ── Checking it ─────────────────────────────────────────────────────────────
 
-test: test-shared test-elixir test-delivery test-api test-web  ## every layer's unit tests
+test: test-shared test-elixir test-delivery test-api test-web test-gov  ## every layer's unit tests
 
 test-shared:
 	cd shared && $(RUN) mix test
@@ -73,6 +73,9 @@ test-api:
 
 test-web:  ## web-next (the web front): node --test against a mock gateway
 	cd web-next && $(RUN) pnpm test
+
+test-gov:  ## web-gov (the admin page at gov.sukhi.social): vitest
+	cd web-gov && $(RUN) pnpm test
 
 # The maintenance page (docs/OPS_MAINTENANCE_PAGE.ja.md): the nginx rules against a
 # real nginx (skipped, with a message, when there is none), and the switch script

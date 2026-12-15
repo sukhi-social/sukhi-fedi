@@ -276,8 +276,8 @@ export const en: Dict = {
   'settings.noneHere': 'No one.',
   'settings.release': 'Remove',
   'settings.admin': 'Admin',
-  'settings.adminDesc': 'Opens the admin page for this instance.',
-  'settings.adminEnter': 'Go to the admin page',
+  'settings.adminDesc': 'The admin screens are on gov, a separate site. You sign in there once more.',
+  'settings.adminEnter': 'Go to gov',
   // Account picker (the way into the admin page).
   'adminPicker.title': 'Which account do you want to go in with?',
   'adminPicker.hint': 'Only accounts with a badge can open the admin page.',
