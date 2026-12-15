@@ -7,9 +7,11 @@ defmodule SukhiApi.Capabilities.Feedback do
       when valid, only contributes the account id. Validation is the
       gateway changeset's, the rate limit is the gateway route's; this
       module just hands over the four known fields.
-    * `GET /api/v1/admin/feedback`, `POST /api/v1/admin/feedback/:id/handled`
+    * `GET /api/admin/feedback`, `POST /api/admin/feedback/:id/handled`
       — `admin:read` / `admin:write` plus `is_admin`, both checked by the
-      router (`SukhiApi.AdminAuth`), like `Capabilities.Admin`.
+      router (`SukhiApi.AdminAuth`), like `Capabilities.Admin`. The same
+      two under `/api/v1/admin/feedback` are the older paths, kept until
+      `/admin` closes (`docs/GOV_PLAN.ja.md` stage 5).
   """
 
   use SukhiApi.Capability
@@ -23,6 +25,9 @@ defmodule SukhiApi.Capabilities.Feedback do
   def routes do
     [
       {:post, "/api/v1/feedback", &create/1},
+      {:get, "/api/admin/feedback", &list/1, scope: "admin:read"},
+      {:post, "/api/admin/feedback/:id/handled", &handled/1, scope: "admin:write"},
+      # The older paths; the same handlers. Removed at GOV_PLAN stage 5.
       {:get, "/api/v1/admin/feedback", &list/1, scope: "admin:read"},
       {:post, "/api/v1/admin/feedback/:id/handled", &handled/1, scope: "admin:write"}
     ]
