@@ -79,6 +79,16 @@ export const suspensions = {
 // 「きょうのこと」: 待っていることの種類ごとに、件数といちばん古い日時。何も無ければ []。
 export const today = () => call('GET', '/api/admin/today', { auth: token.get() });
 
+// 通報。一覧は status(open / resolved)ごと。詳細には、同じ人への他の通報と、これまでの処置(context)が付く。
+const adminCall = (method, path, body) => call(method, path, { body, auth: token.get() });
+
+export const reports = {
+  list: (status = 'open') => adminCall('GET', `/api/admin/reports?status=${status === 'resolved' ? 'resolved' : 'open'}&per_page=100`),
+  show: (id) => adminCall('GET', `/api/admin/reports/${encodeURIComponent(id)}`),
+  resolve: (id) => adminCall('POST', `/api/admin/reports/${encodeURIComponent(id)}/resolve`, {}),
+  suspend: (accountId, reason) => adminCall('POST', `/api/admin/accounts/${encodeURIComponent(accountId)}/suspend`, { reason })
+};
+
 // 失敗を、そっと言える一文に。
 export function sayError(e) {
   if (!(e instanceof ApiError)) return 'うまくいきませんでした。';
@@ -93,6 +103,10 @@ export function sayError(e) {
       return '長すぎるようです。500 字までに、してください。';
     case 'suspension_not_found':
       return 'このお休みは、もう記録にありません(期限が過ぎて、忘れられたようです)。';
+    case 'report_not_found':
+      return 'この通報は、見つかりませんでした。';
+    case 'account_not_found':
+      return 'このアカウントは、もうありません。';
     case 'admin_required':
       return 'このトークンの人は、管理する人ではありません。';
     case 'insufficient_scope':
