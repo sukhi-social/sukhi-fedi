@@ -229,7 +229,14 @@ Matrix.Room ──► Matrix.Rules.check/3, resolve/3 ──► 主 (答えを�
 **プロフィール:**
 - `SukhiFedi.Matrix.Client.Profile`。Matrix の名前は sukhi のアカウントの表示名そのもの。プロフィールは sukhi の一つだけなので、変えるのは sukhi の設定から。Matrix からの `PUT` は断る(capabilities も `m.set_displayname` は off)。
 - 見えるのはこのサーバーの人だけ(連合まで)。止められた、消されたアカウントは見つからない扱い。
-- アバターは、Matrix では `mxc://` の URI なので、メディアの PR で足す。
+- アバターは、ここにアップロードされたものなら `mxc://` にして返す(下のメディア)。ほかから取ってきたものは、まだ出さない。参加のときのメンバーイベントにも、表示名とアバターを乗せる。
+
+**メディア:**
+- `SukhiFedi.Matrix.Client.Media`。置き場所は sukhi のアップロードと同じ(`SukhiFedi.Addons.Media.create_from_upload/3`: オブジェクトストア、8 MB まで、画像の Exif は消す)。新しい置き場所は作らない。
+- `mxc://` の media ID は、アップロードの key を base64url にしたもの。key はでたらめで、ファイルはもう `/uploads/<key>` で読めるので、URI から新しく漏れるものはない。これで、ここにある画像はどれも(アバターも)`mxc://` を持てる。
+- 出すところは `SukhiFedi.Web.Uploads` の一か所にまとめた(router の `/uploads` と Matrix の download が両方ここを通る)。中身はデータとして出す: CSP の sandbox、nosniff、画像・動画・音でなければダウンロード。ストアが型を持たないときは、名前の拡張子から型を決める。
+- 道: `POST /_matrix/media/v3/upload`、サインインした人向けの `/_matrix/client/v1/media/config`・`download`・`thumbnail`。サムネイルは、いまは元のファイルをそのまま返す(縮めない)。古い認証なしの `/_matrix/media/v3/download` は出さない(仕様が v1.11 で凍らせた)。
+- router の body の parser は `/_matrix/media/*` を読まずに通す(本文がファイルそのものなので)。`Media` が上限つきで読む。
 
 ## 5. テスト
 

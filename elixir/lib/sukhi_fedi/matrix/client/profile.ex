@@ -2,7 +2,9 @@
 defmodule SukhiFedi.Matrix.Client.Profile do
   @moduledoc """
   Profiles (Client-Server API, "Profiles"): a user of this server's Matrix
-  name is their sukhi account's display name. There is one profile, the
+  name is their sukhi account's display name, and their picture its avatar,
+  when it was uploaded here (`SukhiFedi.Matrix.Client.Media.mxc_of_url/1`;
+  a picture taken from elsewhere has no `mxc://` URI yet). There is one profile, the
   sukhi one, so it is changed in sukhi and not here: the capabilities say
   so (`m.set_displayname` off), and a `PUT` is refused.
 
@@ -11,7 +13,7 @@ defmodule SukhiFedi.Matrix.Client.Profile do
   """
 
   alias SukhiFedi.{Accounts, Matrix}
-  alias SukhiFedi.Matrix.Client.Auth
+  alias SukhiFedi.Matrix.Client.{Auth, Media}
 
   @type reply :: {pos_integer(), map()}
 
@@ -46,10 +48,24 @@ defmodule SukhiFedi.Matrix.Client.Profile do
          [username, _server] <- String.split(rest, ":", parts: 2),
          %{suspended_at: nil} = account <- Accounts.by_local_username(username),
          ^user_id <- Matrix.user_id(account.username) do
-      for {k, v} <- [{"displayname", account.display_name}], is_binary(v) and v != "", into: %{}, do: {k, v}
+      of(account)
     else
       _ -> nil
     end
+  end
+
+  @doc "What a user's own join carries: their profile, from the account they signed in with."
+  @spec own(Auth.t()) :: map()
+  def own(%Auth{account: account}), do: of(account)
+
+  defp of(account) do
+    for {k, v} <- [
+          {"displayname", Map.get(account, :display_name)},
+          {"avatar_url", Media.mxc_of_url(Map.get(account, :avatar_url))}
+        ],
+        is_binary(v) and v != "",
+        into: %{},
+        do: {k, v}
   end
 
   # A field the user has not set is not found (the spec).

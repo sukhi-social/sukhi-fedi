@@ -19,7 +19,8 @@ defmodule SukhiFedi.Addons.Matrix do
       `SukhiFedi.Matrix.Client.Auth`. What a user's clients keep for
       themselves, account data and push rules, is kept here too
       (`SukhiFedi.Matrix.Client.AccountData`, `SukhiFedi.Matrix.PushRules`).
-      A user's profile is their sukhi account's (`SukhiFedi.Matrix.Client.Profile`).
+      A user's profile is their sukhi account's (`SukhiFedi.Matrix.Client.Profile`),
+      and their files are sukhi uploads (`SukhiFedi.Matrix.Client.Media`).
 
   Every other `/_matrix/*` path gets what the spec says for an endpoint a
   server does not implement (404 `M_UNRECOGNIZED`).

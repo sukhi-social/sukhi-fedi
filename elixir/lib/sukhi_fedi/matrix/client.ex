@@ -19,7 +19,7 @@ defmodule SukhiFedi.Matrix.Client do
 
   alias SukhiFedi.Matrix
   alias SukhiFedi.Matrix.{Room, Store, Wake}
-  alias SukhiFedi.Matrix.Client.{AccountData, Auth}
+  alias SukhiFedi.Matrix.Client.{AccountData, Auth, Profile}
   alias SukhiFedi.Matrix.Room.Events
 
   @type reply :: {pos_integer(), map()}
@@ -118,7 +118,7 @@ defmodule SukhiFedi.Matrix.Client do
         name: body["name"],
         topic: body["topic"],
         invite: invite,
-        creator_name: display_name(who)
+        creator_profile: Profile.own(who)
       ]
 
       case Room.create(who.user_id, opts) do
@@ -202,17 +202,12 @@ defmodule SukhiFedi.Matrix.Client do
 
   defp member(%Auth{} = who, target, membership) do
     content =
-      case {target == who.user_id and membership == "join", display_name(who)} do
-        {true, name} when is_binary(name) -> %{"membership" => membership, "displayname" => name}
-        _ -> %{"membership" => membership}
-      end
+      if target == who.user_id and membership == "join",
+        do: Map.put(Profile.own(who), "membership", membership),
+        else: %{"membership" => membership}
 
     %{"type" => "m.room.member", "sender" => who.user_id, "state_key" => target, "content" => content}
   end
-
-  # The name a user's own join carries, from their sukhi profile.
-  defp display_name(%Auth{account: %{display_name: name}}) when is_binary(name) and name != "", do: name
-  defp display_name(_who), do: nil
 
   defp submit(room_id, fields) do
     case Room.submit(room_id, fields) do

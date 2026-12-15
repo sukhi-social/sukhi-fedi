@@ -41,8 +41,8 @@ defmodule SukhiFedi.Matrix.Room do
   @doc """
   Make a room. `opts`: `:version` (`Events.default_version/0` unasked),
   `:preset` (`"private_chat"` unasked, or `"public_chat"`), `:name`,
-  `:topic`, `:invite` (user IDs), `:creator_name` (the display name the
-  creator's join carries), `:signer`.
+  `:topic`, `:invite` (user IDs), `:creator_profile` (`displayname` and
+  `avatar_url`, what the creator's join carries), `:signer`.
   """
   @spec create(String.t(), keyword()) ::
           {:ok, String.t()} | {:error, :unsupported_version | :forbidden | :unsealable | term()}
@@ -67,7 +67,7 @@ defmodule SukhiFedi.Matrix.Room do
 
     wanted =
       [
-        creator_join(creator, opts[:creator_name]),
+        creator_join(creator, opts[:creator_profile] || %{}),
         fields("m.room.power_levels", creator, power_levels(version, creator)),
         fields("m.room.join_rules", creator, %{
           "join_rule" => if(preset == "public_chat", do: "public", else: "invite")
@@ -92,10 +92,8 @@ defmodule SukhiFedi.Matrix.Room do
     end
   end
 
-  defp creator_join(creator, name) when is_binary(name),
-    do: fields("m.room.member", creator, %{"membership" => "join", "displayname" => name}, creator)
-
-  defp creator_join(creator, _name), do: member(creator, creator, "join")
+  defp creator_join(creator, profile),
+    do: fields("m.room.member", creator, Map.put(profile, "membership", "join"), creator)
 
   defp member(sender, target, membership),
     do: fields("m.room.member", sender, %{"membership" => membership}, target)

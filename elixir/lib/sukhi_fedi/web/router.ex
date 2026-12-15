@@ -87,12 +87,11 @@ defmodule SukhiFedi.Web.Router do
   # と media upload は plugin node 側で raw body から自前 parse するので、
   # ここで Plug.Upload を介して temp file に書き出されると二重コピーに
   # なる。`pass:` 指定で body は未読のまま PluginPlug に届く。
-  plug(Plug.Parsers,
-    parsers: [:json, :urlencoded],
-    pass: ["multipart/form-data"],
-    json_decoder: Jason,
-    body_reader: {SukhiFedi.Web.CacheBodyReader, :read_body, []}
-  )
+  #
+  # Matrix の media upload(`/_matrix/media/*`)も同じく parse しない。本文は
+  # ファイルそのもの(image/png など)で、SukhiFedi.Matrix.Client.Media が
+  # 上限つきで読む。
+  plug(:parse_body)
 
   plug(:fetch_query_params)
 
@@ -841,7 +840,7 @@ defmodule SukhiFedi.Web.Router do
 
         full ->
           conn
-          |> put_resp_content_type(content_type_for(full))
+          |> put_resp_content_type(SukhiFedi.Web.Uploads.content_type(full))
           |> put_static_cache_control(relative)
           |> send_static(relative, full)
       end
@@ -885,104 +884,18 @@ defmodule SukhiFedi.Web.Router do
   # 添付などはすべてここを通る。key は upload パイプラインが生成する
   # ランダムバイト列なので traversal は事実上不可だが、`..` segment は
   # 念のため弾く。S3 未設定の env では 503 を返す(本番でしか効かない経路)。
-  defp serve_upload(conn, path_segments) do
-    cond do
-      Enum.any?(path_segments, &(&1 == "..")) ->
-        send_resp(conn, 400, "")
+  # The one place an upload leaves the store is SukhiFedi.Web.Uploads.
+  defp serve_upload(conn, path_segments), do: SukhiFedi.Web.Uploads.serve(conn, path_segments)
 
-      not s3_enabled?() ->
-        send_resp(conn, 503, "media backend not configured")
+  @parsers [
+    parsers: [:json, :urlencoded],
+    pass: ["multipart/form-data"],
+    json_decoder: Jason,
+    body_reader: {SukhiFedi.Web.CacheBodyReader, :read_body, []}
+  ]
 
-      true ->
-        key = Enum.join(path_segments, "/")
-        proxy_from_s3(conn, key)
-    end
-  end
-
-  defp proxy_from_s3(conn, key) do
-    case ExAws.S3.get_object(s3_bucket(), key) |> ExAws.request() do
-      {:ok, %{body: body, headers: headers}} ->
-        ct = header_value(headers, "content-type") || content_type_for(key)
-
-        conn
-        |> put_resp_content_type(ct)
-        # Upload keys are random and content-addressed by birth — a given
-        # `/uploads/<key>` never changes — so let browsers and any CDN in
-        # front cache it hard instead of re-proxying the full bytes
-        # through the BEAM from rustfs on every view.
-        |> put_resp_header("cache-control", "public, max-age=31536000, immutable")
-        # Media is data, never executable. Lock the response down so an
-        # uploaded `.html` / `.svg` can't run script in our origin, stop
-        # MIME sniffing, and force non-media types to download rather than
-        # render as a page. (Overrides the gateway's general CSP.)
-        |> put_resp_header("content-security-policy", "default-src 'none'; sandbox")
-        |> put_resp_header("x-content-type-options", "nosniff")
-        |> put_resp_header("content-disposition", media_disposition(ct))
-        |> send_resp(200, body)
-
-      {:error, {:http_error, 404, _}} ->
-        send_resp(conn, 404, "")
-
-      {:error, reason} ->
-        require Logger
-        Logger.warning("serve_upload: s3 get_object failed key=#{key} reason=#{inspect(reason)}")
-        send_resp(conn, 502, "")
-    end
-  end
-
-  # Real media renders inline; anything else (an uploaded text/html or
-  # image/svg+xml, which can carry script) is forced to download so it
-  # can't render as a page in our origin.
-  defp media_disposition("image/svg+xml"), do: "attachment"
-  defp media_disposition("image/" <> _), do: "inline"
-  defp media_disposition("video/" <> _), do: "inline"
-  defp media_disposition("audio/" <> _), do: "inline"
-  defp media_disposition(_), do: "attachment"
-
-  defp header_value(headers, name) when is_list(headers) do
-    target = String.downcase(name)
-
-    Enum.find_value(headers, fn
-      {k, v} -> if String.downcase(to_string(k)) == target, do: v
-      _ -> nil
-    end)
-  end
-
-  defp header_value(_, _), do: nil
-
-  defp s3_enabled?, do: Application.get_env(:sukhi_fedi, :s3, [])[:enabled] == true
-  defp s3_bucket, do: Application.get_env(:sukhi_fedi, :s3, [])[:bucket] || "media"
-
-  defp content_type_for(path) do
-    case Path.extname(path) |> String.downcase() do
-      ".png" -> "image/png"
-      ".jpg" -> "image/jpeg"
-      ".jpeg" -> "image/jpeg"
-      ".gif" -> "image/gif"
-      ".webp" -> "image/webp"
-      ".svg" -> "image/svg+xml"
-      ".ico" -> "image/x-icon"
-      ".mp4" -> "video/mp4"
-      ".webm" -> "video/webm"
-      ".mp3" -> "audio/mpeg"
-      ".ogg" -> "audio/ogg"
-      # SvelteKit ビルド成果物。.js は ES module として読まれるので
-      # text/javascript が必須(application/octet-stream だと browser
-      # が module load を拒否する)。
-      ".js" -> "text/javascript"
-      ".mjs" -> "text/javascript"
-      ".css" -> "text/css"
-      ".html" -> "text/html; charset=utf-8"
-      ".json" -> "application/json"
-      ".map" -> "application/json"
-      # PWA の manifest。octet-stream だと browser が読まずに捨てる。
-      ".webmanifest" -> "application/manifest+json"
-      ".woff" -> "font/woff"
-      ".woff2" -> "font/woff2"
-      ".ttf" -> "font/ttf"
-      _ -> "application/octet-stream"
-    end
-  end
+  defp parse_body(%Plug.Conn{path_info: ["_matrix", "media" | _]} = conn, _opts), do: conn
+  defp parse_body(conn, _opts), do: Plug.Parsers.call(conn, Plug.Parsers.init(@parsers))
 
   # Reads the addon config at request time — set via env vars in
   # config/runtime.exs (ENABLED_ADDONS, DISABLE_ADDONS, ADDON_PRESETS).

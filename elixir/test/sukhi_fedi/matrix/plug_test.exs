@@ -88,6 +88,19 @@ defmodule SukhiFedi.Matrix.PlugTest do
     assert %{"error" => "invalid_client_metadata"} = JSON.decode!(conn.resp_body)
   end
 
+  test "the router leaves a Matrix upload's body unread, whatever its type" do
+    Application.put_env(:sukhi_fedi, :matrix_configured, true)
+
+    conn =
+      conn(:post, "/_matrix/media/v3/upload?filename=cat.png", <<137, 80, 78, 71>>)
+      |> Plug.Conn.put_req_header("content-type", "image/png")
+      |> Router.call(Router.init([]))
+
+    # past the body parser (which would have said 415), to the sign-in check
+    assert conn.status == 401
+    assert %{"errcode" => "M_MISSING_TOKEN"} = JSON.decode!(conn.resp_body)
+  end
+
   test "the router keeps /.well-known/matrix shut while the addon is off, and opens it when on" do
     Application.put_env(:sukhi_fedi, :matrix_configured, false)
     conn = Router.call(conn(:get, "/.well-known/matrix/server"), Router.init([]))
@@ -195,7 +208,12 @@ defmodule SukhiFedi.Matrix.PlugTest do
           {:put, "/_matrix/client/v3/pushrules/global/override/.m.rule.master/enabled"},
           {:get, "/_matrix/client/v3/profile/%40alice%3Asukhi.social"},
           {:get, "/_matrix/client/v3/profile/%40alice%3Asukhi.social/displayname"},
-          {:put, "/_matrix/client/v3/profile/%40alice%3Asukhi.social/displayname"}
+          {:put, "/_matrix/client/v3/profile/%40alice%3Asukhi.social/displayname"},
+          {:post, "/_matrix/media/v3/upload"},
+          {:get, "/_matrix/client/v1/media/config"},
+          {:get, "/_matrix/client/v1/media/download/sukhi.social/abc"},
+          {:get, "/_matrix/client/v1/media/download/sukhi.social/abc/cat.png"},
+          {:get, "/_matrix/client/v1/media/thumbnail/sukhi.social/abc"}
         ] do
       conn = Matrix.Plug.call(conn(method, path), [])
       assert conn.status == 401, "#{method} #{path}"

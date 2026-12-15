@@ -22,8 +22,10 @@ defmodule SukhiFedi.Matrix.Plug do
   `SukhiFedi.Matrix.Client`): versions, sign-in by OAuth (`auth_metadata`,
   client registration), whoami, capabilities, filters, createRoom, join,
   leave, invite, send, state, redact, members, messages and sync; then
-  account data and push rules (`SukhiFedi.Matrix.Client.AccountData`), and
-  profiles (`SukhiFedi.Matrix.Client.Profile`). Each of
+  account data and push rules (`SukhiFedi.Matrix.Client.AccountData`),
+  profiles (`SukhiFedi.Matrix.Client.Profile`) and files
+  (`SukhiFedi.Matrix.Client.Media`: `POST /_matrix/media/v3/upload`, and
+  `config`, `download` and `thumbnail` under `/_matrix/client/v1/media`). Each of
   these but the first four needs a user: `SukhiFedi.Matrix.Client.Auth` says
   who, here, before the endpoint runs, and nothing behind it asks again.
 
@@ -39,7 +41,7 @@ defmodule SukhiFedi.Matrix.Plug do
 
   alias SukhiFedi.Matrix
   alias SukhiFedi.Matrix.{Client, ClientRegistration, ServerKeys}
-  alias SukhiFedi.Matrix.Client.{AccountData, Auth, Profile}
+  alias SukhiFedi.Matrix.Client.{AccountData, Auth, Media, Profile}
 
   @unrecognized JSON.encode!(%{"errcode" => "M_UNRECOGNIZED", "error" => "Unrecognized request"})
 
@@ -70,14 +72,20 @@ defmodule SukhiFedi.Matrix.Plug do
   end
 
   defp serve(conn, _who, nil), do: wrong_method(conn)
-  defp serve(conn, :public, endpoint), do: reply(conn, endpoint.(conn, nil))
+  defp serve(conn, :public, endpoint), do: answer(conn, endpoint.(conn, nil))
 
   defp serve(conn, :user, endpoint) do
     case Auth.authenticate(conn) do
-      {:ok, who} -> reply(conn, endpoint.(conn, who))
+      {:ok, who} -> answer(conn, endpoint.(conn, who))
       {:error, status, body} -> reply(conn, {status, body})
     end
   end
+
+  # An endpoint answers `{status, body}`; one that reads the body hands back
+  # the connection it read from; one that sends a file has sent it.
+  defp answer(_conn, %Plug.Conn{} = sent), do: sent
+  defp answer(_conn, {%Plug.Conn{} = conn, result}), do: reply(conn, result)
+  defp answer(conn, result), do: reply(conn, result)
 
   # The paths served, each with who may call it (`:public`, or `:user`
   # after `Auth`) and what each method does. `/_matrix/key/v2/server/{keyId}`
@@ -89,6 +97,7 @@ defmodule SukhiFedi.Matrix.Plug do
   defp route([".well-known", "matrix", "client"]), do: get(&well_known_client/2)
 
   defp route(["_matrix", "client" | rest]), do: client(rest)
+  defp route(["_matrix", "media", "v3", "upload"]), do: {:user, %{"POST" => &Media.upload/2}}
   defp route(_), do: nil
 
   defp client(["versions"]), do: get(fn _, _ -> Client.versions() end)
@@ -99,6 +108,7 @@ defmodule SukhiFedi.Matrix.Plug do
 
   defp client(["v3", "login"]), do: get(fn _, _ -> Client.login_flows() end)
   defp client(["v3" | rest]), do: user(rest)
+  defp client(["v1", "media" | rest]), do: media(rest)
   defp client(_), do: nil
 
   defp user(["account", "whoami"]), do: {:user, %{"GET" => fn _, who -> Client.whoami(who) end}}
@@ -154,6 +164,15 @@ defmodule SukhiFedi.Matrix.Plug do
 
   defp user(["rooms", room | rest]), do: room(room, rest)
   defp user(_), do: nil
+
+  # A thumbnail is the file itself (`SukhiFedi.Matrix.Client.Media`).
+  defp media(["config"]), do: {:user, %{"GET" => fn _, who -> Media.config(who) end}}
+
+  defp media([how, server, media_id | file_name]) when how in ["download", "thumbnail"] and length(file_name) <= 1 do
+    {:user, %{"GET" => fn conn, who -> Media.download(conn, who, server, media_id, List.first(file_name)) end}}
+  end
+
+  defp media(_), do: nil
 
   defp account_data(user_id, room, type) do
     {:user,
