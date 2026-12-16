@@ -660,6 +660,20 @@ defmodule SukhiFedi.Web.Router do
     SukhiFedi.Web.PluginPlug.call(conn, SukhiFedi.Web.PluginPlug.init([]))
   end
 
+  # The Misskey-shaped paths the api node serves (:misskey_api): the compose
+  # draft and the custom emoji directory.
+  match "/api/i/*_" do
+    SukhiFedi.Web.PluginPlug.call(conn, SukhiFedi.Web.PluginPlug.init([]))
+  end
+
+  match "/api/emojis" do
+    SukhiFedi.Web.PluginPlug.call(conn, SukhiFedi.Web.PluginPlug.init([]))
+  end
+
+  match "/api/emoji" do
+    SukhiFedi.Web.PluginPlug.call(conn, SukhiFedi.Web.PluginPlug.init([]))
+  end
+
   match "/api/admin/*_" do
     SukhiFedi.Web.PluginPlug.call(conn, SukhiFedi.Web.PluginPlug.init([]))
   end
