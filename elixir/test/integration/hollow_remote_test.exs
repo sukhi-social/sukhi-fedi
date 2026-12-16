@@ -66,7 +66,8 @@ defmodule SukhiFedi.Integration.HollowRemoteTest do
       assert shell.registered_at == old.registered_at
       assert shell.visibility == "public"
 
-      assert Repo.get(Media, media.id) == nil
+      # unlinked, not deleted: a record that names a file goes only through erase
+      assert %Media{} = Repo.get(Media, media.id)
       assert Repo.all(from(c in PreviewCard, where: c.note_id == ^old.id)) == []
       assert %Bookmark{note_id: note_id} = Repo.get(Bookmark, bookmark.id)
       assert note_id == old.id

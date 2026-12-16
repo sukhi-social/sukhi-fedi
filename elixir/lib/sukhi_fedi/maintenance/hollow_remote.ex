@@ -7,11 +7,14 @@ defmodule SukhiFedi.Maintenance.HollowRemote do
   For each batch of `@batch` notes, in one pass each:
 
     1. the preview cards of those notes are deleted;
-    2. their media records are deleted — only remote ones (`remote_url` set), which hold an
-       address and no file here;
-    3. the notes are updated in one write: `content` empty, `title`, `cw`, `mfm`, `emojis`,
+    2. the notes are updated in one write: `content` empty, `title`, `cw`, `mfm`, `emojis`,
        `tags` and `media_ids` taken out, `hollowed_at` set. The write re-checks that each note
        is still remote, public or unlisted and not hollow.
+
+  Media records are only unlinked (`media_ids` emptied), not deleted: a media record names a
+  file (`hosi_file(:url)`), and ecto_hosi removes such records only through `Repo.erase*`.
+  A remote one holds an address and no file here; the later erase of unreferenced records
+  takes it.
 
   A run that stops between steps leaves a note that is not hollow yet, so the next run picks
   it up again; deleting what is already gone is nothing. Nothing is sent to other servers.
@@ -34,7 +37,7 @@ defmodule SukhiFedi.Maintenance.HollowRemote do
 
   alias SukhiFedi.Maintenance.Progress
   alias SukhiFedi.{RemoteRetention, Repo, Visibility}
-  alias SukhiFedi.Views.{Media, Note, PreviewCard}
+  alias SukhiFedi.Views.{Note, PreviewCard}
 
   @batch 200
 
@@ -108,13 +111,7 @@ defmodule SukhiFedi.Maintenance.HollowRemote do
   @doc false
   # One batch, as the moduledoc lists it. Answers how many notes became shells.
   def hollow_batch!(ids, %DateTime{} = now) do
-    media_ids =
-      from(n in Note, where: n.id in ^ids, select: n.media_ids)
-      |> Repo.all()
-      |> List.flatten()
-
     {_, _} = Repo.delete_all(from(c in PreviewCard, where: c.note_id in ^ids))
-    :ok = delete_remote_media(media_ids)
 
     {hollowed, _} =
       Repo.update_all(
@@ -138,14 +135,6 @@ defmodule SukhiFedi.Maintenance.HollowRemote do
     hollowed
   end
 
-  defp delete_remote_media([]), do: :ok
-
-  defp delete_remote_media(media_ids) do
-    {_, _} =
-      Repo.delete_all(from(m in Media, where: m.id in ^media_ids and not is_nil(m.remote_url)))
-
-    :ok
-  end
 
   defp now, do: DateTime.utc_now() |> DateTime.truncate(:second)
 end

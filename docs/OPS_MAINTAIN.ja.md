@@ -93,7 +93,7 @@ sudo systemctl list-timers | grep -E 'sukhi|certbot|dnf'   # 自動のものが�
 - **保守スクリプト**(`SukhiFedi.Maintenance.*`): **予行が先**。`run(:dry_run)` で数を見て、よければ `run(:execute)`。
   実行は `bin/sukhi_fedi rpc`(予定の `sukhi script run` に置き換わる)。長いものは tmux の中で。
 - **ほかのサーバーの古い投稿を殻にする**(`SukhiFedi.Maintenance.HollowRemote`): ほかのサーバーから来た公開・未収載の投稿のうち、
-  ここに来て `after_days` 日たったものの本文・添付の記録・プレビューを外し、id・アドレス・作者・時刻・返信のつながりだけ残す。
+  ここに来て `after_days` 日たったものの本文・プレビューを外し、添付の記録とのつながりを切り、id・アドレス・作者・時刻・返信のつながりだけ残す。
   ブックマークや通知は同じ id を指したまま。フォロワー限定・DM・こちらの投稿には触れない。ほかのサーバーには何も送らない。
   - 既定は止まっている。`instance.json` に足すと、毎晩 19:00 UTC(04:00 JST)に走る:
 
