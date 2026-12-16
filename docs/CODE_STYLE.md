@@ -78,6 +78,7 @@ definition. The current set:
 | Which inline AP data is trustworthy | `trusted_inline_origin?/2` (`ap/instructions.ex:180`) | every inbox instruction |
 | Which handlers an inbound activity reaches | `Instructions.Route` (`ap/instructions/route.ex`) — also the list of kinds `Fedi.Inbox` accepts as `save` | the inbox classifier and executor |
 | Which notes other servers may see | `Visibility.shown_to_peers?/1` (`visibility.ex`) — public and not local-only | AP note URL, outbox and replies collections, follow backfill, quote approval |
+| Which remote notes may lose their body, and whether a note is a shell | `RemoteRetention.hollowable/2` and `hollow?/1` (`remote_retention.ex`) — old, public or unlisted, remote, not held by an open report or a `retention_holds` row | the nightly `Maintenance.HollowRemote` |
 | Whether a follow may happen | `RelationGate.decide/1` (`relation_gate.ex`) — pure; `RelationGate.facts/3` gathers what it weighs: a block either way, a domain block, a locked account | `Social.request_follow/2`, the inbound Follow (`ap/instructions/follows.ex`) |
 
 Rules for the set:

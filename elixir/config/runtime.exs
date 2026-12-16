@@ -416,7 +416,9 @@ if config_env() == :prod do
       publish: String.to_integer(System.get_env("OBAN_PUBLISH_CONCURRENCY", "5")),
       preview: String.to_integer(System.get_env("OBAN_PREVIEW_CONCURRENCY", "3")),
       backfill: String.to_integer(System.get_env("OBAN_BACKFILL_CONCURRENCY", "2")),
-      import: String.to_integer(System.get_env("OBAN_IMPORT_CONCURRENCY", "10"))
+      import: String.to_integer(System.get_env("OBAN_IMPORT_CONCURRENCY", "10")),
+      # one at a time, always: Maintenance.HollowRemote
+      maintenance: 1
     ]
 end
 

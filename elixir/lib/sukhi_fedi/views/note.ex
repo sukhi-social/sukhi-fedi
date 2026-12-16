@@ -65,6 +65,9 @@ defmodule SukhiFedi.Views.Note do
     # Kept on this server: the note is shown here and never federated, not its Create, Update,
     # Delete nor a backfill to a new follower. Ask `Visibility.local_only?/1`, not this field.
     field :local_only, :boolean, default: false, source: :"note/local-only"
+    # When the nightly care took a remote note's body out and kept its shell (the id, `ap_id`,
+    # author, times and links). Ask `RemoteRetention.hollow?/1`, not this field.
+    field :hollowed_at, :utc_datetime, source: :"note/hollowed-at"
 
     field :account, :any, virtual: true
     field :media, {:array, :any}, virtual: true, default: []

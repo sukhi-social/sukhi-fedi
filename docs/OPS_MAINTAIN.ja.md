@@ -92,6 +92,24 @@ sudo systemctl list-timers | grep -E 'sukhi|certbot|dnf'   # 自動のものが�
 - **ログ:** `infra/logrotate` で回す。ディスクを食い続けていないか、週に一度。
 - **保守スクリプト**(`SukhiFedi.Maintenance.*`): **予行が先**。`run(:dry_run)` で数を見て、よければ `run(:execute)`。
   実行は `bin/sukhi_fedi rpc`(予定の `sukhi script run` に置き換わる)。長いものは tmux の中で。
+- **ほかのサーバーの古い投稿を殻にする**(`SukhiFedi.Maintenance.HollowRemote`): ほかのサーバーから来た公開・未収載の投稿のうち、
+  ここに来て `after_days` 日たったものの本文・添付の記録・プレビューを外し、id・アドレス・作者・時刻・返信のつながりだけ残す。
+  ブックマークや通知は同じ id を指したまま。フォロワー限定・DM・こちらの投稿には触れない。ほかのサーバーには何も送らない。
+  - 既定は止まっている。`instance.json` に足すと、毎晩 19:00 UTC(04:00 JST)に走る:
+
+    ```json
+    "maintenance": {
+      "hollow_remote_notes": { "enabled": true, "after_days": 90, "per_night": 5000, "minutes": 15 }
+    }
+    ```
+
+    `after_days` は 14 以上。一晩で `per_night` 件か `minutes` 分で止まり、残りは次の晩。
+  - 先に予行: `bin/sukhi_fedi rpc 'SukhiFedi.Maintenance.HollowRemote.run(:dry_run)'`。
+  - 残しておくもの(通報中の投稿とその人の投稿は自動で残る。保全を頼まれたときは手で):
+    `bin/sukhi_fedi rpc 'SukhiFedi.RemoteRetention.hold(note_id: "…", reason: "保全の要請", days: 90)'`
+    (`account_id:` でその人の投稿ぜんぶ。`days:` を省くと外すまで。外すのは `RemoteRetention.release(id)`)
+  - **ディスクはまだ空かない。** 軽くなるのは「いま」(読みが見るところ)。昔の値は hosigraph の履歴に残り、空けるのは繰越(予定)。
+  - **殻を開いたときに取り直す読み側は、まだ入っていない**(続きの PR)。それまでは、殻は本文の無い投稿に見える。
 
 ## 6. 人のこと
 
