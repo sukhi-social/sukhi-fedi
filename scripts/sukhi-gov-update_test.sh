@@ -117,6 +117,9 @@ has "$work/out" 'sukhi-fedi-web-gov:sha-bbbbbbb' && ok "update-all plans gov at 
 has "$SUKHI_GOV_DIR/index.html" 'one' && ok "update-all plan changes nothing" || bad "update-all plan changes nothing"
 SUKHI_TARGETS='# none' run "$ua" apply --sha sha-bbbbbbb --yes </dev/null || { cat "$work/out"; bad "update-all apply exits 0"; }
 has "$SUKHI_GOV_DIR/index.html" 'two' && ok "update-all puts gov in place" || bad "update-all puts gov in place"
+SUKHI_TARGETS='# none' run "$ua" apply --sha sha-0000000 --yes </dev/null || { cat "$work/out"; bad "update-all with no gov image exits 0"; }
+has "$work/out" 'left as it is' && ok "no gov image for the sha: gov left alone" || { cat "$work/out"; bad "no gov image for the sha: gov left alone"; }
+has "$SUKHI_GOV_DIR/index.html" 'two' && ok "gov unchanged when its image is missing" || bad "gov unchanged when its image is missing"
 SUKHI_GOV=0 SUKHI_TARGETS='# none' run "$ua" plan --sha sha-aaaaaaa || bad "update-all SUKHI_GOV=0 exits 0"
 has "$work/out" 'skipped' && ok "SUKHI_GOV=0 skips gov" || { cat "$work/out"; bad "SUKHI_GOV=0 skips gov"; }
 SUKHI_GOV_DIR="$work/nowhere" SUKHI_TARGETS='# none' run "$ua" plan --sha sha-aaaaaaa || bad "update-all without gov dir exits 0"

@@ -20,8 +20,9 @@
 #
 # gov (web-gov, a static page nginx serves from /srv/sukhi-gov) goes last, by
 # sukhi-gov-update.sh with the same sha: it is files, not a unit, so nothing
-# restarts. Skipped when SUKHI_GOV=0 or when SUKHI_GOV_DIR (/srv/sukhi-gov)
-# does not exist on this box.
+# restarts. Skipped when SUKHI_GOV=0, when SUKHI_GOV_DIR (/srv/sukhi-gov)
+# does not exist on this box, or when its plan fails (no web-gov image for
+# that sha, e.g. an older commit): then gov stays as it is and the units go.
 # Other settings (SUKHI_SCOPE, SUKHI_LANG, SUKHI_VERIFY, ...) pass through.
 
 set -euo pipefail
@@ -64,7 +65,14 @@ gov() { # mode [--yes]
     "$HERE/sukhi-gov-update.sh" "$1" ${2:+"$2"}
 }
 echo "---- gov ($GOV_DIR)"
-if [ "$GOV" = 1 ]; then gov plan; else echo "skipped (SUKHI_GOV=0, or $GOV_DIR is not here)"; fi
+if [ "$GOV" != 1 ]; then
+  echo "skipped (SUKHI_GOV=0, or $GOV_DIR is not here)"
+elif ! gov plan; then
+  # A sha from before web-gov had an image (or a rollback to one) has no gov
+  # image. The units can still go; gov stays as it is.
+  echo "gov is left as it is (no usable web-gov image for $SHA)"
+  GOV=0
+fi
 [ "$cmd" = plan ] && exit 0
 
 if [ "$YES" != 1 ] && [ -t 0 ]; then
