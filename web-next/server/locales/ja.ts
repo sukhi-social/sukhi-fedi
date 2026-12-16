@@ -55,6 +55,7 @@ export const ja = {
   'landing.startTitle': 'はじめる',
   'landing.startDesc':
     '招待コードがあれば、ここでアカウントを作れます。コードは、もう住んでいる人にお願いすると、もらえます。',
+  'landing.joinDesc': '招待コードがなくても大丈夫です。三つの質問に答えて、加入を申し込めます。',
   'landing.enterTitle': '入る',
   'landing.enterDesc': 'もう住んでいる人は、おかえりなさい。こちらからどうぞ。',
   'landing.about':
@@ -360,6 +361,7 @@ export const ja = {
   'login.invalid': '名前か合言葉が、見つかりませんでした。',
   'login.failed': 'うまく入れませんでした。もう一度。',
   'login.toSignup': 'まだはじめての人は、こちらへ。',
+  'login.withInvite': '招待コードで加入する',
   'login.methodLabel': '入りかた',
   'login.methodPassword': 'あいことばで（レガシー）',
   'login.methodEmail': 'メールで',

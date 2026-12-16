@@ -10,7 +10,7 @@ let child: ChildProcess;
 
 before(async () => {
   child = spawn('node', ['mock/dev.mjs'], {
-    env: { ...process.env, SUKHI_DEV_TOKEN: 'mock', QUIET: '1', PORT: String(PORT), MOCK_PORT: '4198', PUBLIC_ORIGIN: BASE },
+    env: { ...process.env, SUKHI_DEV_TOKEN: '', ABOUT_URL: '', QUIET: '1', PORT: String(PORT), MOCK_PORT: '4198', PUBLIC_ORIGIN: BASE },
     stdio: 'ignore'
   });
   for (let i = 0; i < 50; i++) {
@@ -199,7 +199,7 @@ test('回数が多すぎるとき・メールが出なかったとき: 書いた
 
 test('サインアップの招待コード欄から、申し込みへの道がある(入っていない人が見る頁)', async () => {
   const anon = spawn('node', ['mock/dev.mjs'], {
-    env: { ...process.env, SUKHI_DEV_TOKEN: '', QUIET: '1', PORT: '5199', MOCK_PORT: '4199', PUBLIC_ORIGIN: 'http://localhost:5199' },
+    env: { ...process.env, SUKHI_DEV_TOKEN: '', ABOUT_URL: '', QUIET: '1', PORT: '5199', MOCK_PORT: '4199', PUBLIC_ORIGIN: 'http://localhost:5199' },
     stdio: 'ignore'
   });
   try {
@@ -229,4 +229,19 @@ test('英語: 感嘆符なしで、曜日と日数が英語になる', async () 
   assert.match(page, /What should we call you\?/);
   assert.match(page, /will look on Thursday \(in 3 days\)/);
   assert.doesNotMatch(page, /Welcome to a gentle place!/);
+});
+
+test('はじめての人の入り口: 申し込みが先で、招待コードはその下', async () => {
+  const page = await (await fetch(`${BASE}/login?welcome=true`)).text();
+  assert.match(page, /class="lane-door"[^>]*href="\/join"/);
+  assert.ok(page.indexOf('href="/join"') < page.indexOf('招待コードで加入する'));
+  assert.match(page, /href="\/signup">招待コードで加入する/);
+});
+
+test('トップとふつうのログインも、申し込みが先', async () => {
+  for (const [path, first] of [['/', /class="lane-door"[^>]*href="\/join"/], ['/login', /href="\/join">まだはじめての人は/]] as const) {
+    const page = await (await fetch(`${BASE}${path}`)).text();
+    assert.match(page, first);
+    assert.match(page, /href="\/signup">招待コードで加入する/);
+  }
 });
