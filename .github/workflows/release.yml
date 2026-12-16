@@ -60,6 +60,9 @@ jobs:
           # directory — none reads anything outside it.
           - { name: web-next, context: ./web-next }
           - { name: web-board, context: ./web-natadeco }
+          # gov's page as files only (FROM scratch, under /gov); never run.
+          # scripts/sukhi-gov-update.sh unpacks it into /srv/sukhi-gov.
+          - { name: web-gov, context: ./web-gov }
         platform:
           - { name: amd64, runner: ubuntu-24.04, docker: linux/amd64 }
           - { name: arm64, runner: ubuntu-24.04-arm, docker: linux/arm64 }
@@ -108,7 +111,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        image: [gateway, delivery, api, combined, anubis, translate, web-next, web-board]
+        image: [gateway, delivery, api, combined, anubis, translate, web-next, web-board, web-gov]
     steps:
       - uses: actions/download-artifact@v4
         with:

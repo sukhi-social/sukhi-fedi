@@ -13,7 +13,7 @@
 #
 # The two small images that run beside `combined` are built here too, from
 # the same commit, under the same `sha-<commit>` tag, so "production is at
-# sha-abc1234" means all three. There is deliberately no path filter: with
+# sha-abc1234" means all of them. There is deliberately no path filter: with
 # one, a commit that didn't touch an image would have no tag for it, and
 # "the same sha everywhere" would stop being true.
 #   - sukhi-fedi-anubis       config/anubis (one image for sukhi and natadeco;
@@ -26,6 +26,11 @@
 #                              name, until the boxes that pull it have moved.
 #   - sukhi-fedi-web-next     web-next (the Unpoly + Alpine.js post office; no
 #                              build step). Serves /.sukhi/web.json for the gateway
+#   - sukhi-fedi-web-gov      web-gov (gov's page as files only, never run;
+#                              scripts/sukhi-gov-update.sh puts it in
+#                              /srv/sukhi-gov, so gov moves with the server).
+#                              Both arches: it is only files, and the box
+#                              may be either.
 
 name: combined-sha
 
@@ -217,3 +222,36 @@ jobs:
 
       - name: Sign
         run: cosign sign --yes ghcr.io/${{ github.repository_owner }}/sukhi-fedi-web-next@${{ steps.push.outputs.digest }}
+
+  web-gov:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3.10.0
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - id: tag
+        run: echo "sha=sha-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+
+      # The build stage runs once on the runner ($BUILDPLATFORM); each arch's
+      # image is the same files on scratch, so two platforms cost nothing extra.
+      - id: push
+        uses: docker/build-push-action@v5
+        with:
+          context: web-gov
+          platforms: linux/arm64,linux/amd64
+          push: true
+          tags: ghcr.io/${{ github.repository_owner }}/sukhi-fedi-web-gov:${{ steps.tag.outputs.sha }}
+          cache-from: type=gha,scope=web-gov
+          cache-to: type=gha,scope=web-gov,mode=max,compression=zstd
+
+      - uses: sigstore/cosign-installer@v3.7.0
+
+      - name: Sign
+        run: cosign sign --yes ghcr.io/${{ github.repository_owner }}/sukhi-fedi-web-gov@${{ steps.push.outputs.digest }}

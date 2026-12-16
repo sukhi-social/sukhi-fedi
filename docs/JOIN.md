@@ -151,9 +151,20 @@ pnpm build
    ```
 
    `redirect_uris` must match the page's address character for character (the trailing `/`).
-2. Build (above), copy `dist/` to `/srv/sukhi-gov` on the box, and put `config.json`
-   with that `client_id` next to it. When you copy a new build, keep `config.json`
-   (for example `rsync -a --delete --exclude config.json dist/ /srv/sukhi-gov/`).
+2. Put `config.json` with that `client_id` in `/srv/sukhi-gov` on the box, then put
+   the build next to it. The build comes with each server release: the signed
+   `sukhi-fedi-web-gov` image carries it (files only), and
+   [`scripts/sukhi-gov-update.sh`](../scripts/sukhi-gov-update.sh) unpacks it into
+   `/srv/sukhi-gov`, keeping `config.json`:
+
+   ```bash
+   scripts/sukhi-gov-update.sh apply --tag ghcr.io/sukhi-social/sukhi-fedi-web-gov:sha-<commit>
+   ```
+
+   After that, `scripts/sukhi-update-all.sh` does it on every update, with the same
+   sha as the server, so gov's screens always match the server's API
+   ([`OPS_UPDATE_QUADLET.ja.md`](OPS_UPDATE_QUADLET.ja.md) §3). By hand still works:
+   build (above) and `rsync -a --delete --exclude config.json dist/ /srv/sukhi-gov/`.
    If `api_base` is not `https://sukhi.social`, change `connect-src` in the nginx
    config to match.
 3. nginx: [`infra/nginx/sukhi-gov.conf`](../infra/nginx/sukhi-gov.conf). The box's 443 is a

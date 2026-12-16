@@ -216,7 +216,7 @@ upstream が戻ると manifest を再取得し、last-known-good の claims を�
 共通の準備(どの入れ替え方でも):
 
 1. main に push すると、GitHub Actions が `sha-<commit>` で image を GHCR に出す(自動)。
-   **四つの image(combined / anubis / natadeco-ssr / web-next)が、同じ sha でそろっている**ことを確かめる。
+   **四つの image(combined / anubis / natadeco-ssr / web-next)と gov の頁(web-gov)が、同じ sha でそろっている**ことを確かめる。
 2. その sha の build が成功していることを確かめる。
 3. 更新の前に、**控えが新しいか**を見る(OPS_MAINTAIN.ja.md §3)。
 
@@ -226,6 +226,11 @@ upstream が戻ると manifest を再取得し、last-known-good の claims を�
   [`RUNTIME.ja.md`](RUNTIME.ja.md) §5 の四拍子(検証 → 取得 → 再作成 → 確認)。
 - **haloy(今の本番。任意の一つのやり方)**: sukhi-deploy の `haloy.yaml` の image タグを新しい sha に
   (四つとも同じ sha)書き換え、`haloy deploy -t sukhi-fedi-app`。
+
+gov の頁は、どの入れ替え方でも同じ sha で置き直す(Quadlet の `sukhi-update-all.sh` は自分で呼ぶ):
+`scripts/sukhi-gov-update.sh apply --tag ghcr.io/sukhi-social/sukhi-fedi-web-gov:sha-<commit>`
+(`/srv/sukhi-gov` の持ち主で。config.json は残る。[`OPS_UPDATE_QUADLET.ja.md`](OPS_UPDATE_QUADLET.ja.md) §3)。
+置き直さないと、gov が古い画面のまま、新しいサーバーと話すことになる。
 
 そのあと §2.3 の確かめ。
 
