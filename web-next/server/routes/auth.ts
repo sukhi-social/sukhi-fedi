@@ -227,7 +227,8 @@ async function loginPage(ctx: Ctx, v: LoginView = {}, status = 200): Promise<Rep
   const action = mode ? `/login?${mode}=true` : "/login";
   const joinFirst = mode === "welcome" && step === "first";
   // 招待コードのいる郵便局では、はじめての人には申し込み(/join)を先に。コードのある人は、その下から。
-  const askFirst = joinFirst && (await inviteRequired(ctx));
+  const askFirst = step === "first" && mode !== "add" && (await inviteRequired(ctx));
+  const withInvite = askFirst ? html`<p class="prose-small"><a href="/signup">${t("login.withInvite")}</a></p>` : "";
   const body = html`<div class="measure stack">
     <section class="hero">
       <h1>${t("login.title")}</h1>
@@ -241,7 +242,7 @@ async function loginPage(ctx: Ctx, v: LoginView = {}, status = 200): Promise<Rep
               ><h3>${t("landing.startTitle")}</h3>
               <p>${t(askFirst ? "landing.joinDesc" : "landing.startDesc")}</p></a
             >
-            ${askFirst ? html`<p class="prose-small"><a href="/signup">${t("login.withInvite")}</a></p>` : ""}`
+            ${withInvite}`
         : ""
     }
     ${v.error ? html`<p class="error" role="alert">${v.error}</p>` : ""}
@@ -403,8 +404,9 @@ async function loginPage(ctx: Ctx, v: LoginView = {}, status = 200): Promise<Rep
                 joinFirst || mode === "add"
                   ? ""
                   : html`<p class="prose-small">
-                      <a href="/signup">${t("login.toSignup")}</a>
-                    </p>`
+                        <a href="${askFirst ? "/join" : "/signup"}">${t("login.toSignup")}</a>
+                      </p>
+                      ${withInvite}`
               }
               <p class="prose-small">
                 <a href="/">${t(mode === "add" ? "accounts.addCancel" : "signup.backToFront")}</a>
@@ -1092,6 +1094,7 @@ route("GET", "/", async (ctx) => {
       ><h3>${title}</h3>
       <p>${desc}</p></a
     >`;
+  const askFirst = await inviteRequired(ctx);
   const body = html`${entranceBar(ctx)}
     <div class="measure">
       <section class="hero">
@@ -1100,7 +1103,14 @@ route("GET", "/", async (ctx) => {
       </section>
       <section class="section">
         <div class="doors">
-          ${door("/signup", "use", t("landing.startTitle"), t("landing.startDesc"))}
+          ${
+            askFirst
+              ? html`<div class="stack-tight">
+                  ${door("/join", "use", t("landing.startTitle"), t("landing.joinDesc"))}
+                  <p class="prose-small"><a href="/signup">${t("login.withInvite")}</a></p>
+                </div>`
+              : door("/signup", "use", t("landing.startTitle"), t("landing.startDesc"))
+          }
           ${door("/login", "build", t("landing.enterTitle"), t("landing.enterDesc"))}
         </div>
       </section>
