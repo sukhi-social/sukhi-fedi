@@ -55,6 +55,11 @@ defmodule SukhiApi.ApiIdsTest do
              ApiIds.to_uuids(req(%{"id" => "12"}), "/api/v1/accounts/:id")
   end
 
+  test "Bonfire's group routes name an account, as /api/v1/accounts/:id/follow does" do
+    assert %{path_params: %{"id" => @other}} =
+             ApiIds.to_uuids(req(%{"id" => "12"}), "/api/v1-bonfire/groups/:id/join")
+  end
+
   test "an s1 ID becomes its UUID" do
     assert %{path_params: %{"id" => @uuid}} =
              ApiIds.to_uuids(

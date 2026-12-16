@@ -58,6 +58,7 @@ defmodule SukhiApi.ApiIds do
   defp path_kind(pattern) do
     case String.split(pattern, "/", trim: true) do
       ["api", "v1", kind, ":id" | _] -> for k <- List.wrap(@path_kinds[kind]), do: {"id", k}
+      ["api", "v1-bonfire", "groups", ":id" | _] -> [{"id", :account}]
       _ -> []
     end
   end
