@@ -43,6 +43,8 @@ defmodule SukhiFedi.Maintenance.HollowRemote do
 
   @spec run(:dry_run | :execute, keyword()) :: map()
   def run(mode \\ :dry_run, opts \\ []) do
+    # The time limit counts from here, the job's start, so the reads below are inside it.
+    started = System.monotonic_time(:millisecond)
     settings = Map.merge(RemoteRetention.settings(), Keyword.get(opts, :settings, %{}))
     now = Keyword.get_lazy(opts, :now, &now/0)
     cutoff = RemoteRetention.cutoff(settings, now)
@@ -65,7 +67,7 @@ defmodule SukhiFedi.Maintenance.HollowRemote do
 
       :execute ->
         budget = min(hollowable, settings["per_night"])
-        deadline = System.monotonic_time(:millisecond) + settings["minutes"] * 60_000
+        deadline = started + settings["minutes"] * 60_000
 
         %{hollowed: hollowed} =
           Progress.track("hollow_remote", :execute, budget, "hollowing", fn run ->
