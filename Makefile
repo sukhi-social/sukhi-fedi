@@ -3,7 +3,7 @@
 # One place to start from. `make` on its own lists everything.
 
 .DEFAULT_GOAL := help
-.PHONY: help setup dev ui-lab test test-shared test-elixir test-delivery test-api test-web test-gov check-specs \
+.PHONY: help setup dev ui-lab test test-shared test-elixir test-delivery test-api test-web test-gov test-gov-update check-specs \
         test-pgrust check check-presets env-audit script-tests need-tsubaki up down preflight \
         natadeco-images
 
@@ -76,6 +76,9 @@ test-web:  ## web-next (the web front): node --test against a mock gateway
 
 test-gov:  ## web-gov (the admin page at gov.sukhi.social): vitest
 	cd web-gov && $(RUN) pnpm test
+
+test-gov-update:  ## scripts/sukhi-gov-update.sh (gov put in place from its image), with fake skopeo/cosign (needs rsync)
+	@bash scripts/sukhi-gov-update_test.sh
 
 # The maintenance page (docs/OPS_MAINTENANCE_PAGE.ja.md): the nginx rules against a
 # real nginx (skipped, with a message, when there is none), and the switch script

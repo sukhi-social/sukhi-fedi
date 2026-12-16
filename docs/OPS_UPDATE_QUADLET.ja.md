@@ -73,7 +73,16 @@ systemctl --user is-active sukhi-gateway; journalctl --user -u sukhi-gateway -n 
 Anubis と web-next(`sukhi-fedi-web-next`、`sha-` タグを `--tag` に)も同じ形で、`SUKHI_UNIT` / `SUKHI_LOCAL_NAME` / `--tag` を替えて呼ぶ。
 
 **まとめて入れ替える:** `scripts/sukhi-update-all.sh plan|apply --sha sha-<commit>`。combined → web-next → anubis の順で、同じ commit の `sha-` タグに揃える
-(combined-sha.yml が四つの image に同じタグを付ける)。先に全部を `plan` して、一つでも通らなければ何も変えない。ユニット名の既定は `sukhi-social` / `sukhi-social-web` / `sukhi-social-anubis`(`SUKHI_TARGETS` で替える)。nats と rustfs は対象外。
+(combined-sha.yml が全部の image に同じタグを付ける)。先に全部を `plan` して、一つでも通らなければ何も変えない。ユニット名の既定は `sukhi-social` / `sukhi-social-web` / `sukhi-social-anubis`(`SUKHI_TARGETS` で替える)。nats と rustfs は対象外。
+最後に gov の頁(web-gov)も同じ sha に置き直す(`scripts/sukhi-gov-update.sh`、下の「gov の頁」)。
+
+**gov の頁:** gov は nginx が `/srv/sukhi-gov` から返す静的なファイルで、ユニットではない。`sukhi-fedi-web-gov` の image は
+build の結果だけ(`/gov` の下)を運ぶ入れ物で、動かさない。`scripts/sukhi-gov-update.sh plan|apply|rollback [--tag REF]` が、
+署名を確かめて取ってきて(skopeo、コンテナは使わない)、`/srv/sukhi-gov` に置き直す。`config.json` は残す。新しい assets を先に置き、
+`index.html` を一度に差し替え、最後に古いファイルを消すので、差し替えの間に頁が壊れることはない。ただし差し替えの前から開いていた頁が、消えた古い asset を
+あとから読みに行くと 404 になる(読み直せば直る)。何も再起動しない。
+`sukhi-update-all.sh` は最後にこれを同じ sha で呼ぶ。`/srv/sukhi-gov` が無い箱では飛ばし、`SUKHI_GOV=0` でも飛ばす。その sha の web-gov image が無いとき(この仕組みより前の commit や、そこへの戻し)は、gov だけ今のまま残して units は進める。
+`/srv/sukhi-gov` の持ち主のユーザーで動かす(書けなければ何も変えずに止まる)。記録は `~/.local/state/sukhi-release/web-gov/`。
 **gateway と Anubis など複数の image は、一つずつ。**「同じ sha でそろえる」(combined-sha.yml)ときは、sha タグを `--tag` に渡す。
 
 ## 4. 戻し方とその限界
@@ -108,3 +117,4 @@ cosign verify \
 - 署名の工程が CI で実際に通ること(初回の v1.0.0 タグ / main への push で確かめる)と、検証の正規表現が実物の身元と合うこと。
 - ヘルスの URL(gateway に確認用の口があるか)。
 - amd64 の combined が実際に焼けること(arm64 は combined-sha.yml で通っている)。
+- `sukhi-gov-update.sh` の実機での一回目(`skopeo copy … dir:` が multi-arch の一覧から箱の arch を選ぶこと、`/srv/sukhi-gov` の持ち主)。偽の skopeo では `make test-gov-update` で通している。
