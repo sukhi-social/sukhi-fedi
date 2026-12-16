@@ -165,6 +165,7 @@ defmodule SukhiFedi.Web.WebSurfaceTest do
     "post /api/v1/join",
     "post /api/v1/join/*_",
     "match /api/v1/*_",
+    "match /api/v1-bonfire/*_",
     "match /api/admin/*_",
     "match /api/v2/*_",
     "match /oauth/*_",
