@@ -10,7 +10,7 @@ let child: ChildProcess;
 
 before(async () => {
   child = spawn('node', ['mock/dev.mjs'], {
-    env: { ...process.env, SUKHI_DEV_TOKEN: 'mock', QUIET: '1', PORT: String(PORT), MOCK_PORT: '4198', PUBLIC_ORIGIN: BASE },
+    env: { ...process.env, SUKHI_DEV_TOKEN: '', QUIET: '1', PORT: String(PORT), MOCK_PORT: '4198', PUBLIC_ORIGIN: BASE },
     stdio: 'ignore'
   });
   for (let i = 0; i < 50; i++) {
@@ -229,4 +229,11 @@ test('英語: 感嘆符なしで、曜日と日数が英語になる', async () 
   assert.match(page, /What should we call you\?/);
   assert.match(page, /will look on Thursday \(in 3 days\)/);
   assert.doesNotMatch(page, /Welcome to a gentle place!/);
+});
+
+test('はじめての人の入り口: 申し込みが先で、招待コードはその下', async () => {
+  const page = await (await fetch(`${BASE}/login?welcome=true`)).text();
+  assert.match(page, /class="lane-door"[^>]*href="\/join"/);
+  assert.ok(page.indexOf('href="/join"') < page.indexOf('招待コードで加入する'));
+  assert.match(page, /href="\/signup">招待コードで加入する/);
 });

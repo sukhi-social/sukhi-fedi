@@ -61,6 +61,7 @@ export const en: Dict = {
   'landing.startTitle': 'Get started',
   'landing.startDesc':
     'With an invite code, you can make an account here. Ask someone who already lives here for one.',
+  'landing.joinDesc': 'No invite code needed. Answer three questions and ask to join.',
   'landing.enterTitle': 'Log in',
   'landing.enterDesc': 'Already live here? Welcome back. This way.',
   'landing.about':
@@ -364,6 +365,7 @@ export const en: Dict = {
   'login.invalid': 'We couldn’t find that name and passphrase.',
   'login.failed': 'That didn’t work. Try again.',
   'login.toSignup': 'New here? This way.',
+  'login.withInvite': 'Join with an invite code',
   'login.methodLabel': 'How to log in',
   'login.methodPassword': 'With a passphrase (legacy)',
   'login.methodEmail': 'With email',

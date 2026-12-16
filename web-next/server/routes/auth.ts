@@ -219,13 +219,15 @@ function entryInit(ctx: Ctx, json: Record<string, unknown>): { auth: false; json
   return { auth: false, json: { ...json, mode: "add" }, cookie: browserSessions(ctx) || undefined };
 }
 
-function loginPage(ctx: Ctx, v: LoginView = {}, status = 200): Reply {
+async function loginPage(ctx: Ctx, v: LoginView = {}, status = 200): Promise<Reply> {
   const t = ctx.t;
   const step = v.step ?? "first";
   const mode = loginMode(ctx);
   // 入り口の種類(?welcome / ?again)は、二段目や、やりなおしでも持ちまわる。
   const action = mode ? `/login?${mode}=true` : "/login";
   const joinFirst = mode === "welcome" && step === "first";
+  // 招待コードのいる郵便局では、はじめての人には申し込み(/join)を先に。コードのある人は、その下から。
+  const askFirst = joinFirst && (await inviteRequired(ctx));
   const body = html`<div class="measure stack">
     <section class="hero">
       <h1>${t("login.title")}</h1>
@@ -235,10 +237,11 @@ function loginPage(ctx: Ctx, v: LoginView = {}, status = 200): Reply {
     ${mode === "add" && step === "first" ? html`<p class="notice">${t("accounts.addNote", { acct: ctx.session?.me?.acct ?? "" })}</p>` : ""}
     ${
       joinFirst
-        ? html`<a class="lane-door" data-lane="use" href="/signup"
-            ><h3>${t("landing.startTitle")}</h3>
-            <p>${t("landing.startDesc")}</p></a
-          >`
+        ? html`<a class="lane-door" data-lane="use" href="${askFirst ? "/join" : "/signup"}"
+              ><h3>${t("landing.startTitle")}</h3>
+              <p>${t(askFirst ? "landing.joinDesc" : "landing.startDesc")}</p></a
+            >
+            ${askFirst ? html`<p class="prose-small"><a href="/signup">${t("login.withInvite")}</a></p>` : ""}`
         : ""
     }
     ${v.error ? html`<p class="error" role="alert">${v.error}</p>` : ""}

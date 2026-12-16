@@ -58,6 +58,7 @@ export const ko: Dict = {
   'landing.startTitle': '시작하기',
   'landing.startDesc':
     '초대 코드가 있으면 여기서 계정을 만들 수 있어요. 코드는 이미 살고 있는 사람에게 부탁하면 받을 수 있어요.',
+  'landing.joinDesc': '초대 코드가 없어도 괜찮아요. 세 가지 질문에 답하고 가입을 신청할 수 있어요.',
   'landing.enterTitle': '들어가기',
   'landing.enterDesc': '이미 살고 있는 분은, 어서 오세요. 이쪽에서 들어오세요.',
   'landing.about':
@@ -360,6 +361,7 @@ export const ko: Dict = {
   'login.invalid': '아이디나 비밀번호를 찾지 못했어요.',
   'login.failed': '잘 들어가지 못했어요. 다시 한번.',
   'login.toSignup': '아직 처음인 분은 이쪽으로.',
+  'login.withInvite': '초대 코드로 가입하기',
   'login.methodLabel': '들어가는 방법',
   'login.methodPassword': '비밀번호로 (레거시)',
   'login.methodEmail': '메일로',
