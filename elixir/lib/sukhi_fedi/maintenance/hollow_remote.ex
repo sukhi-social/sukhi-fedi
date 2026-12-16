@@ -69,7 +69,7 @@ defmodule SukhiFedi.Maintenance.HollowRemote do
 
         %{hollowed: hollowed} =
           Progress.track("hollow_remote", :execute, budget, "hollowing", fn run ->
-            {hollowed, run} = loop(scope, now, budget, deadline, 0, run)
+            {hollowed, run} = loop(cutoff, now, budget, deadline, 0, run)
             {%{hollowed: hollowed}, run}
           end)
 
@@ -78,10 +78,14 @@ defmodule SukhiFedi.Maintenance.HollowRemote do
     end
   end
 
-  # The live scope is read again for every batch, so a note held or hollowed meanwhile drops out.
-  defp loop(_scope, _now, budget, _deadline, hollowed, run) when budget <= 0, do: {hollowed, run}
+  # Holds, open reports and the live scope are read again for every batch, so a note held,
+  # reported or hollowed meanwhile drops out. What is left is the gap between that read and the
+  # batch's write (one batch, two stores); a hold placed for a note already hollowed keeps the
+  # shell, and the store's history still has the body until the carry-forward.
+  defp loop(_cutoff, _now, budget, _deadline, hollowed, run) when budget <= 0,
+    do: {hollowed, run}
 
-  defp loop(scope, now, budget, deadline, hollowed, run) do
+  defp loop(cutoff, now, budget, deadline, hollowed, run) do
     case System.monotonic_time(:millisecond) >= deadline do
       true ->
         {hollowed, run}
@@ -90,7 +94,8 @@ defmodule SukhiFedi.Maintenance.HollowRemote do
         take = min(@batch, budget)
 
         ids =
-          scope
+          cutoff
+          |> RemoteRetention.hollowable(RemoteRetention.held(now))
           |> order_by([n], asc: n.id)
           |> limit(^take)
           |> select([n], n.id)
@@ -103,7 +108,7 @@ defmodule SukhiFedi.Maintenance.HollowRemote do
           ids ->
             done = hollow_batch!(ids, now)
             run = Enum.reduce(1..done//1, run, fn _, run -> Progress.step(run, :ok) end)
-            loop(scope, now, budget - length(ids), deadline, hollowed + done, run)
+            loop(cutoff, now, budget - length(ids), deadline, hollowed + done, run)
         end
     end
   end

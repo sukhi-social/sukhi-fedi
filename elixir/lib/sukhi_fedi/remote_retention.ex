@@ -7,8 +7,9 @@ defmodule SukhiFedi.RemoteRetention do
   A remote note is a copy of something another server keeps, and a public one can be fetched
   again. When it is old, the nightly care takes its body out and keeps a **shell**: the id,
   `ap_id`, author, times, visibility and the links (reply, conversation, quote). Bookmarks,
-  notifications, reactions and replies keep pointing at the same id, so nothing breaks. Opening
-  a shell fetches the note again into the same id.
+  notifications, reactions and replies keep pointing at the same id, so nothing breaks. Fetching
+  a shell again into the same id is the read side's part and has not landed yet: until it does,
+  a shell reads as a note with no body, and nothing here brings the body back.
 
   A note may be hollowed when it is remote, public or unlisted (followers-only and direct notes
   cannot be fetched back), stored here longer ago than `after_days`, not hollow already, and not

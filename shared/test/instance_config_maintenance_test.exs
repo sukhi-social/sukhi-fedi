@@ -9,7 +9,7 @@ defmodule SukhiShared.InstanceConfigMaintenanceTest do
   test "hollowing remote notes is off unless the operator turns it on" do
     assert %{"enabled" => false, "after_days" => 90} = InstanceConfig.hollow_remote_notes(%{})
 
-    assert %{"enabled" => true, "after_days" => 30, "per_night" => 5000, "minutes" => 15} =
+    assert %{"enabled" => true, "after_days" => 30, "per_night" => 5000, "minutes" => 10} =
              InstanceConfig.hollow_remote_notes(%{
                "maintenance" => %{
                  "hollow_remote_notes" => %{"enabled" => true, "after_days" => 30}
@@ -18,7 +18,7 @@ defmodule SukhiShared.InstanceConfigMaintenanceTest do
   end
 
   test "a whole maintenance block loads" do
-    hollow = %{"enabled" => true, "after_days" => 14, "per_night" => 200, "minutes" => 120}
+    hollow = %{"enabled" => true, "after_days" => 14, "per_night" => 200, "minutes" => 12}
     config = load(Map.put(@base, "maintenance", %{"hollow_remote_notes" => hollow}))
     assert InstanceConfig.hollow_remote_notes(config) == hollow
   end
@@ -39,9 +39,14 @@ defmodule SukhiShared.InstanceConfigMaintenanceTest do
     end
   end
 
-  test "minutes outside 1..120 is refused" do
+  test "minutes outside 1..12 is refused" do
     assert_raise ArgumentError, ~r/minutes/, fn ->
       load(Map.put(@base, "maintenance", %{"hollow_remote_notes" => %{"minutes" => 0}}))
+    end
+
+    # past Oban's Lifeline (15 minutes) the single-attempt job would be discarded mid-run
+    assert_raise ArgumentError, ~r/minutes/, fn ->
+      load(Map.put(@base, "maintenance", %{"hollow_remote_notes" => %{"minutes" => 13}}))
     end
   end
 

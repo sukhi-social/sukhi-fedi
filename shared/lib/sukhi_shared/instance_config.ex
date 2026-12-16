@@ -104,7 +104,9 @@ defmodule SukhiShared.InstanceConfig do
   def legal_dir(%{"legal" => %{"dir" => dir}}) when is_binary(dir), do: dir
   def legal_dir(_config), do: nil
 
-  @hollow_defaults %{"enabled" => false, "after_days" => 90, "per_night" => 5000, "minutes" => 15}
+  # `minutes` stays under Oban's Lifeline `rescue_after` (15 minutes, elixir/config/config.exs):
+  # a single-attempt job still executing past it would be marked discarded.
+  @hollow_defaults %{"enabled" => false, "after_days" => 90, "per_night" => 5000, "minutes" => 10}
   @hollow_min_days 14
 
   @doc """
@@ -196,7 +198,7 @@ defmodule SukhiShared.InstanceConfig do
       {"enabled", v} when is_boolean(v) -> :ok
       {"after_days", n} when is_integer(n) and n >= @hollow_min_days -> :ok
       {"per_night", n} when is_integer(n) and n >= 1 -> :ok
-      {"minutes", n} when is_integer(n) and n in 1..120 -> :ok
+      {"minutes", n} when is_integer(n) and n in 1..12 -> :ok
       {key, _} -> raise ArgumentError, "instance config #{path()}: #{hollow_rule(key)}"
     end)
   end
@@ -212,7 +214,7 @@ defmodule SukhiShared.InstanceConfig do
     do: "maintenance.hollow_remote_notes.per_night must be a whole number, 1 or more"
 
   defp hollow_rule("minutes"),
-    do: "maintenance.hollow_remote_notes.minutes must be a whole number from 1 to 120"
+    do: "maintenance.hollow_remote_notes.minutes must be a whole number from 1 to 12"
 
   defp hollow_rule(key), do: "unknown maintenance.hollow_remote_notes.#{key}"
 

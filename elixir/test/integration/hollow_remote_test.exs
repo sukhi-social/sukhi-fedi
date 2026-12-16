@@ -12,7 +12,7 @@ defmodule SukhiFedi.Integration.HollowRemoteTest do
   alias SukhiFedi.Views.{Bookmark, Ids, Media, Note, PreviewCard, Report}
 
   # 90 days, the default; a note made 120 days ago is old enough.
-  @settings %{"after_days" => 90, "per_night" => 5000, "minutes" => 15}
+  @settings %{"after_days" => 90, "per_night" => 5000, "minutes" => 10}
 
   setup do
     remote = remote_account!("hollow_author", "remote.example")

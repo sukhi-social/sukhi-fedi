@@ -99,11 +99,11 @@ sudo systemctl list-timers | grep -E 'sukhi|certbot|dnf'   # 自動のものが�
 
     ```json
     "maintenance": {
-      "hollow_remote_notes": { "enabled": true, "after_days": 90, "per_night": 5000, "minutes": 15 }
+      "hollow_remote_notes": { "enabled": true, "after_days": 90, "per_night": 5000, "minutes": 10 }
     }
     ```
 
-    `after_days` は 14 以上。一晩で `per_night` 件か `minutes` 分で止まり、残りは次の晩。
+    `after_days` は 14 以上、`minutes` は 12 まで(Oban の Lifeline の 15 分より短く)。一晩で `per_night` 件か `minutes` 分で止まり、残りは次の晩。
   - 先に予行: `bin/sukhi_fedi rpc 'SukhiFedi.Maintenance.HollowRemote.run(:dry_run)'`。
   - 残しておくもの(通報中の投稿とその人の投稿は自動で残る。保全を頼まれたときは手で):
     `bin/sukhi_fedi rpc 'SukhiFedi.RemoteRetention.hold(note_id: "…", reason: "保全の要請", days: 90)'`
