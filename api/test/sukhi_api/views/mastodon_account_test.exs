@@ -128,6 +128,19 @@ defmodule SukhiApi.Views.MastodonAccountTest do
     end
   end
 
+  describe "render_credential/3 role" do
+    # Other software reads this to tell who runs the server, in Mastodon's shape.
+    test "a server admin is Mastodon's Owner, with the administrator bit" do
+      out = MastodonAccount.render_credential(account(%{is_admin: true}), %{}, ["read"])
+      assert %{id: "3", name: "Owner", permissions: "1", highlighted: true} = out.role
+    end
+
+    test "anyone else has Mastodon's everyone role" do
+      out = MastodonAccount.render_credential(account(%{}), %{}, ["read"])
+      assert %{id: "-99", name: "", permissions: "0", highlighted: false} = out.role
+    end
+  end
+
   describe "render_credential/3 translation settings" do
     test "shows the languages and the engine, and only the last four characters of a key" do
       out =

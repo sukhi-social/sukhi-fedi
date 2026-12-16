@@ -85,15 +85,15 @@ export type Account = {
   // 「これも自分」の一覧。
   moved?: Account | null;
   aliases?: string[];
-  // verify_credentials だけが返す。admin は { name: "admin", ... }。
+  // verify_credentials だけが返す。admin は Mastodon と同じ { name: "Owner", ... }。
   // 管理ページへの入口を出すかどうかの判定に使う。
   role?: { id: string; name: string; permissions: string } | null;
 };
 
-// 管理ページに入れるのは role が "admin" のアカウントだけ。判定は
+// 管理ページに入れるのは role が "Owner" のアカウントだけ。判定は
 // ここ一箇所に置き、画面ごとに書き写さない。
 export function isAdmin(roleName: string | null | undefined): boolean {
-  return roleName === 'admin';
+  return roleName === 'Owner';
 }
 
 export type MediaAttachment = {
