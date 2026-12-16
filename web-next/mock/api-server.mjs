@@ -111,7 +111,7 @@ export async function startApiServer({ port = Number(process.env.PORT ?? 4000), 
   let me = {
     ...ME,
     // 管理する人として見るとき(MOCK_ADMIN=1)。設定の「管理」が出る。
-    ...(process.env.MOCK_ADMIN === '1' ? { role: { id: '3', name: 'admin', permissions: '1' } } : {}),
+    ...(process.env.MOCK_ADMIN === '1' ? { role: { id: '3', name: 'Owner', permissions: '1' } } : {}),
     location: null,
     birthday: null,
     discoverable: false,

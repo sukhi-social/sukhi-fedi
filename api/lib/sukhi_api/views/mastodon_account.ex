@@ -305,11 +305,13 @@ defmodule SukhiApi.Views.MastodonAccount do
         translate_auto: Map.get(account, :translate_auto, false) || false,
         translate_deepl_key_hint: Map.get(account, :translate_deepl_key_hint)
       },
+      # Mastodon's seeded ids and names: other sites read them to tell who
+      # runs the server. "1" there is the administrator bit.
       role:
         if Map.get(account, :is_admin, false) do
-          %{id: "1", name: "admin", permissions: "1", color: "", highlighted: true}
+          %{id: "3", name: "Owner", permissions: "1", color: "", highlighted: true}
         else
-          %{id: "0", name: "user", permissions: "0", color: "", highlighted: false}
+          %{id: "-99", name: "", permissions: "0", color: "", highlighted: false}
         end,
       scopes: scopes
     })
