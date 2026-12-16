@@ -1,9 +1,11 @@
 # Misskey API — planned surface
 
-> **Status: not implemented.** This is a design map, not a contract.
-> No Misskey REST routes exist yet — the `api/` plugin node carries only
-> `mastodon_*` capabilities. This document records the intended shape
-> so the work can be picked up without re-deciding it. See
+> **Status: mostly not implemented.** This is a design map, not a contract.
+> The only Misskey-shaped routes are the compose draft
+> (`/api/i/notes/drafts`) and the custom emoji directory (`/api/emojis`,
+> `/api/emoji`); none of the planned routes below exist yet. This document
+> records the intended shape so the work can be picked up without
+> re-deciding it. See
 > [`TODO.md`](../TODO.md) for the punch-list and
 > [`OPEN_QUESTIONS.md`](../OPEN_QUESTIONS.md) Q3 for the addon-granularity
 > decision.

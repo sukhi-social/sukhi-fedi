@@ -21,4 +21,29 @@ defmodule SukhiFedi.Web.PluginForwardTest do
       assert conn.resp_body =~ "plugin_unavailable"
     end
   end
+
+  # The api node's capabilities name their paths; the router has to forward
+  # each prefix by hand, and nothing else notices when one is left out. Read
+  # from source: the gateway does not compile the api app.
+  test "every path a capability names reaches the plugin node" do
+    routes =
+      Path.join(__DIR__, "../../../../api/lib/**/*.ex")
+      |> Path.wildcard()
+      |> Enum.flat_map(fn file ->
+        Regex.scan(~r/\{:(get|post|put|patch|delete),\s*"([^"]+)"/, File.read!(file))
+      end)
+
+    assert routes != []
+
+    unreached =
+      for [_, method, path] <- routes,
+          path = String.replace(path, ~r/:\w+/, "x"),
+          method = String.to_existing_atom(method),
+          conn = Router.call(conn(method, path), Router.init([])),
+          # 429: feedback and join are held by their own limit first.
+          conn.status not in [503, 429],
+          do: "#{method} #{path} -> #{conn.status}"
+
+    assert unreached == []
+  end
 end
