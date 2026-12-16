@@ -79,7 +79,8 @@ Anubis と web-next(`sukhi-fedi-web-next`、`sha-` タグを `--tag` に)も同�
 **gov の頁:** gov は nginx が `/srv/sukhi-gov` から返す静的なファイルで、ユニットではない。`sukhi-fedi-web-gov` の image は
 build の結果だけ(`/gov` の下)を運ぶ入れ物で、動かさない。`scripts/sukhi-gov-update.sh plan|apply|rollback [--tag REF]` が、
 署名を確かめて取ってきて(skopeo、コンテナは使わない)、`/srv/sukhi-gov` に置き直す。`config.json` は残す。新しい assets を先に置き、
-`index.html` を一度に差し替え、最後に古いファイルを消すので、開いている頁が途中で壊れない。何も再起動しない。
+`index.html` を一度に差し替え、最後に古いファイルを消すので、差し替えの間に頁が壊れることはない。ただし差し替えの前から開いていた頁が、消えた古い asset を
+あとから読みに行くと 404 になる(読み直せば直る)。何も再起動しない。
 `sukhi-update-all.sh` は最後にこれを同じ sha で呼ぶ。`/srv/sukhi-gov` が無い箱では飛ばし、`SUKHI_GOV=0` でも飛ばす。その sha の web-gov image が無いとき(この仕組みより前の commit や、そこへの戻し)は、gov だけ今のまま残して units は進める。
 `/srv/sukhi-gov` の持ち主のユーザーで動かす(書けなければ何も変えずに止まる)。記録は `~/.local/state/sukhi-release/web-gov/`。
 **gateway と Anubis など複数の image は、一つずつ。**「同じ sha でそろえる」(combined-sha.yml)ときは、sha タグを `--tag` に渡す。

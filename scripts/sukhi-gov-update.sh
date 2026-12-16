@@ -27,7 +27,8 @@
 # SUKHI_GOV_DIR.
 #
 # Order of the swap: the new hashed assets first, then index.html, then the old
-# files are removed. A page already open keeps finding its assets until the end.
+# files are removed. So the switch itself has no gap, but a page opened before it
+# may ask for a removed asset afterwards and get a 404; a reload fixes that.
 
 set -euo pipefail
 
@@ -147,12 +148,14 @@ resolve() {
 
 # Unpack the image's layers, in order, into $2. `dir:` writes the image
 # manifest as manifest.json and each blob under its bare hex digest. The
-# layers are read from the manifest's "layers" list (no jq on the box).
+# layers are read from the manifest's "layers" list (no jq on the box): drop
+# the newlines, then keep only what is inside that array, so an indented
+# manifest and the config digest before it make no difference.
 unpack() { # src dest
   local img="$WORK/img" hex
   skopeo copy --quiet "docker://$1" "dir:$img" >/dev/null
   mkdir -p "$2"
-  for hex in $(sed 's/.*"layers"//' "$img/manifest.json" | grep -o 'sha256:[0-9a-f]\{64\}' | sed 's/^sha256://'); do
+  for hex in $(tr -d ' \t\r\n' < "$img/manifest.json" | sed 's/.*"layers":\[//; s/\].*//' | grep -o 'sha256:[0-9a-f]\{64\}' | sed 's/^sha256://'); do
     tar -xf "$img/$hex" -C "$2"
   done
 }
@@ -173,7 +176,8 @@ case "$cmd" in
   plan|apply)
     [ -d "$DIR" ] || die nodir "$DIR"
     digest="$(resolve)"
-    src="${REF%:*}@$digest"
+    repo="${REF%@*}"          # REF may already be pinned (repo@sha256:…)
+    src="${repo%:*}@$digest"
     current="$(read_state current)"
     say tag "$REF"
     say digest "$digest"

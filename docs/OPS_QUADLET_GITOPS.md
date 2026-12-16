@@ -208,7 +208,9 @@ WantedBy=default.target
 **gov の頁(web-gov)は unit ではない。** nginx が `/srv/sukhi-gov` から返す静的なファイルなので、sukhi-infra には
 `Image=` の代わりに web-gov image のダイジェストを一行で置く(例: `gov.image`)。それが変わった回は、8 のあとに
 `scripts/sukhi-gov-update.sh apply --tag ghcr.io/<owner>/sukhi-fedi-web-gov@<digest> --yes`(4 の cosign verify の対象にも入れる)。
-再起動はなく、失敗しても unit は戻さない(gov だけ前の版のまま。`sukhi-gov-update.sh rollback` で戻せる)。
+再起動はなく、失敗しても unit は戻さない。置き直しの前(署名の確認・取得)で失敗したら gov は前の版のまま。置き直しの途中
+(最後の古いファイルの掃除など)で失敗すると、新旧が混じって残ることがあり、記録は更新されないので `rollback` は直前の版を指さない。
+原因を直して同じ `apply` をもう一度流す。
 
 ### 3.4 `daemon-reload` だけでは再起動されない
 

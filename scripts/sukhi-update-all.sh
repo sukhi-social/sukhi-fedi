@@ -88,5 +88,5 @@ while IFS='|' read -r unit image local_name; do
 done <<< "$TARGETS"
 if [ "$GOV" = 1 ]; then
   echo "---- gov ($GOV_DIR)"
-  gov apply --yes || { echo "gov was not updated; the units are on $SHA. retry: SUKHI_GOV_REF=ghcr.io/$OWNER/sukhi-fedi-web-gov:$SHA $HERE/sukhi-gov-update.sh apply" >&2; exit 1; }
+  gov apply --yes || { echo "gov update failed (gov may be partly updated); the units are on $SHA. retry: SUKHI_GOV_DIR=$(printf '%q' "$GOV_DIR") SUKHI_GOV_REF=ghcr.io/$OWNER/sukhi-fedi-web-gov:$SHA $HERE/sukhi-gov-update.sh apply" >&2; exit 1; }
 fi

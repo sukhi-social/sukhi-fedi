@@ -36,6 +36,7 @@ images="$work/images"
 pick() { # docker://REF -> image dir
   local r="\${1#docker://}" d
   case "\$r" in
+    *@*@*) echo "invalid reference: \$r" >&2; exit 1 ;;
     *@sha256:*) for d in "\$images"/*; do [ "\$(cat "\$d/.digest")" = "\${r##*@}" ] && { echo "\$d"; return; }; done ;;
     *) d="\$images/\${r##*:}"; [ -d "\$d" ] && { echo "\$d"; return; } ;;
   esac
@@ -43,7 +44,7 @@ pick() { # docker://REF -> image dir
 }
 case "\$1" in
   inspect) cat "\$(pick "\${@: -1}")/.digest" ;;
-  copy) shift; [ "\$1" = --quiet ] && shift; src="\$(pick "\$1")"; dst="\${2#dir:}"; mkdir -p "\$dst"; cp "\$src"/* "\$dst"/ ;;
+  copy) shift; [ "\$1" = --quiet ] && shift; src="\$(pick "\$1")" || exit 1; dst="\${2#dir:}"; mkdir -p "\$dst"; cp "\$src"/* "\$dst"/ ;;
   *) exit 64 ;;
 esac
 SH
@@ -58,6 +59,10 @@ export PATH="$work/bin:$PATH"
 make_image sha-aaaaaaa gov/index.html='<p>one</p><script src="/assets/a1.js">' gov/assets/a1.js='one()'
 make_image sha-bbbbbbb gov/index.html='<p>two</p><script src="/assets/b2.js">' gov/assets/b2.js='two()'
 make_image sha-empty   other/readme.txt='not gov'
+# レジストリの manifest は字下げされていることもある(config のほうが先の行に出る)。
+make_image sha-ccccccc gov/index.html='<p>three</p>'
+python3 -m json.tool "$work/images/sha-ccccccc/manifest.json" > "$work/indented.json"
+mv "$work/indented.json" "$work/images/sha-ccccccc/manifest.json"
 
 fail=0
 ok()  { echo "ok   $1"; }
@@ -111,6 +116,14 @@ has "$SUKHI_GOV_DIR/index.html" 'one' && ok "rollback puts the first back" || ba
 has "$SUKHI_GOV_DIR/config.json" 'example.test' && ok "config.json kept on rollback" || bad "config.json kept on rollback"
 
 echo "# update-all: gov only"
+echo "# indented manifest, digest-pinned ref"
+mkdir -p "$work/srv2"
+SUKHI_GOV_DIR="$work/srv2" SUKHI_STATE_DIR="$work/state2" run "$gu" apply --tag "$(ref sha-ccccccc)" --yes </dev/null || { cat "$work/out"; bad "indented manifest applies"; }
+has "$work/srv2/index.html" 'three' && ok "indented manifest applies" || bad "indented manifest applies"
+pinned="ghcr.io/sukhi-social/sukhi-fedi-web-gov@$(cat "$work/images/sha-aaaaaaa/.digest")"
+SUKHI_GOV_DIR="$work/srv2" SUKHI_STATE_DIR="$work/state2" run "$gu" apply --tag "$pinned" --yes </dev/null || { cat "$work/out"; bad "digest-pinned ref applies"; }
+has "$work/srv2/index.html" 'one' && ok "digest-pinned ref applies" || bad "digest-pinned ref applies"
+
 # unit なし(# の行は読み飛ばす)。gov の段だけが走る。
 SUKHI_TARGETS='# none' run "$ua" plan --sha sha-bbbbbbb || { cat "$work/out"; bad "update-all plan exits 0"; }
 has "$work/out" 'sukhi-fedi-web-gov:sha-bbbbbbb' && ok "update-all plans gov at the same sha" || { cat "$work/out"; bad "update-all plans gov at the same sha"; }
