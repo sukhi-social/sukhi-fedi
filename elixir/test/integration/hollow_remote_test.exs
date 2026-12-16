@@ -33,6 +33,14 @@ defmodule SukhiFedi.Integration.HollowRemoteTest do
     end
   end
 
+  describe "run/2 settings" do
+    test "a hand run's settings follow the file's rules" do
+      assert_raise ArgumentError, ~r/after_days/, fn ->
+        HollowRemote.run(:execute, settings: %{"after_days" => 1})
+      end
+    end
+  end
+
   describe "run(:execute)" do
     test "takes the body out and keeps the shell", %{remote: remote, local: local} do
       media =

@@ -120,6 +120,16 @@ defmodule SukhiShared.InstanceConfig do
 
   def hollow_remote_notes(_config), do: @hollow_defaults
 
+  @doc """
+  The rules the file is checked by, for settings given another way (a hand run's `settings:`):
+  answers the map, or raises `ArgumentError` naming the rule that failed.
+  """
+  @spec check_hollow_remote_notes!(map()) :: map()
+  def check_hollow_remote_notes!(%{} = hollow) do
+    validate_hollow!(hollow)
+    hollow
+  end
+
   @spec routes(t()) :: [String.t()] | nil
   def routes(%{"routes" => routes}) when is_list(routes) do
     Enum.map(routes, fn %{"pattern" => pattern, "frontend" => frontend} ->

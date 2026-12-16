@@ -45,7 +45,11 @@ defmodule SukhiFedi.Maintenance.HollowRemote do
   def run(mode \\ :dry_run, opts \\ []) do
     # The time limit counts from here, the job's start, so the reads below are inside it.
     started = System.monotonic_time(:millisecond)
-    settings = Map.merge(RemoteRetention.settings(), Keyword.get(opts, :settings, %{}))
+    # `settings:` follows the same rules as the file (14 days at least, minutes up to 12).
+    settings =
+      RemoteRetention.settings()
+      |> Map.merge(Keyword.get(opts, :settings, %{}))
+      |> SukhiShared.InstanceConfig.check_hollow_remote_notes!()
     now = Keyword.get_lazy(opts, :now, &now/0)
     cutoff = RemoteRetention.cutoff(settings, now)
     held = RemoteRetention.held(now)
