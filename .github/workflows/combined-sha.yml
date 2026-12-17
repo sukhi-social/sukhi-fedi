@@ -63,10 +63,13 @@ jobs:
       - id: tag
         run: echo "sha=sha-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
 
-      # Build only the stages that rarely change, and export the layer cache
-      # from just those. The full build below reads that cache but doesn't
-      # write one: its layers (the release) differ on every
-      # commit, so uploading them cost ~14s per run for nothing.
+      # Build only the stages that rarely change (deps, and runtime-base:
+      # everything the release runs on), and export the layer cache from just
+      # those. The full build below reads that cache but doesn't write one:
+      # its layers (the release) differ on every commit, so uploading them
+      # cost ~14s per run for nothing. Reading it is also what keeps
+      # runtime-base's layers, and so their digests, the same between
+      # commits: a box pulls only the release.
       - uses: docker/build-push-action@v5
         with:
           context: .
@@ -110,8 +113,10 @@ jobs:
       - id: tag
         run: echo "sha=sha-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
 
-      # Policy and imprints on top of a pinned Anubis base: a few COPY lines,
-      # so there is no layer cache worth keeping.
+      # Policy and imprints on top of a pinned Anubis base: a few COPY lines.
+      # The cache is not for speed: without it every commit made new layers
+      # (and a new digest) from the same files, so a box restarted the door
+      # for nothing. With it, the digest moves only when config/anubis does.
       - id: push
         uses: docker/build-push-action@v5
         with:
@@ -119,6 +124,8 @@ jobs:
           platforms: linux/arm64
           push: true
           tags: ghcr.io/${{ github.repository_owner }}/sukhi-fedi-anubis:${{ steps.tag.outputs.sha }}
+          cache-from: type=gha,scope=anubis-arm64
+          cache-to: type=gha,scope=anubis-arm64,mode=max,compression=zstd
 
       - uses: sigstore/cosign-installer@v3.7.0
 
@@ -142,7 +149,10 @@ jobs:
         run: echo "sha=sha-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
 
       # The models are installed at build time (install_models.py), so the
-      # running container never fetches them.
+      # running container never fetches them. That layer is ~480 MB; without
+      # the cache it was installed again, as a new layer, on every commit, and
+      # every box downloaded it again. With it, it changes only with
+      # translate/ (LT_VERSION, LANGS).
       - id: push
         uses: docker/build-push-action@v5
         with:
@@ -150,6 +160,8 @@ jobs:
           platforms: linux/arm64
           push: true
           tags: ghcr.io/${{ github.repository_owner }}/sukhi-fedi-translate:${{ steps.tag.outputs.sha }}
+          cache-from: type=gha,scope=translate-arm64
+          cache-to: type=gha,scope=translate-arm64,mode=max,compression=zstd
 
       - uses: sigstore/cosign-installer@v3.7.0
 
