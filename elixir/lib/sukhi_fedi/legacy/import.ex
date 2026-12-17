@@ -103,6 +103,7 @@ defmodule SukhiFedi.Legacy.Import do
     ensure_clean_pg!()
 
     # Ecto logs every query with its parameters at :debug: millions of rows' worth.
+    level = Logger.get_process_level(self())
     Logger.put_process_level(self(), :info)
 
     tables = for name <- [:ids, :note_owner, :written], into: %{}, do: {name, :ets.new(name, [:set])}
@@ -111,6 +112,10 @@ defmodule SukhiFedi.Legacy.Import do
       import_rows(rows_path, tables)
     after
       Enum.each(Map.values(tables), &:ets.delete/1)
+
+      if level,
+        do: Logger.put_process_level(self(), level),
+        else: Logger.delete_process_level(self())
     end
   end
 
