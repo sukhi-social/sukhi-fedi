@@ -19,6 +19,10 @@ defmodule SukhiFedi.Legacy.Import do
   It only writes into an empty store and an empty `accounts` table: an import over data would
   overwrite records. Tables not moved (the raw inbound archive, counters, receipts, logs, codes
   that live minutes) are listed in `@left`, with the reason.
+
+  Memory does not grow with the big tables' rows (`@large`): they are read from the file again
+  for each pass, a chunk at a time. What is kept for every row (its new id, a note's author,
+  which records were written) is small and lives in ETS, outside the process heap.
   """
 
   import Ecto.Query, only: [from: 2]
@@ -29,6 +33,9 @@ defmodule SukhiFedi.Legacy.Import do
   alias SukhiFedi.Views
 
   @batch 500
+
+  # Tables too big to hold in memory: never in `ctx.rows`, read with `each_chunk/3`.
+  @large ~w(media notes note_media)
 
   # Old tables that are moved, in the order they are written.
   @moved ~w(accounts custom_emojis media notes note_media note_tags tags polls poll_options
@@ -95,14 +102,30 @@ defmodule SukhiFedi.Legacy.Import do
     ensure_empty!()
     ensure_clean_pg!()
 
+    # Ecto logs every query with its parameters at :debug: millions of rows' worth.
+    Logger.put_process_level(self(), :info)
+
+    tables = for name <- [:ids, :note_owner, :written], into: %{}, do: {name, :ets.new(name, [:set])}
+
+    try do
+      import_rows(rows_path, tables)
+    after
+      Enum.each(Map.values(tables), &:ets.delete/1)
+    end
+  end
+
+  defp import_rows(rows_path, tables) do
     rows =
       rows_path
-      |> Rows.stream(@moved)
+      |> Rows.stream(@moved -- @large)
       |> Enum.group_by(fn {t, _} -> t end, fn {_, r} -> r end)
 
-    ctx =
-      merge(%{rows: rows, same: %{}, replaced: %{}, report: %{}, written: MapSet.new(), stored: MapSet.new()})
-    ctx = Map.merge(ctx, %{ids: ids(ctx.rows), domain: SukhiFedi.Config.domain!()})
+    ctx = Map.merge(tables, %{path: rows_path, rows: rows, same: %{}, replaced: %{}})
+    ctx = Map.merge(ctx, %{report: %{}, stored: MapSet.new()})
+
+    ctx = ctx |> merge() |> merge_notes()
+    :ok = ids(ctx)
+    ctx = Map.put(ctx, :domain, SukhiFedi.Config.domain!())
 
     ctx
     |> accounts()
@@ -159,7 +182,7 @@ defmodule SukhiFedi.Legacy.Import do
   # The old store had no unique keys, so a remote account or a note fetched twice is there twice.
   # Each such group becomes its oldest row, and the others' old ids name that row.
   defp merge(ctx) do
-    Enum.reduce(~w(accounts notes custom_emojis), ctx, fn table, ctx ->
+    Enum.reduce(~w(accounts custom_emojis), ctx, fn table, ctx ->
       list = ctx.rows[table] || []
 
       {keep, same} =
@@ -189,29 +212,97 @@ defmodule SukhiFedi.Legacy.Import do
 
   defp same_key("accounts", %{"domain" => d} = a) when is_binary(d), do: a["actor_uri"]
   defp same_key("accounts", a), do: {:local, String.downcase(a["username"])}
-  defp same_key("notes", n), do: n["ap_id"]
   defp same_key("custom_emojis", e), do: {e["shortcode"], e["domain"]}
+
+  # The same for notes, without holding them: by address, only the oldest seen so far is kept.
+  # A note with no address is never merged.
+  defp merge_notes(ctx) do
+    oldest = :ets.new(:oldest_note, [:set])
+
+    try do
+      losers =
+        ctx.path
+        |> Rows.stream(["notes"])
+        |> Enum.reduce([], fn
+          {_, %{"ap_id" => ap_id} = n}, losers ->
+            key = :crypto.hash(:sha256, ap_id)
+            this = {n["created_at"] || n["inserted_at"], n["id"]}
+
+            case :ets.lookup(oldest, key) do
+              [] ->
+                :ets.insert(oldest, {key, this})
+                losers
+
+              [{_, first}] when this < first ->
+                :ets.insert(oldest, {key, this})
+                [{elem(first, 1), key} | losers]
+
+              _ ->
+                [{n["id"], key} | losers]
+            end
+
+          _, losers ->
+            losers
+        end)
+
+      same =
+        Map.new(losers, fn {old, key} ->
+          [{_, {_, first}}] = :ets.lookup(oldest, key)
+          {{"notes", old}, first}
+        end)
+
+      case map_size(same) do
+        0 ->
+          ctx
+
+        n ->
+          %{ctx | same: Map.merge(ctx.same, same)}
+          |> count("notes", :read, n)
+          |> count("notes", {:left, :merged}, n)
+      end
+    after
+      :ets.delete(oldest)
+    end
+  end
+
+  # The rows of a `@large` table that were not merged into another, a chunk at a time.
+  defp each_chunk(ctx, table, fun) do
+    ctx.path
+    |> Rows.stream([table])
+    |> Stream.map(&elem(&1, 1))
+    |> Stream.reject(&is_map_key(ctx.same, {table, &1["id"]}))
+    |> Stream.chunk_every(@batch)
+    |> Enum.reduce(ctx, fun)
+  end
 
   # The old id a merged row now goes by.
   defp canon(ctx, table, old), do: Map.get(ctx.same, {table, old}, old)
 
   ## Ids
 
-  # The new id of every old row that gets one, by {table, old id}.
-  defp ids(rows) do
-    polls = Map.new(rows["polls"] || [], &{&1["id"], &1["created_at"]})
-    decos = Map.new(rows["decos"] || [], &{&1["id"], &1["created_at"]})
+  # The new id of every old row that gets one, by {table, old id}, as 16 bytes in `ctx.ids`.
+  defp ids(ctx) do
+    polls = Map.new(ctx.rows["polls"] || [], &{&1["id"], &1["created_at"]})
+    decos = Map.new(ctx.rows["decos"] || [], &{&1["id"], &1["created_at"]})
 
-    for {table, list} <- rows, table not in ~w(note_media note_tags tags list_accounts),
-        row <- list, into: %{} do
+    put = fn table, row ->
       at =
         row["created_at"] || row["inserted_at"] || row["used_at"] || row["requested_at"] ||
           (table == "poll_options" && polls[row["poll_id"]]) ||
           (table == "deco_prefs" && (row["seen_at"] || decos[row["deco_id"]])) ||
           raise("#{table} #{row["id"]} has no creation time")
 
-      {{table, row["id"]}, uuid(at, row["id"])}
+      :ets.insert(ctx.ids, {{table, row["id"]}, dump!(uuid(at, row["id"]))})
     end
+
+    for {table, list} <- ctx.rows, table not in ~w(note_tags tags list_accounts), row <- list do
+      put.(table, row)
+    end
+
+    ctx.path
+    |> Rows.stream(@large -- ["note_media"])
+    |> Stream.reject(fn {table, row} -> is_map_key(ctx.same, {table, row["id"]}) end)
+    |> Enum.each(fn {table, row} -> put.(table, row) end)
   end
 
   @doc false
@@ -223,7 +314,14 @@ defmodule SukhiFedi.Legacy.Import do
     uuid
   end
 
-  defp id(ctx, table, old), do: old && Map.get(ctx.ids, {table, canon(ctx, table, old)})
+  defp id(ctx, table, old), do: old && lookup_id(ctx, {table, canon(ctx, table, old)})
+
+  defp lookup_id(ctx, key) do
+    case :ets.lookup(ctx.ids, key) do
+      [{_, bin}] -> Ecto.UUID.load!(bin)
+      [] -> nil
+    end
+  end
 
   ## Values, as the old store kept them
 
@@ -322,8 +420,9 @@ defmodule SukhiFedi.Legacy.Import do
 
     written = for {:ok, cs} <- ok, do: Ecto.Changeset.get_field(cs, :id)
 
+    :ets.insert(ctx.written, Enum.map(written, &{&1}))
+
     ctx
-    |> Map.update!(:written, &MapSet.union(&1, MapSet.new(written)))
     |> Map.update!(:stored, &MapSet.put(&1, table))
     |> count(table, :written, length(ok))
   end
@@ -432,29 +531,40 @@ defmodule SukhiFedi.Legacy.Import do
   end
 
   defp media(ctx) do
-    {ctx, list} = read(ctx, "media")
+    ctx = ctx |> count("media", :read, 0) |> count("media", :written, 0)
 
-    store(ctx, "media", for m <- list do
-      with {:ok, owner} <- owner(ctx, m["account_id"]) do
-        attrs =
-          m
-          |> plain(Views.Media, [:id, :type, :account_id, :registered_at, :kind])
-          |> Map.merge(%{id: id(ctx, "media", m["id"]), account_id: owner, kind: m["type"]})
+    each_chunk(ctx, "media", fn list, ctx ->
+      results =
+        for m <- list do
+          with {:ok, owner} <- owner(ctx, m["account_id"]) do
+            attrs =
+              m
+              |> plain(Views.Media, [:id, :type, :account_id, :registered_at, :kind])
+              |> Map.merge(%{id: id(ctx, "media", m["id"]), account_id: owner, kind: m["type"]})
 
-        {:ok, record(Views.Media, attrs)}
-      end
+            {:ok, record(Views.Media, attrs)}
+          end
+        end
+
+      ctx
+      |> count("media", :read, length(list))
+      |> store("media", results)
     end)
   end
 
   defp notes(ctx) do
-    {ctx, list} = read(ctx, "notes")
-
-    media_of =
-      (ctx.rows["note_media"] || [])
-      |> Enum.sort_by(& &1["id"])
-      |> Enum.group_by(&canon(ctx, "notes", &1["note_id"]), &id(ctx, "media", &1["media_id"]))
+    # {note_media id, old media id} by note: the media are put in the order of the former.
+    {media_of, joins} =
+      ctx.path
+      |> Rows.stream(["note_media"])
+      |> Enum.reduce({%{}, 0}, fn {_, r}, {acc, n} ->
+        note = canon(ctx, "notes", r["note_id"])
+        item = {r["id"], r["media_id"]}
+        {Map.update(acc, note, [item], &[item | &1]), n + 1}
+      end)
 
     tag_name = Map.new(ctx.rows["tags"] || [], &{&1["id"], &1["name"]})
+
     tags_of =
       Enum.group_by(
         ctx.rows["note_tags"] || [],
@@ -462,33 +572,49 @@ defmodule SukhiFedi.Legacy.Import do
         &tag_name[&1["tag_id"]]
       )
 
-    results =
-      for n <- list do
-        with {:ok, owner} <- owner(ctx, n["account_id"]) do
-          skip = [:id, :type, :account_id, :registered_at, :published_at, :tags, :media_ids, :ap_id]
+    ctx =
+      ctx
+      |> count("note_media", :read, joins)
+      |> count("note_tags", :read, length(ctx.rows["note_tags"] || []))
+      |> count("notes", :read, 0)
+      |> count("notes", :written, 0)
 
-          attrs =
-            n
-            |> plain(Views.Note, skip)
-            |> Map.merge(%{
-              id: id(ctx, "notes", n["id"]),
-              account_id: owner,
-              ap_id: n["ap_id"] || note_uri(ctx, owner, n["id"]),
-              published_at: at(n["created_at"]),
-              sensitive: n["sensitive"] || false,
-              tags: (tags_of[n["id"]] || []) |> Enum.reject(&is_nil/1) |> Enum.uniq(),
-              media_ids: (media_of[n["id"]] || []) |> Enum.reject(&is_nil/1) |> Enum.uniq()
-            })
+    skip = [:id, :type, :account_id, :registered_at, :published_at, :tags, :media_ids, :ap_id]
 
-          {:ok, record(Views.Note, attrs)}
+    each_chunk(ctx, "notes", fn list, ctx ->
+      results =
+        for n <- list do
+          with {:ok, owner} <- owner(ctx, n["account_id"]) do
+            media_ids =
+              for {_, media} <- Enum.sort(Map.get(media_of, n["id"], [])),
+                  uuid = id(ctx, "media", media),
+                  uniq: true,
+                  do: uuid
+
+            attrs =
+              n
+              |> plain(Views.Note, skip)
+              |> Map.merge(%{
+                id: id(ctx, "notes", n["id"]),
+                account_id: owner,
+                ap_id: n["ap_id"] || note_uri(ctx, owner, n["id"]),
+                published_at: at(n["created_at"]),
+                sensitive: n["sensitive"] || false,
+                tags: (tags_of[n["id"]] || []) |> Enum.reject(&is_nil/1) |> Enum.uniq(),
+                media_ids: media_ids
+              })
+
+            {:ok, record(Views.Note, attrs)}
+          end
         end
-      end
 
-    ctx
-    |> count("note_media", :read, length(ctx.rows["note_media"] || []))
-    |> count("note_tags", :read, length(ctx.rows["note_tags"] || []))
-    |> store("notes", results)
-    |> Map.put(:note_owner, Map.new(list, &{&1["id"], id(ctx, "accounts", &1["account_id"])}))
+      # the author's old id: `of_note/2` finds the new one
+      :ets.insert(ctx.note_owner, Enum.map(list, &{&1["id"], &1["account_id"]}))
+
+      ctx
+      |> count("notes", :read, length(list))
+      |> store("notes", results)
+    end)
   end
 
   # A local note's address, as the old version made it from its id.
@@ -499,10 +625,18 @@ defmodule SukhiFedi.Legacy.Import do
 
   # A record that belongs to a note: the note's new id and its author.
   defp of_note(ctx, old_note_id) do
-    case {id(ctx, "notes", old_note_id), ctx.note_owner[canon(ctx, "notes", old_note_id)]} do
+    case {id(ctx, "notes", old_note_id), note_owner(ctx, old_note_id)} do
       {nil, _} -> {:skip, :no_note}
       {_, nil} -> {:skip, :no_account}
       {note, owner} -> {:ok, note, owner}
+    end
+  end
+
+  # The new id of a note's author.
+  defp note_owner(ctx, old_note_id) do
+    case :ets.lookup(ctx.note_owner, canon(ctx, "notes", old_note_id)) do
+      [{_, account}] -> id(ctx, "accounts", account)
+      [] -> nil
     end
   end
 
@@ -521,7 +655,7 @@ defmodule SukhiFedi.Legacy.Import do
         end
       end
 
-    owner_of = Map.new(list, &{&1["id"], ctx.note_owner[canon(ctx, "notes", &1["note_id"])]})
+    owner_of = Map.new(list, &{&1["id"], note_owner(ctx, &1["note_id"])})
     ctx = store(ctx, "polls", polls)
     {ctx, options} = read(ctx, "poll_options")
 
@@ -737,7 +871,7 @@ defmodule SukhiFedi.Legacy.Import do
   defp ref(ctx, table, old) do
     with uuid when is_binary(uuid) <- id(ctx, table, old),
          uuid = Map.get(ctx.replaced, uuid, uuid),
-         true <- MapSet.member?(ctx.written, uuid) do
+         true <- :ets.member(ctx.written, uuid) do
       uuid
     else
       _ -> nil
@@ -1128,26 +1262,43 @@ defmodule SukhiFedi.Legacy.Import do
 
   defp legacy_ids(ctx) do
     # a merged row's old id names the row it was merged into
-    same = Map.new(ctx.same, fn {{kind, old}, to} -> {{kind, old}, ctx.ids[{kind, to}]} end)
-    ids = Map.merge(ctx.ids, same)
+    same =
+      Stream.map(ctx.same, fn {{kind, old}, to} -> {{kind, old}, lookup_id(ctx, {kind, to})} end)
+
+    ids =
+      Stream.resource(
+        fn -> :ets.select(ctx.ids, [{:"$1", [], [:"$1"]}], @batch) end,
+        fn
+          :"$end_of_table" -> {:halt, nil}
+          {found, more} -> {found, :ets.select(more)}
+        end,
+        fn _ -> :ok end
+      )
+      |> Stream.map(fn {key, bin} -> {key, Ecto.UUID.load!(bin)} end)
 
     # A table the store writes records for keeps an alias only for a record that was written; the
     # PostgreSQL tables are written whole.
     alive? = fn kind, id ->
-      kind not in ctx.stored or MapSet.member?(ctx.written, id)
+      kind not in ctx.stored or :ets.member(ctx.written, id)
     end
 
-    rows =
-      for {{kind, old}, id} <- ids,
-          id = Map.get(ctx.replaced, id, id),
-          alive?.(kind, id),
-          do: %{kind: kind, old_id: old, id: dump!(id)}
+    written =
+      ids
+      |> Stream.concat(same)
+      |> Stream.flat_map(fn {{kind, old}, id} ->
+        id = Map.get(ctx.replaced, id, id)
 
-    rows
-    |> Enum.chunk_every(@batch)
-    |> Enum.each(&AccountRepo.insert_all("legacy_ids", &1))
+        if id && alive?.(kind, id),
+          do: [%{kind: kind, old_id: old, id: dump!(id)}],
+          else: []
+      end)
+      |> Stream.chunk_every(@batch)
+      |> Enum.reduce(0, fn rows, n ->
+        AccountRepo.insert_all("legacy_ids", rows)
+        n + length(rows)
+      end)
 
-    count(ctx, "legacy_ids", :written, length(rows))
+    count(ctx, "legacy_ids", :written, written)
   end
 
   defp dump!(uuid) do
