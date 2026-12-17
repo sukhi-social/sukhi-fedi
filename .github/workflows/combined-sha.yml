@@ -31,6 +31,13 @@
 #                              /srv/sukhi-gov, so gov moves with the server).
 #                              Both arches: it is only files, and the box
 #                              may be either.
+#
+# Every push here sets `provenance: false`. build-push-action otherwise adds
+# a provenance attestation that names the workflow run, so the pushed digest
+# (what sukhi-infra's `digest.*` pins) changed on every commit even when
+# every layer was reused. Without it, an image whose layers and config are
+# the same keeps the same digest. Signing is cosign's job and is unchanged;
+# nothing here or in sukhi-infra/sukhi-setup reads the attestation.
 
 name: combined-sha
 
@@ -89,6 +96,7 @@ jobs:
           file: combined/Dockerfile
           platforms: linux/arm64
           push: true
+          provenance: false
           tags: ghcr.io/${{ github.repository_owner }}/sukhi-fedi-combined:${{ steps.tag.outputs.sha }}
           cache-from: type=gha,scope=combined-arm64
 
@@ -115,14 +123,18 @@ jobs:
 
       # Policy and imprints on top of a pinned Anubis base: a few COPY lines.
       # The cache is not for speed: without it every commit made new layers
-      # (and a new digest) from the same files, so a box restarted the door
-      # for nothing. With it, the digest moves only when config/anubis does.
+      # from the same files. With it the layers, and so the image's digest
+      # (no provenance attestation, see the top of this file), move only
+      # when config/anubis does. Whether a box then skips the restart is up
+      # to how the deploy side names the image (sukhi-infra's Image= also
+      # carries the tag).
       - id: push
         uses: docker/build-push-action@v5
         with:
           context: config/anubis
           platforms: linux/arm64
           push: true
+          provenance: false
           tags: ghcr.io/${{ github.repository_owner }}/sukhi-fedi-anubis:${{ steps.tag.outputs.sha }}
           cache-from: type=gha,scope=anubis-arm64
           cache-to: type=gha,scope=anubis-arm64,mode=max,compression=zstd
@@ -159,6 +171,7 @@ jobs:
           context: translate
           platforms: linux/arm64
           push: true
+          provenance: false
           tags: ghcr.io/${{ github.repository_owner }}/sukhi-fedi-translate:${{ steps.tag.outputs.sha }}
           cache-from: type=gha,scope=translate-arm64
           cache-to: type=gha,scope=translate-arm64,mode=max,compression=zstd
@@ -190,6 +203,7 @@ jobs:
           context: web-natadeco
           platforms: linux/arm64
           push: true
+          provenance: false
           tags: |
             ghcr.io/${{ github.repository_owner }}/sukhi-fedi-web-board:${{ steps.tag.outputs.sha }}
             ghcr.io/${{ github.repository_owner }}/sukhi-fedi-natadeco-ssr:${{ steps.tag.outputs.sha }}
@@ -226,6 +240,7 @@ jobs:
           context: web-next
           platforms: linux/arm64
           push: true
+          provenance: false
           tags: ghcr.io/${{ github.repository_owner }}/sukhi-fedi-web-next:${{ steps.tag.outputs.sha }}
           cache-from: type=gha,scope=web-next-arm64
           cache-to: type=gha,scope=web-next-arm64,mode=max,compression=zstd
@@ -259,6 +274,7 @@ jobs:
           context: web-gov
           platforms: linux/arm64,linux/amd64
           push: true
+          provenance: false
           tags: ghcr.io/${{ github.repository_owner }}/sukhi-fedi-web-gov:${{ steps.tag.outputs.sha }}
           cache-from: type=gha,scope=web-gov
           cache-to: type=gha,scope=web-gov,mode=max,compression=zstd
