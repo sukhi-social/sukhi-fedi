@@ -21,10 +21,8 @@ defmodule SukhiFedi.Federation.NoteRefill do
 
   require Logger
 
-  import Ecto.Query
-
   alias SukhiFedi.{Accounts, Repo, RemoteRetention, Visibility}
-  alias SukhiFedi.Addons.Moderation
+  alias SukhiFedi.Addons.{Media, Moderation}
   alias SukhiFedi.AP.{Emojis, MediaIngest}
   alias SukhiFedi.AP.Instructions.Extract
   alias SukhiFedi.Federation.FedifyClient
@@ -171,16 +169,14 @@ defmodule SukhiFedi.Federation.NoteRefill do
       else: {:error, :not_visible}
   end
 
-  # Media first, the body after: a failure in between leaves a shell (with its media) that the
-  # next read tries again, never a note marked filled with its media missing. `attach/3` does
-  # nothing when the note names media already.
-  #
-  # The body goes in only while the row is still a shell. An `Update` from the origin that came in
-  # during the fetch fills the shell itself (`Instructions.Mirror`), and a late refill must not
-  # put the older body back over it.
-  defp write(%Note{} = note, doc) do
-    MediaIngest.attach(note.id, note.account_id, doc["attachment"])
-
+  # Body and media go in as ONE write, and only onto the shell this refill began from: the write
+  # holds on `hollowed_at` being what it was then (a lock, as `optimistic_lock/2` does). An
+  # `Update` from the origin that came in during the fetch fills the shell itself
+  # (`Instructions.Mirror`) and clears `hollowed_at`, so this write is stale and leaves the newer
+  # body and media as they are. Media rows are made before the write; when it loses they stay
+  # named by no note (`attached_at` unset), like an upload that was never posted.
+  @doc false
+  def write(%Note{hollowed_at: %DateTime{} = hollowed_at} = note, doc) do
     attrs = %{
       "content" => Extract.content_with_title(doc),
       "title" => Extract.article_title(doc),
@@ -193,22 +189,36 @@ defmodule SukhiFedi.Federation.NoteRefill do
     }
 
     case Note.changeset(note, attrs, allow_blank_content: true) do
-      %Ecto.Changeset{valid?: true, changes: changes} ->
+      %Ecto.Changeset{valid?: true} = changeset ->
+        media_ids =
+          if note.media_ids == [],
+            do: MediaIngest.create(note.account_id, doc["attachment"]),
+            else: []
+
         now = DateTime.utc_now() |> DateTime.truncate(:second)
-        set = changes |> Map.merge(%{hollowed_at: nil, refilled_at: now}) |> Map.to_list()
 
-        {filled, _} =
-          Repo.update_all(
-            from(n in Note, where: n.id == ^note.id and not is_nil(n.hollowed_at)),
-            set: set
-          )
+        changeset
+        |> Ecto.Changeset.force_change(:hollowed_at, nil)
+        |> Ecto.Changeset.put_change(:refilled_at, now)
+        |> then(fn cs ->
+          if media_ids == [], do: cs, else: Ecto.Changeset.put_change(cs, :media_ids, media_ids)
+        end)
+        |> Map.update!(:filters, &Map.put(&1, :hollowed_at, hollowed_at))
+        |> Repo.update(stale_error_field: :hollowed_at)
+        |> case do
+          {:ok, filled} ->
+            if media_ids != [], do: Media.mark_attached(media_ids)
+            {:ok, filled}
 
-        current = Repo.get(Note, note.id)
+          {:error, %Ecto.Changeset{errors: [{:hollowed_at, _} | _]}} ->
+            current = Repo.get(Note, note.id)
 
-        cond do
-          filled == 1 -> {:ok, current}
-          RemoteRetention.hollow?(current) -> {:error, :refill_failed}
-          true -> {:ok, current}
+            if current == nil or RemoteRetention.hollow?(current),
+              do: {:error, :refill_failed},
+              else: {:ok, current}
+
+          {:error, _} = err ->
+            err
         end
 
       %Ecto.Changeset{} = invalid ->

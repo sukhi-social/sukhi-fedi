@@ -16,7 +16,7 @@ defmodule SukhiFedi.Integration.NoteRefillTest do
   alias SukhiFedi.Maintenance.HollowRemote
   alias SukhiFedi.Notes
   alias SukhiFedi.Schema.Account
-  alias SukhiFedi.Views.{Ids, Note}
+  alias SukhiFedi.Views.{Ids, Media, Note}
 
   @settings %{"after_days" => 90, "per_night" => 5000, "minutes" => 10}
 
@@ -44,7 +44,13 @@ defmodule SukhiFedi.Integration.NoteRefillTest do
       author: author
     } do
       shell = shell!(author, base <> "/notes/1")
-      serve(bypass, "/notes/1", public_note(base <> "/notes/1", author.actor_uri, "<p>back again</p>"))
+      document =
+        base
+        |> Kernel.<>("/notes/1")
+        |> public_note(author.actor_uri, "<p>back again</p>")
+        |> Map.put("attachment", [image(base <> "/media/1.png")])
+
+      serve(bypass, "/notes/1", document)
 
       assert {:ok, %Note{} = filled} = NoteRefill.refill(shell)
       assert filled.id == shell.id
@@ -52,6 +58,10 @@ defmodule SukhiFedi.Integration.NoteRefillTest do
       assert filled.hollowed_at == nil
       assert %DateTime{} = filled.refilled_at
       assert filled.registered_at == shell.registered_at
+
+      # the media come back in the same write, named by the note and stamped attached
+      assert [media_id] = filled.media_ids
+      assert %Media{attached_at: %DateTime{}} = Repo.get(Media, media_id)
     end
 
     test "a note served under another author stays a shell", %{
@@ -172,9 +182,22 @@ defmodule SukhiFedi.Integration.NoteRefillTest do
       assert %Note{hollowed_at: nil, content: content} = Repo.get(Note, shell.id)
       assert content =~ "the newer body"
 
-      # a refill whose fetch began before the edit (it still holds the shell)
-      serve(bypass, "/notes/9", public_note(base <> "/notes/9", author.actor_uri, "<p>older</p>"))
-      assert {:ok, %Note{content: content}} = NoteRefill.refill(shell)
+      # a refill whose fetch began before the edit (it still holds the shell) and whose answer
+      # carries media the edit took away: neither the older body nor that media goes in
+      older =
+        base
+        |> Kernel.<>("/notes/9")
+        |> public_note(author.actor_uri, "<p>older</p>")
+        |> Map.put("attachment", [image(base <> "/media/9.png")])
+
+      serve(bypass, "/notes/9", older)
+      assert {:ok, %Note{content: content, media_ids: []}} = NoteRefill.refill(shell)
+      assert content =~ "the newer body"
+
+      # the write itself, from the shell as it was read, is refused just the same
+      assert {:ok, %Note{content: content, media_ids: []}} = NoteRefill.write(shell, older)
+      assert content =~ "the newer body"
+      assert %Note{content: content, media_ids: []} = Repo.get(Note, shell.id)
       assert content =~ "the newer body"
     end
 
@@ -289,6 +312,8 @@ defmodule SukhiFedi.Integration.NoteRefillTest do
       "to" => ["https://www.w3.org/ns/activitystreams#Public"]
     }
   end
+
+  defp image(url), do: %{"type" => "Document", "mediaType" => "image/png", "url" => url}
 
   defp serve(bypass, path, document) do
     Bypass.stub(bypass, "GET", path, fn conn ->
