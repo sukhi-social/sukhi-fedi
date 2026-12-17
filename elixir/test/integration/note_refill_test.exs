@@ -201,6 +201,31 @@ defmodule SukhiFedi.Integration.NoteRefillTest do
       assert content =~ "the newer body"
     end
 
+    test "an edit read as a shell and written after a refill keeps only its own body and media",
+         %{mock_remote_url: base, author: author} do
+      shell = shell!(author, base <> "/notes/10")
+
+      older =
+        base
+        |> Kernel.<>("/notes/10")
+        |> public_note(author.actor_uri, "<p>older</p>")
+        |> Map.put("summary", "older warning")
+        |> Map.put("attachment", [image(base <> "/media/10.png")])
+
+      # the refill lands first, from the shell
+      assert {:ok, %Note{media_ids: [_]}} = NoteRefill.write(shell, older)
+
+      # then the edit, which read the note while it was still a shell
+      newer = public_note(base <> "/notes/10", author.actor_uri, "<p>the newer body</p>")
+      assert {:ok, _} = SukhiFedi.AP.Instructions.Mirror.apply_update(shell, newer)
+
+      assert %Note{content: content, media_ids: [], cw: cw, hollowed_at: nil} =
+               Repo.get(Note, shell.id)
+
+      assert content =~ "the newer body"
+      assert cw in [nil, ""]
+    end
+
     test "a note that is not a shell is handed back as it is", %{author: author} do
       note = insert_note!(%Note{account_id: author.id, content: "whole", visibility: "public"})
       assert {:ok, ^note} = NoteRefill.refill(note)

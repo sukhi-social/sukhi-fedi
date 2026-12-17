@@ -11,6 +11,7 @@ defmodule SukhiFedi.AP.Instructions.Mirror do
   alias SukhiFedi.AP.Instructions.{Extract, Resolve}
   alias SukhiFedi.AP.{Emojis, MediaIngest, Published}
   alias SukhiFedi.{Notifications, Polls, Repo}
+  alias SukhiFedi.Addons.Media
   alias SukhiFedi.Schema.Account
   alias SukhiFedi.Views.Note
 
@@ -182,18 +183,7 @@ defmodule SukhiFedi.AP.Instructions.Mirror do
     with ap_id when is_binary(ap_id) <- Extract.extract_object_id(object),
          true <- Extract.same_host?(ap_id, actor_uri),
          %Note{} = note <- Repo.get_by(Note, ap_id: ap_id) do
-      attrs =
-        %{
-          "content" => Extract.content_with_title(object),
-          "title" => Extract.article_title(object),
-          "cw" => Extract.content_warning(object),
-          "sensitive" => object["sensitive"] == true,
-          "emojis" => Emojis.from_tag(object["tag"]),
-          "mfm" => Extract.extract_mfm(object)
-        }
-        |> keep_existing_when_blank_body()
-
-      note |> Note.changeset(attrs) |> fill_shell(note, attrs, object) |> Repo.update()
+      apply_update(note, object)
     end
 
     :ok
@@ -201,16 +191,54 @@ defmodule SukhiFedi.AP.Instructions.Mirror do
 
   def maybe_handle_update(_), do: :ok
 
+  # The edit `object` onto `note` as it was read. Public for the tests, which hand it a note read
+  # before another write.
+  @doc false
+  def apply_update(%Note{} = note, object) do
+    attrs =
+      %{
+        "content" => Extract.content_with_title(object),
+        "title" => Extract.article_title(object),
+        "cw" => Extract.content_warning(object),
+        "sensitive" => object["sensitive"] == true,
+        "emojis" => Emojis.from_tag(object["tag"]),
+        "mfm" => Extract.extract_mfm(object)
+      }
+      |> keep_existing_when_blank_body()
+
+    changeset = note |> Note.changeset(attrs) |> fill_shell(note, attrs, object)
+
+    with {:ok, _} = ok <- Repo.update(changeset) do
+      case Ecto.Changeset.get_change(changeset, :media_ids, []) do
+        [] ->
+          ok
+
+        media_ids ->
+          Media.mark_attached(media_ids)
+          ok
+      end
+    end
+  end
+
   # An edit from the origin that carries a body, to a shell (`SukhiFedi.RemoteRetention`), brings
   # the body back: the note is filled again with its media, as `Federation.NoteRefill` would fill
-  # it, and counts its age from now. A refill fetched before this edit then finds no shell and
-  # leaves the newer body alone.
-  defp fill_shell(changeset, %Note{hollowed_at: %DateTime{}} = note, %{"content" => _}, object) do
-    MediaIngest.attach(note.id, note.account_id, object["attachment"])
+  # it, and counts its age from now. Body and media go in ONE write, and the media ids are the
+  # edit's own, and every field of the body is written even where it equals the shell's: a
+  # refill that filled the shell between this read and this write leaves no older media, warning
+  # or emoji under the newer body. A refill that comes after finds no shell (its write holds on
+  # `hollowed_at`) and leaves this edit alone.
+  @body_fields [:content, :title, :cw, :sensitive, :emojis, :mfm]
 
-    changeset
+  defp fill_shell(changeset, %Note{hollowed_at: %DateTime{}} = note, %{"content" => _}, object) do
+    media_ids = MediaIngest.create(note.account_id, object["attachment"])
+
+    @body_fields
+    |> Enum.reduce(changeset, fn field, cs ->
+      Ecto.Changeset.force_change(cs, field, Ecto.Changeset.get_field(cs, field))
+    end)
     |> Ecto.Changeset.put_change(:hollowed_at, nil)
     |> Ecto.Changeset.put_change(:refilled_at, DateTime.utc_now() |> DateTime.truncate(:second))
+    |> Ecto.Changeset.force_change(:media_ids, media_ids)
   end
 
   defp fill_shell(changeset, _note, _attrs, _object), do: changeset
