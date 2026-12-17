@@ -503,3 +503,21 @@ git status
       アクター別 ETag で照合して一度に頼み、リレーの証があれば相手のフォロー分も取る。
       先に `docs/FEDERATION_REDUCER.md` の状態(`:object/ver`、`:pending/*`、`:stream/*`)を
       Datalevin に置くところから。決め待ちは両文書の末尾の Q。
+
+## spec.sukhi.social
+sukhi の仕様は [sukhi-social/spec-sukhi](https://github.com/sukhi-social/spec-sukhi) に移した
+(`sukhi-1` から `sukhi-4`)。名前・URL・題材・ライセンスの決めごとは、あちらの README にある。
+- [ ] **サイトとして配信する。** 名前は `https://spec.sukhi.social/sukhi-<番号>/<版>`、
+      人に見せる URL は `/<言語>/sukhi-<番号>-<英語の飾り>/<版>`(飾りが古ければ 301)。
+      一覧のページ(番号・題・状態・題材)、題材ごとの一覧(`/topics/<題材>`)、仕様ごとの固定ページ。
+      元は仕様ファイルの先頭の欄(`topics` / `authors` / `translators` / `assisted-by`)。
+- [ ] 規範は STE-100 の英文。日本語の「こんな意図で書いたよ」欄を横に置く
+      (規範ではない、と見た目で分かる形。畳める)。いまの 4 本は、まだ STE-100 に直していない。
+- [ ] 宣言(FEP-844e の `implements`、NodeInfo `metadata.implements`)を、サイトの一覧と
+      同じ元データから出す(`docs/spec-declaration-notes.md`)。
+- [ ] `docs/specs/check/`(`make check-specs`)を spec-sukhi へ移す。sukhi-3 の `#QuoteNote` の
+      例は、いまどこでも検査されていない。コードのライセンスは、移すときに決める。
+- [ ] HTCPCP(RFC 2324)と HTCPCP-TEA(RFC 7168)を実装する。`BREW` / `WHEN` / `PROPFIND`、
+      茶の `Accept-Additions`、`418 I'm a teapot`。遊びなので本体の経路から切り離し、
+      `docs/specs/README.md` の「実装している仕様」には、実装後に `partial` または `yes` の
+      根拠つきで足す。
