@@ -183,6 +183,7 @@ bin/sukhi_delivery rpc 'SukhiDelivery.Release.announce_suspension("/srv/sukhi/he
 
 - 見えるもの: 頼んだ人(controller)・対象・版(revision)・実効終了・制御をいつ確かめたか(失敗なら種類)・いまその人のために待たせている配送の数・無視しているか。
 - 選べるもの: 「ここでは無視する」/「無視をやめる」。相手の記録は変わりません。
+- いま効いている(無視していない)お休みがあれば、gov の入口「きょうのこと」にも一行出ます(`kind: "suspensions"`、件数と、いちばん長く続いているお休みの始まり)。お休みの仕組みを切っている(`delivery_suspension: false`)ときは出しません。
 - 口は `GET /api/admin/delivery_suspensions`(`admin:read`)と `POST …/ignore`・`POST …/unignore`(`admin:write`、本文 `{id}`。`id` は URL なのでパスに入れません)。どれも管理者のアカウントだけ。
 - 相手が書いた文字は、ほかのリモート投稿と同じに扱います。`summary` は `SukhiFedi.HTML.sanitize/1`(清める場所は1つ)を通した HTML で、画面ではそのまま出します。`url` は `https` のものだけ文字として渡し、**こちらからは取りに行きません**(管理者がリンクを押したときに、ブラウザが開くだけ)。
 

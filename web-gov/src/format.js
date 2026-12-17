@@ -64,7 +64,15 @@ export function parse(hash) {
 const KINDS = {
   join_applications: { label: '申し込み', href: '#/applications' },
   reports: { label: '未処理の通報', href: '#/reports' },
-  feedback: { label: '読んでいないフィードバック', href: '#/feedback' }
+  feedback: { label: '読んでいないフィードバック', href: '#/feedback' },
+  // ほかのサーバーのお休み(FEP-f799)。することではなく、知らせ。選ぶのは、おかしいと思ったときだけ。
+  suspensions: {
+    label: '配送をお休みしている相手',
+    href: '#/suspensions',
+    oldestWord: 'いちばん長いのは',
+    oldestTail: 'から',
+    note: 'その相手への配送は、明けたら送ります。おかしいと思ったときだけ「ここでは無視する」を選べます。'
+  }
 };
 
 // 更新の知らせ。数えるものではないので「n 件」は付けない。入れるのは gov ではなく、サーバーの側。
@@ -82,14 +90,18 @@ export function todayItem(item, apiBase = '', now = new Date()) {
     return { kind: 'update', label: say(item.version), count: null, oldest: '', href: null, external: false, note: UPDATE_NOTE };
   }
   const kind = KINDS[item.kind] ?? { label: item.kind };
-  const oldest = item.oldest_at ? ago(item.oldest_at, now) : '';
+  let oldest = item.oldest_at ? ago(item.oldest_at, now) : '';
+  if (oldest && kind.oldestTail) oldest += kind.oldestTail;
   let href = kind.href ?? null;
   let external = false;
   if (!href && kind.admin) {
     href = apiBase + kind.admin;
     external = true;
   }
-  return { kind: item.kind, label: kind.label, count: item.count, oldest, href, external };
+  const out = { kind: item.kind, label: kind.label, count: item.count, oldest, href, external };
+  if (kind.note) out.note = kind.note;
+  if (kind.oldestWord) out.oldestWord = kind.oldestWord;
+  return out;
 }
 
 // 投稿の本文(HTML)を、ただの文字に。画面では HTML として描かない(通報された中身なので)。

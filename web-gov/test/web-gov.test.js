@@ -150,6 +150,18 @@ test('きょうのこと: hash から。一行は、何が何件、いちばん�
   });
   expect(todayItem({ kind: 'update', count: 1, state: 'stale', version: null }, '', now).label).toMatch(/止まっています/);
   expect(todayItem({ kind: 'update', count: 1, state: 'something_new' }, '', now).label).toMatch(/確かめられていません/);
+  // ほかのサーバーのお休み(FEP-f799): お休みの頁へ。いちばん長く休んでいるのはいつからか、選ぶのはおかしいときだけ
+  expect(todayItem({ kind: 'suspensions', count: 2, oldest_at: '2026-12-13T21:30:00Z' }, '', now)).toEqual({
+    kind: 'suspensions',
+    label: '配送をお休みしている相手',
+    count: 2,
+    oldest: 'きのうから',
+    oldestWord: 'いちばん長いのは',
+    href: '#/suspensions',
+    external: false,
+    note: expect.stringMatching(/おかしいと思ったときだけ/)
+  });
+  expect(todayItem({ kind: 'suspensions', count: 1, oldest_at: null }, '', now).oldest).toBe('');
 });
 
 test('きょうのことの口には Bearer を付ける', async () => {
