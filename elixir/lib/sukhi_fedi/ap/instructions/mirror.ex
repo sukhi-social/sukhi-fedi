@@ -208,7 +208,7 @@ defmodule SukhiFedi.AP.Instructions.Mirror do
 
     changeset = note |> Note.changeset(attrs) |> fill_shell(note, attrs, object)
 
-    with {:ok, _} = ok <- Repo.update(changeset) do
+    with {:ok, _} = ok <- write_update(changeset, 3) do
       case Ecto.Changeset.get_change(changeset, :media_ids, []) do
         [] ->
           ok
@@ -220,14 +220,28 @@ defmodule SukhiFedi.AP.Instructions.Mirror do
     end
   end
 
+  # The adapter reads the record and writes on condition that what it read still holds. A write
+  # that landed in between (a refill filling the shell) makes that condition fail; the edit is
+  # the newer one, so it is written again over what is there now. Forced fields go in whatever
+  # the record holds.
+  defp write_update(changeset, tries) do
+    case Repo.update(changeset, stale_error_field: :id) do
+      {:error, %Ecto.Changeset{errors: [{:id, {_, [stale: true]}} | _]}} when tries > 1 ->
+        write_update(changeset, tries - 1)
+
+      result ->
+        result
+    end
+  end
+
   # An edit from the origin that carries a body, to a shell (`SukhiFedi.RemoteRetention`), brings
   # the body back: the note is filled again with its media, as `Federation.NoteRefill` would fill
   # it, and counts its age from now. Body and media go in ONE write, and the media ids are the
-  # edit's own, and every field of the body is written even where it equals the shell's: a
-  # refill that filled the shell between this read and this write leaves no older media, warning
-  # or emoji under the newer body. A refill that comes after finds no shell (its write holds on
+  # edit's own, and every field of the body (its hashtags too) is written even where it equals
+  # the shell's: a refill that filled the shell between this read and this write leaves no older
+  # media, warning, emoji or tag under the newer body. A refill that comes after finds no shell (its write holds on
   # `hollowed_at`) and leaves this edit alone.
-  @body_fields [:content, :title, :cw, :sensitive, :emojis, :mfm]
+  @body_fields [:content, :title, :cw, :sensitive, :emojis, :mfm, :tags]
 
   defp fill_shell(changeset, %Note{hollowed_at: %DateTime{}} = note, %{"content" => _}, object) do
     media_ids = MediaIngest.create(note.account_id, object["attachment"])

@@ -208,18 +208,18 @@ defmodule SukhiFedi.Integration.NoteRefillTest do
       older =
         base
         |> Kernel.<>("/notes/10")
-        |> public_note(author.actor_uri, "<p>older</p>")
+        |> public_note(author.actor_uri, "<p>older #oldtag</p>")
         |> Map.put("summary", "older warning")
         |> Map.put("attachment", [image(base <> "/media/10.png")])
 
       # the refill lands first, from the shell
-      assert {:ok, %Note{media_ids: [_]}} = NoteRefill.write(shell, older)
+      assert {:ok, %Note{media_ids: [_], tags: ["oldtag"]}} = NoteRefill.write(shell, older)
 
       # then the edit, which read the note while it was still a shell
       newer = public_note(base <> "/notes/10", author.actor_uri, "<p>the newer body</p>")
       assert {:ok, _} = SukhiFedi.AP.Instructions.Mirror.apply_update(shell, newer)
 
-      assert %Note{content: content, media_ids: [], cw: cw, hollowed_at: nil} =
+      assert %Note{content: content, media_ids: [], tags: [], cw: cw, hollowed_at: nil} =
                Repo.get(Note, shell.id)
 
       assert content =~ "the newer body"
