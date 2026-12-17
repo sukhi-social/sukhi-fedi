@@ -39,7 +39,9 @@ config :sukhi_fedi, Oban,
     preview: 3,
     backfill: 2,
     # Imported follows (AccountPorter): scheduled ten a second.
-    import: 10
+    import: 10,
+    # The nightly care of the store (Maintenance.HollowRemote): one job at a time.
+    maintenance: 1
   ],
   plugins: [
     # NodeInfo monitor poll every 10 minutes. PollCoordinator enumerates
@@ -53,7 +55,11 @@ config :sukhi_fedi, Oban,
        # Closing accounts whose one day of grace is up (AccountDeletion).
        {"*/10 * * * *", SukhiFedi.AccountDeletion.Worker},
        # Applications to join that nobody confirmed (JoinApplications).
-       {"*/10 * * * *", SukhiFedi.JoinApplications.Sweeper}
+       {"*/10 * * * *", SukhiFedi.JoinApplications.Sweeper},
+       # Old remote notes become shells (RemoteRetention), at 19:00 UTC (04:00 JST), away
+       # from the backup (03:17) and ArchiveIntegrity (03:30). Off unless instance.json
+       # turns on maintenance.hollow_remote_notes.
+       {"0 19 * * *", SukhiFedi.Maintenance.HollowRemote.Worker}
      ]},
     # The same two guards the delivery node keeps (delivery/config/config.exs).
     #

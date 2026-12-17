@@ -104,6 +104,32 @@ defmodule SukhiShared.InstanceConfig do
   def legal_dir(%{"legal" => %{"dir" => dir}}) when is_binary(dir), do: dir
   def legal_dir(_config), do: nil
 
+  # `minutes` stays under Oban's Lifeline `rescue_after` (15 minutes, elixir/config/config.exs):
+  # a single-attempt job still executing past it would be marked discarded.
+  @hollow_defaults %{"enabled" => false, "after_days" => 90, "per_night" => 5000, "minutes" => 10}
+  @hollow_min_days 14
+
+  @doc """
+  How the nightly care that hollows old remote notes runs (`maintenance.hollow_remote_notes`):
+  `%{"enabled" => bool, "after_days" => n, "per_night" => n, "minutes" => n}`, the defaults filled
+  in. Off unless the operator turns it on. The values were checked when the file was loaded.
+  """
+  @spec hollow_remote_notes(t()) :: %{String.t() => term()}
+  def hollow_remote_notes(%{"maintenance" => %{"hollow_remote_notes" => %{} = given}}),
+    do: Map.merge(@hollow_defaults, given)
+
+  def hollow_remote_notes(_config), do: @hollow_defaults
+
+  @doc """
+  The rules the file is checked by, for settings given another way (a hand run's `settings:`):
+  answers the map, or raises `ArgumentError` naming the rule that failed.
+  """
+  @spec check_hollow_remote_notes!(map()) :: map()
+  def check_hollow_remote_notes!(%{} = hollow) do
+    validate_hollow!(hollow)
+    hollow
+  end
+
   @spec routes(t()) :: [String.t()] | nil
   def routes(%{"routes" => routes}) when is_list(routes) do
     Enum.map(routes, fn %{"pattern" => pattern, "frontend" => frontend} ->
@@ -130,6 +156,7 @@ defmodule SukhiShared.InstanceConfig do
     validate_addons!(addons)
     validate_redirect!(redirect)
     validate_legal!(Map.get(config, "legal", %{}))
+    validate_maintenance!(Map.get(config, "maintenance", %{}))
 
     unless is_list(routes) do
       raise ArgumentError, "instance config #{path()}: routes must be an array"
@@ -165,6 +192,41 @@ defmodule SukhiShared.InstanceConfig do
   defp validate_legal!(_),
     do:
       raise(ArgumentError, ~s(instance config #{path()}: legal must be {"dir": "/absolute/path"}))
+
+  defp validate_maintenance!(%{} = maintenance) do
+    Enum.each(maintenance, fn
+      {"hollow_remote_notes", %{} = hollow} -> validate_hollow!(hollow)
+      {name, _} -> raise ArgumentError, "instance config #{path()}: unknown maintenance.#{name}"
+    end)
+  end
+
+  defp validate_maintenance!(_),
+    do: raise(ArgumentError, "instance config #{path()}: maintenance must be an object")
+
+  defp validate_hollow!(hollow) do
+    Enum.each(hollow, fn
+      {"enabled", v} when is_boolean(v) -> :ok
+      {"after_days", n} when is_integer(n) and n >= @hollow_min_days -> :ok
+      {"per_night", n} when is_integer(n) and n >= 1 -> :ok
+      {"minutes", n} when is_integer(n) and n in 1..12 -> :ok
+      {key, _} -> raise ArgumentError, "instance config #{path()}: #{hollow_rule(key)}"
+    end)
+  end
+
+  defp hollow_rule("enabled"), do: "maintenance.hollow_remote_notes.enabled must be true or false"
+
+  defp hollow_rule("after_days"),
+    do:
+      "maintenance.hollow_remote_notes.after_days must be a whole number, " <>
+        "#{@hollow_min_days} or more"
+
+  defp hollow_rule("per_night"),
+    do: "maintenance.hollow_remote_notes.per_night must be a whole number, 1 or more"
+
+  defp hollow_rule("minutes"),
+    do: "maintenance.hollow_remote_notes.minutes must be a whole number from 1 to 12"
+
+  defp hollow_rule(key), do: "unknown maintenance.hollow_remote_notes.#{key}"
 
   defp validate_redirect!(nil), do: :ok
 
