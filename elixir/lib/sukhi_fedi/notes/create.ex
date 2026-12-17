@@ -188,20 +188,25 @@ defmodule SukhiFedi.Notes.Create do
           sensitive: params[:sensitive] || params["sensitive"] || false,
           visibility: visibility,
           audience: audience,
-          local_only: local_only?
+          local_only: local_only?,
+          # 連合にだけ要って、投稿の他の欄からは出せないもの。投稿と一緒に
+          # 書いておけば、outbox の行が書けずに終わった投稿も、同じ event を
+          # 後から作り直せる(`Outbox.CatchUp`)。
+          federation: %{
+            "mention_actor_uris" => mention_actor_uris,
+            "as_article" => as_article?,
+            "audience_cc" => audience_cc?
+          }
         }
         |> resolve_in_reply_to(params)
         |> resolve_quote(params)
         |> maybe_extract_emojis()
         |> put_local_identity(note_id)
 
-      # 返信なら、その配達先は親の書いた人。配達側が親の URL から推測
-      # しなくて済むように、ここで名指す(Misskey の `/notes/<id>` や
-      # Pleroma の `/objects/<uuid>` は、URL に書いた人が出てこない)。
-      reply_author_id = reply_author_id(attrs[:in_reply_to_ap_id])
-
       media_ids = list_media_ids(params)
       media = attachment_descriptors(media_ids, account_id)
+      # 親の書いた人は書く前に読む: payload は書き込みの途中で作られる。
+      reply_author_id = reply_author_id(attrs[:in_reply_to_ap_id])
 
       # 画像だけの投稿: 本文が空でも、添付があれば通す。添付が自分のもの
       # かは `attach_media` が同じ transaction の中で確かめる。
@@ -214,36 +219,7 @@ defmodule SukhiFedi.Notes.Create do
         "note",
         & &1.note.id,
         fn %{note: n} ->
-          %{
-            note_id: n.id,
-            account_id: n.account_id,
-            visibility: n.visibility,
-            # AP `content` is HTML, so the rendered form is what federates.
-            content: Note.html(n),
-            # Misskey's private content field is MFM/plain source, not HTML.
-            misskey_content: SukhiFedi.HTML.unescape(n.content),
-            # The content warning and sensitive flag are set by the author but
-            # were never federated — remotes showed our CW'd / NSFW posts
-            # unwarned. Carry them through to the outbound builder.
-            cw: n.cw,
-            sensitive: n.sensitive,
-            media: media,
-            quote_of_ap_id: n.quote_of_ap_id,
-            in_reply_to_ap_id: n.in_reply_to_ap_id,
-            in_reply_to_author_id: reply_author_id,
-            emojis: n.emojis || [],
-            local_only: local_only?,
-            mention_actor_uris: mention_actor_uris,
-            # 題と書いた人は、線の上でだけ本文の頭に添える(`Fedi.Builders`)。
-            # ここの画面は題も名前ももう出しているので、保存する本文には
-            # 入れない ── 同じことを二度書かせない。
-            title: n.title,
-            as_article: as_article?,
-            audience: audience,
-            audience_cc: audience_cc?,
-            author_handle: author_handle(n),
-            author_uri: author_uri(n)
-          }
+          created_payload(n, media: media, in_reply_to_author_id: reply_author_id)
         end
       )
       |> Repo.transaction()
@@ -265,6 +241,63 @@ defmodule SukhiFedi.Notes.Create do
       end
     end
   end
+
+  @doc """
+  The payload of a local post's `sns.outbox.note.created` event, from the note as written. What
+  the note's other fields cannot say comes from `federation`, which `create_status/3` writes
+  with the note. `known:` takes what the writer already has, so nothing is read in the middle of
+  its write: `:media` (the attachment descriptors) and `:in_reply_to_author_id`; without them
+  they are read from the note's `media_ids` and `in_reply_to_ap_id`. The one place this payload
+  is made, so a catch-up (`Outbox.CatchUp`) sends what the post would have sent.
+  """
+  @spec created_payload(Note.t(), keyword()) :: map()
+  def created_payload(%Note{} = n, known \\ []) do
+    extras = n.federation || %{}
+
+    %{
+      note_id: n.id,
+      account_id: n.account_id,
+      visibility: n.visibility,
+      # AP `content` is HTML, so the rendered form is what federates.
+      content: Note.html(n),
+      # Misskey's private content field is MFM/plain source, not HTML.
+      misskey_content: SukhiFedi.HTML.unescape(n.content),
+      # The content warning and sensitive flag are set by the author but
+      # were never federated — remotes showed our CW'd / NSFW posts
+      # unwarned. Carry them through to the outbound builder.
+      cw: n.cw,
+      sensitive: n.sensitive,
+      media:
+        Keyword.get_lazy(known, :media, fn ->
+          attachment_descriptors(n.media_ids || [], n.account_id)
+        end),
+      quote_of_ap_id: n.quote_of_ap_id,
+      in_reply_to_ap_id: n.in_reply_to_ap_id,
+      # 返信なら、その配達先は親の書いた人。配達側が親の URL から推測
+      # しなくて済むように、ここで名指す(Misskey の `/notes/<id>` や
+      # Pleroma の `/objects/<uuid>` は、URL に書いた人が出てこない)。
+      in_reply_to_author_id:
+        Keyword.get_lazy(known, :in_reply_to_author_id, fn ->
+          reply_author_id(n.in_reply_to_ap_id)
+        end),
+      emojis: n.emojis || [],
+      local_only: n.local_only == true,
+      mention_actor_uris: extra(extras, "mention_actor_uris") || [],
+      # 題と書いた人は、線の上でだけ本文の頭に添える(`Fedi.Builders`)。
+      # ここの画面は題も名前ももう出しているので、保存する本文には
+      # 入れない ── 同じことを二度書かせない。
+      title: n.title,
+      as_article: extra(extras, "as_article") == true,
+      audience: n.audience,
+      audience_cc: extra(extras, "audience_cc") == true,
+      author_handle: author_handle(n),
+      author_uri: author_uri(n)
+    }
+  end
+
+  # The store may hand the map back with string or atom keys.
+  defp extra(extras, key),
+    do: Map.get_lazy(extras, key, fn -> Map.get(extras, String.to_existing_atom(key)) end)
 
   # FEP-1b12 group posting. `group_id` (the group's account id) is the client's
   # way in; a caller-supplied `audience` is checked the same way, so neither
