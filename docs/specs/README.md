@@ -97,16 +97,16 @@ MUST is used only where an implementation that copies the rules would otherwise 
 
 ## 2. Specifications written by sukhi
 
-Each one covers behaviour that is observable from outside and that no listed standard states. Each says which standard it builds on.
+Each one covers behaviour that is observable from outside and that no listed standard states. Each says which standard it builds on. The pages live in [sukhi-social/spec-sukhi](https://github.com/sukhi-social/spec-sukhi) (served at `https://spec.sukhi.social`). They were `sukhi-0001` to `sukhi-0004` here, and are `sukhi-1` to `sukhi-4` there.
 
 The requirement words (MUST, SHOULD, MAY) are explained in [How to read the specifications](#how-to-read-the-specifications).
 
 | Id | Title | Builds on | Status |
 | --- | --- | --- | --- |
-| [sukhi-0001](sukhi-0001-signature-fallback.md) | Signature scheme fallback and per-host memory | RFC 9421, draft-cavage-12 | Draft; implemented |
-| [sukhi-0002](sukhi-0002-follower-sync-guard.md) | Safe reconciliation of followers collections | FEP-8fcf | Draft; implemented |
-| [sukhi-0003](sukhi-0003-legacy-quote-profile.md) | Quote compatibility profile | FEP-e232, FEP-044f | Draft; implemented |
-| [sukhi-0004](sukhi-0004-signer-binding.md) | Binding the signer to the claimed actor | RFC 9421, ActivityPub | Draft; implemented |
+| [sukhi-1](https://github.com/sukhi-social/spec-sukhi/blob/main/specs/sukhi-1-signature-fallback.md) | Signature scheme fallback and per-host memory | RFC 9421, draft-cavage-12 | Draft; implemented |
+| [sukhi-2](https://github.com/sukhi-social/spec-sukhi/blob/main/specs/sukhi-2-follower-sync-guard.md) | Safe reconciliation of followers collections | FEP-8fcf | Draft; implemented |
+| [sukhi-3](https://github.com/sukhi-social/spec-sukhi/blob/main/specs/sukhi-3-legacy-quote-profile.md) | Quote compatibility profile | FEP-e232, FEP-044f | Draft; implemented |
+| [sukhi-4](https://github.com/sukhi-social/spec-sukhi/blob/main/specs/sukhi-4-signer-binding.md) | Binding the signer to the claimed actor | RFC 9421, ActivityPub | Draft; implemented |
 
 Not a specification: [`../spec-declaration-notes.md`](../spec-declaration-notes.md) is a design note on how a server could declare which of these (and which FEPs) it implements, using FEP-844e. Nothing in it is implemented.
 
@@ -120,4 +120,4 @@ These say what another server does. They bind nobody.
 
 JSON shapes are written as CUE types inside the pages that use them, and a checker runs the examples against them ([check/](check/README.md)).
 
-Identifier base: `https://sukhi.social/spec/<id>/<version>`. The domain `sukhi.social` (acquired 2026-10-24) and the `/spec/` path are fixed. The pages are meant to be public, for anyone interested in development. Nothing is served at that address yet, so the identifiers do not resolve until the specification pages are published there. Clashes with the ActivityPub side are avoided by WebFinger.
+Identifier base: `https://spec.sukhi.social/sukhi-<number>/<version>`. The rules for names, URLs and licences are in the [spec-sukhi README](https://github.com/sukhi-social/spec-sukhi#readme). Nothing is served at that address yet, so the identifiers do not resolve until the pages are published there. Clashes with the ActivityPub side are avoided by WebFinger.
