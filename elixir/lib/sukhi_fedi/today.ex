@@ -18,6 +18,7 @@ defmodule SukhiFedi.Today do
   import Ecto.Query
 
   alias SukhiFedi.{AccountRepo, Feedback, JoinApplications, Repo, UpdateStatus}
+  alias SukhiFedi.Fedi.DeliverySuspension
   alias SukhiFedi.Addons.Moderation
 
   @type item :: %{
@@ -42,10 +43,14 @@ defmodule SukhiFedi.Today do
       out when there is no status file (local dev, or a box without the
       update timer). gov only says so: putting a version in is the box's
       job (`docs/OPS_UPDATE_PROPOSAL.ja.md`), not gov's.
+    * `"suspensions"` — other servers resting right now (FEP-f799) whose
+      rest is not ignored here: our deliveries to them are being held.
+      `oldest_at` is when the longest one began. Nothing to decide unless
+      the rest looks wrong; the page says so. Left out when f799 is off.
   """
   @spec waiting() :: [item()]
   def waiting do
-    [join_applications(), reports(), feedback(), update()]
+    [join_applications(), reports(), feedback(), update(), suspensions()]
     |> Enum.reject(&is_nil/1)
   end
 
@@ -92,6 +97,36 @@ defmodule SukhiFedi.Today do
   end
 
   defp update, do: update_item(UpdateStatus.read())
+
+  @doc false
+  # The resting item from `DeliverySuspension.Admin.list/0`'s rows; split out
+  # so it can be checked without a store. Only rows in effect count: an
+  # ignored rest is not in effect, and one that has not begun holds nothing.
+  @spec suspension_item([map()]) :: item() | nil
+  def suspension_item(rows) do
+    case Enum.filter(rows, & &1.in_effect) do
+      [] ->
+        nil
+
+      resting ->
+        oldest =
+          resting
+          |> Enum.map(& &1.effective_start)
+          |> Enum.reject(&is_nil/1)
+          |> Enum.min(DateTime, fn -> nil end)
+
+        item("suspensions", length(resting), oldest)
+    end
+  end
+
+  defp suspensions do
+    if DeliverySuspension.enabled?() do
+      case DeliverySuspension.Admin.list() do
+        {:ok, rows} -> suspension_item(rows)
+        _ -> nil
+      end
+    end
+  end
 
   # A store record's id is a UUIDv7, so the smallest id is the oldest one.
   defp store_item(base, kind) do

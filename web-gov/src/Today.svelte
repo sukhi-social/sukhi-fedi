@@ -36,8 +36,9 @@
         <li>
           {#if i.href}
             <a class="app" href={i.href} target={i.external ? '_blank' : undefined} rel={i.external ? 'noopener' : undefined}>
-              <span class="row"><b>{i.label} {i.count} 件</b>{#if i.oldest}<span class="tag wait">いちばん古いのは{i.oldest}</span>{/if}</span>
+              <span class="row"><b>{i.label} {i.count} 件</b>{#if i.oldest}<span class="tag wait">{i.oldestWord ?? 'いちばん古いのは'}{i.oldest}</span>{/if}</span>
               {#if i.external}<span class="meta">いまは /admin の頁で見ます</span>{/if}
+              {#if i.note}<span class="meta">{i.note}</span>{/if}
             </a>
           {:else}
             <div class="app">
