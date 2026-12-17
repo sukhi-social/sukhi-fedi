@@ -209,6 +209,17 @@ defmodule SukhiApi.Views.MastodonStatusTest do
                ~s(<p><a href="#{href}" rel="nofollow noopener" target="_blank">#{href}</a></p>)
     end
 
+    test "the scheme is read whatever its case" do
+      shell =
+        Map.merge(note("public"), %{
+          content: "",
+          ap_id: "HTTPS://remote.test/notes/9",
+          hollowed_at: ~U[2026-12-01 00:00:00Z]
+        })
+
+      assert MastodonStatus.render(shell).content =~ ~s(href="HTTPS://remote.test/notes/9")
+    end
+
     test "a filled note renders its body as before" do
       filled = Map.merge(note("public"), %{ap_id: "https://remote.test/notes/9", hollowed_at: nil})
       assert MastodonStatus.render(filled).content == "<p>hi</p>"

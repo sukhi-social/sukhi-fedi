@@ -118,6 +118,66 @@ defmodule SukhiFedi.Integration.NoteRefillTest do
       assert :counters.get(asked, 1) == first
     end
 
+    test "a Tombstone stays out, and the shell stays a shell", %{
+      mock_remote: bypass,
+      mock_remote_url: base,
+      author: author
+    } do
+      shell = shell!(author, base <> "/notes/7")
+
+      serve(bypass, "/notes/7", %{
+        "id" => base <> "/notes/7",
+        "type" => "Tombstone",
+        "attributedTo" => author.actor_uri,
+        "to" => ["https://www.w3.org/ns/activitystreams#Public"]
+      })
+
+      assert {:error, {:not_a_note, "Tombstone"}} = NoteRefill.refill(shell)
+      assert %Note{hollowed_at: %DateTime{}} = Repo.get(Note, shell.id)
+    end
+
+    test "a note now unlisted at its origin comes back unlisted", %{
+      mock_remote: bypass,
+      mock_remote_url: base,
+      author: author
+    } do
+      shell = shell!(author, base <> "/notes/8")
+
+      serve(bypass, "/notes/8", %{
+        "id" => base <> "/notes/8",
+        "type" => "Note",
+        "content" => "<p>quieter now</p>",
+        "attributedTo" => author.actor_uri,
+        "to" => [author.actor_uri <> "/followers"],
+        "cc" => ["https://www.w3.org/ns/activitystreams#Public"]
+      })
+
+      assert {:ok, %Note{visibility: "unlisted", hollowed_at: nil}} = NoteRefill.refill(shell)
+    end
+
+    test "an edit from the origin fills the shell, and a late refill leaves it alone", %{
+      mock_remote: bypass,
+      mock_remote_url: base,
+      author: author
+    } do
+      shell = shell!(author, base <> "/notes/9")
+
+      update = %{
+        "type" => "Update",
+        "actor" => author.actor_uri,
+        "object" => public_note(base <> "/notes/9", author.actor_uri, "<p>the newer body</p>")
+      }
+
+      assert :ok = SukhiFedi.AP.Instructions.Mirror.maybe_handle_update(update)
+      assert %Note{hollowed_at: nil, content: content} = Repo.get(Note, shell.id)
+      assert content =~ "the newer body"
+
+      # a refill whose fetch began before the edit (it still holds the shell)
+      serve(bypass, "/notes/9", public_note(base <> "/notes/9", author.actor_uri, "<p>older</p>"))
+      assert {:ok, %Note{content: content}} = NoteRefill.refill(shell)
+      assert content =~ "the newer body"
+    end
+
     test "a note that is not a shell is handed back as it is", %{author: author} do
       note = insert_note!(%Note{account_id: author.id, content: "whole", visibility: "public"})
       assert {:ok, ^note} = NoteRefill.refill(note)

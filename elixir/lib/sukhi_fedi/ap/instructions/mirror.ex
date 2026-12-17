@@ -193,13 +193,27 @@ defmodule SukhiFedi.AP.Instructions.Mirror do
         }
         |> keep_existing_when_blank_body()
 
-      note |> Note.changeset(attrs) |> Repo.update()
+      note |> Note.changeset(attrs) |> fill_shell(note, attrs, object) |> Repo.update()
     end
 
     :ok
   end
 
   def maybe_handle_update(_), do: :ok
+
+  # An edit from the origin that carries a body, to a shell (`SukhiFedi.RemoteRetention`), brings
+  # the body back: the note is filled again with its media, as `Federation.NoteRefill` would fill
+  # it, and counts its age from now. A refill fetched before this edit then finds no shell and
+  # leaves the newer body alone.
+  defp fill_shell(changeset, %Note{hollowed_at: %DateTime{}} = note, %{"content" => _}, object) do
+    MediaIngest.attach(note.id, note.account_id, object["attachment"])
+
+    changeset
+    |> Ecto.Changeset.put_change(:hollowed_at, nil)
+    |> Ecto.Changeset.put_change(:refilled_at, DateTime.utc_now() |> DateTime.truncate(:second))
+  end
+
+  defp fill_shell(changeset, _note, _attrs, _object), do: changeset
 
   # A remote Update with an empty/missing body must not wipe the stored post.
   # content_with_title/1 returns "" when the object carries neither a body nor

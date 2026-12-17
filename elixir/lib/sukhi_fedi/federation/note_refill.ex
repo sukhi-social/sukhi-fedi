@@ -21,13 +21,12 @@ defmodule SukhiFedi.Federation.NoteRefill do
 
   require Logger
 
-  import Ecto.Changeset, only: [put_change: 3]
+  import Ecto.Query
 
   alias SukhiFedi.{Accounts, Repo, RemoteRetention, Visibility}
   alias SukhiFedi.Addons.Moderation
   alias SukhiFedi.AP.{Emojis, MediaIngest}
   alias SukhiFedi.AP.Instructions.Extract
-  alias SukhiFedi.Cache.Ets
   alias SukhiFedi.Federation.FedifyClient
   alias SukhiFedi.Schema.Account
   alias SukhiFedi.Views.Note
@@ -38,8 +37,9 @@ defmodule SukhiFedi.Federation.NoteRefill do
   # shells filled in the background for one page (a thread, a page of notifications)
   @later_cap 20
 
-  @activity_types ~w(Create Update Delete Announce Like EmojiReact Undo Follow
-                     Accept Reject Add Remove Move Block Flag Join Leave)
+  # What `Instructions.Mirror` takes in as a note. Anything else (a Tombstone, an activity) leaves
+  # the shell as it is.
+  @note_types ~w(Note Article Question)
 
   @doc """
   The note filled from its origin, or the shell as it was (`{:error, reason}`). A note that is
@@ -49,7 +49,7 @@ defmodule SukhiFedi.Federation.NoteRefill do
   def refill(%Note{} = note) do
     cond do
       not RemoteRetention.hollow?(note) -> {:ok, note}
-      not first_try?(note.id) -> {:error, :tried_recently}
+      not claim(note.id) -> {:error, :tried_recently}
       true -> do_refill(note)
     end
   end
@@ -73,31 +73,45 @@ defmodule SukhiFedi.Federation.NoteRefill do
     end
   end
 
-  @doc "Start filling the shells among `notes` in the background; returns at once."
+  @doc """
+  Start filling the shells among `notes` in the background; returns at once. Shells tried in
+  the last ten minutes are passed over before the cap is counted, so a page whose first shells
+  keep failing still gets to the later ones.
+  """
   @spec refill_later([Note.t()]) :: :ok
   def refill_later(notes) when is_list(notes) do
     notes
     |> Enum.filter(&match?(%Note{}, &1))
     |> Enum.filter(&RemoteRetention.hollow?/1)
     |> Enum.uniq_by(& &1.id)
-    |> Enum.take(@later_cap)
-    |> Enum.each(fn note ->
-      Task.Supervisor.start_child(@supervisor, fn -> refill(note) end)
+    |> Enum.reduce_while(0, fn note, started ->
+      cond do
+        started >= @later_cap ->
+          {:halt, started}
+
+        claim(note.id) ->
+          Task.Supervisor.start_child(@supervisor, fn -> do_refill(note) end)
+          {:cont, started + 1}
+
+        true ->
+          {:cont, started}
+      end
     end)
 
     :ok
   end
 
-  # Marks the try before the fetch, so a second reader meanwhile does not fetch too.
-  defp first_try?(id) do
-    case Ets.get(@table, id) do
-      {:ok, _} ->
-        false
+  # One try per shell in `@retry_seconds`. The claim is made before the fetch, in one step, so of
+  # two readers at once only one fetches: `insert_new/2` for a shell not tried yet, and
+  # `select_replace/2` (atomic per row) for one whose last try has run out.
+  defp claim(id) do
+    now = System.system_time(:second)
+    until = now + @retry_seconds
 
-      :miss ->
-        Ets.put(@table, id, true, @retry_seconds)
-        true
-    end
+    :ets.insert_new(@table, {id, true, until}) or
+      :ets.select_replace(@table, [
+        {{id, :"$1", :"$2"}, [{:"=<", :"$2", now}], [{{{:const, id}, :"$1", until}}]}
+      ]) == 1
   end
 
   defp do_refill(%Note{ap_id: uri, domain: domain} = note) when is_binary(uri) do
@@ -126,11 +140,11 @@ defmodule SukhiFedi.Federation.NoteRefill do
 
   defp fetch(uri) do
     case FedifyClient.fetch(uri, Accounts.signing_identity()) do
-      {:ok, %{"document" => %{"type" => type}}} when type in @activity_types ->
-        {:error, {:not_a_note, type}}
-
-      {:ok, %{"document" => doc}} when is_map(doc) ->
+      {:ok, %{"document" => %{"type" => type} = doc}} when type in @note_types ->
         {:ok, doc}
+
+      {:ok, %{"document" => %{"type" => type}}} ->
+        {:error, {:not_a_note, type}}
 
       {:ok, other} ->
         {:error, {:unexpected_fetch_result, other}}
@@ -157,28 +171,48 @@ defmodule SukhiFedi.Federation.NoteRefill do
       else: {:error, :not_visible}
   end
 
+  # Media first, the body after: a failure in between leaves a shell (with its media) that the
+  # next read tries again, never a note marked filled with its media missing. `attach/3` does
+  # nothing when the note names media already.
+  #
+  # The body goes in only while the row is still a shell. An `Update` from the origin that came in
+  # during the fetch fills the shell itself (`Instructions.Mirror`), and a late refill must not
+  # put the older body back over it.
   defp write(%Note{} = note, doc) do
+    MediaIngest.attach(note.id, note.account_id, doc["attachment"])
+
     attrs = %{
       "content" => Extract.content_with_title(doc),
       "title" => Extract.article_title(doc),
       "cw" => Extract.content_warning(doc),
       "sensitive" => doc["sensitive"] == true,
       "emojis" => Emojis.from_tag(doc["tag"]),
-      "mfm" => Extract.extract_mfm(doc)
+      "mfm" => Extract.extract_mfm(doc),
+      # what the origin says now: a post that went from public to unlisted stays off public lists
+      "visibility" => Extract.visibility_from(doc)
     }
 
-    note
-    |> Note.changeset(attrs, allow_blank_content: true)
-    |> put_change(:hollowed_at, nil)
-    |> put_change(:refilled_at, DateTime.utc_now() |> DateTime.truncate(:second))
-    |> Repo.update()
-    |> case do
-      {:ok, %Note{} = filled} ->
-        MediaIngest.attach(filled.id, filled.account_id, doc["attachment"])
-        {:ok, Repo.get(Note, filled.id) || filled}
+    case Note.changeset(note, attrs, allow_blank_content: true) do
+      %Ecto.Changeset{valid?: true, changes: changes} ->
+        now = DateTime.utc_now() |> DateTime.truncate(:second)
+        set = changes |> Map.merge(%{hollowed_at: nil, refilled_at: now}) |> Map.to_list()
 
-      {:error, _} = err ->
-        err
+        {filled, _} =
+          Repo.update_all(
+            from(n in Note, where: n.id == ^note.id and not is_nil(n.hollowed_at)),
+            set: set
+          )
+
+        current = Repo.get(Note, note.id)
+
+        cond do
+          filled == 1 -> {:ok, current}
+          RemoteRetention.hollow?(current) -> {:error, :refill_failed}
+          true -> {:ok, current}
+        end
+
+      %Ecto.Changeset{} = invalid ->
+        {:error, invalid}
     end
   end
 

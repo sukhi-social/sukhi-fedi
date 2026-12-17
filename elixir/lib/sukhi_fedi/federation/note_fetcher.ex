@@ -39,9 +39,12 @@ defmodule SukhiFedi.Federation.NoteFetcher do
 
     case Repo.get_by(Note, ap_id: uri) do
       %Note{} = n ->
-        # Someone points at a shell again (a boost, a reply, a quote): fill it for later.
-        NoteRefill.refill_later([n])
-        admit({:ok, n}, allowed)
+        with {:ok, n} <- admit({:ok, n}, allowed) do
+          # Someone points at a shell again (a boost, a reply, a quote): fill it for later. Only
+          # a note this caller may take; a refused one is left as it is.
+          NoteRefill.refill_later([n])
+          {:ok, n}
+        end
 
       nil ->
         with {:ok, note_json} <- fetch_object(uri),
