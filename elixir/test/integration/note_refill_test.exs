@@ -1,0 +1,242 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+defmodule SukhiFedi.Integration.NoteRefillTest do
+  @moduledoc """
+  A shell (`SukhiFedi.RemoteRetention`) is filled again from its origin when someone opens it,
+  into the same id, and only with what the origin serves as the same public note.
+  """
+
+  use SukhiFedi.IntegrationCase, async: false
+
+  @moduletag :integration
+
+  import Ecto.Query
+  import Plug.Conn
+
+  alias SukhiFedi.Federation.NoteRefill
+  alias SukhiFedi.Maintenance.HollowRemote
+  alias SukhiFedi.Notes
+  alias SukhiFedi.Schema.Account
+  alias SukhiFedi.Views.{Ids, Note}
+
+  @settings %{"after_days" => 90, "per_night" => 5000, "minutes" => 10}
+
+  setup %{mock_remote_url: base} do
+    Application.put_env(:sukhi_shared, :disable_url_guard, true)
+    on_exit(fn -> Application.delete_env(:sukhi_shared, :disable_url_guard) end)
+
+    author =
+      insert_account!(%Account{
+        username: "refill_author",
+        display_name: "refill_author",
+        summary: "",
+        domain: URI.parse(base).host,
+        actor_uri: base <> "/users/refill_author",
+        inbox_url: base <> "/users/refill_author/inbox"
+      })
+
+    %{author: author}
+  end
+
+  describe "refill/1" do
+    test "the origin's public note comes back into the same id", %{
+      mock_remote: bypass,
+      mock_remote_url: base,
+      author: author
+    } do
+      shell = shell!(author, base <> "/notes/1")
+      serve(bypass, "/notes/1", public_note(base <> "/notes/1", author.actor_uri, "<p>back again</p>"))
+
+      assert {:ok, %Note{} = filled} = NoteRefill.refill(shell)
+      assert filled.id == shell.id
+      assert filled.content =~ "back again"
+      assert filled.hollowed_at == nil
+      assert %DateTime{} = filled.refilled_at
+      assert filled.registered_at == shell.registered_at
+    end
+
+    test "a note served under another author stays a shell", %{
+      mock_remote: bypass,
+      mock_remote_url: base,
+      author: author
+    } do
+      shell = shell!(author, base <> "/notes/2")
+      serve(bypass, "/notes/2", public_note(base <> "/notes/2", base <> "/users/someone_else", "<p>not theirs</p>"))
+
+      assert {:error, :not_the_same_note} = NoteRefill.refill(shell)
+      assert %Note{content: "", hollowed_at: %DateTime{}} = Repo.get(Note, shell.id)
+    end
+
+    test "a document with another id stays out", %{
+      mock_remote: bypass,
+      mock_remote_url: base,
+      author: author
+    } do
+      shell = shell!(author, base <> "/notes/3")
+      serve(bypass, "/notes/3", public_note(base <> "/notes/elsewhere", author.actor_uri, "<p>moved</p>"))
+
+      assert {:error, :not_the_same_note} = NoteRefill.refill(shell)
+      assert %Note{hollowed_at: %DateTime{}} = Repo.get(Note, shell.id)
+    end
+
+    test "a note now for followers only stays a shell", %{
+      mock_remote: bypass,
+      mock_remote_url: base,
+      author: author
+    } do
+      shell = shell!(author, base <> "/notes/4")
+
+      serve(bypass, "/notes/4", %{
+        "id" => base <> "/notes/4",
+        "type" => "Note",
+        "content" => "<p>for followers</p>",
+        "attributedTo" => author.actor_uri,
+        "to" => [author.actor_uri <> "/followers"]
+      })
+
+      assert {:error, :not_visible} = NoteRefill.refill(shell)
+      assert %Note{content: "", hollowed_at: %DateTime{}} = Repo.get(Note, shell.id)
+    end
+
+    test "a shell is asked for once in a while, however many read it", %{
+      mock_remote: bypass,
+      mock_remote_url: base,
+      author: author
+    } do
+      shell = shell!(author, base <> "/notes/5")
+      asked = :counters.new(1, [])
+
+      Bypass.stub(bypass, "GET", "/notes/5", fn conn ->
+        :counters.add(asked, 1, 1)
+        resp(conn, 404, "")
+      end)
+
+      assert {:error, _} = NoteRefill.refill(shell)
+      first = :counters.get(asked, 1)
+      assert first >= 1
+
+      assert {:error, :tried_recently} = NoteRefill.refill(shell)
+      assert :counters.get(asked, 1) == first
+    end
+
+    test "a note that is not a shell is handed back as it is", %{author: author} do
+      note = insert_note!(%Note{account_id: author.id, content: "whole", visibility: "public"})
+      assert {:ok, ^note} = NoteRefill.refill(note)
+    end
+  end
+
+  test "opening a shell shows the filled note", %{
+    mock_remote: bypass,
+    mock_remote_url: base,
+    author: author
+  } do
+    shell = shell!(author, base <> "/notes/6")
+    serve(bypass, "/notes/6", public_note(base <> "/notes/6", author.actor_uri, "<p>opened</p>"))
+
+    assert {:ok, %Note{} = note} = Notes.get_note(shell.id, nil)
+    assert note.content =~ "opened"
+    assert note.hollowed_at == nil
+  end
+
+  describe "timelines" do
+    test "skip a shell and show a filled note" do
+      remote =
+        insert_account!(%Account{
+          username: "tl_shell_author",
+          display_name: "tl_shell_author",
+          summary: "",
+          domain: "remote.example"
+        })
+
+      whole = remote_note!(remote, "tl-whole")
+      shell = remote_note!(remote, "tl-shell")
+      hollow!(shell.id)
+
+      ids = [local: false, limit: 50] |> SukhiFedi.Views.Timelines.public() |> Enum.map(& &1.id)
+
+      assert whole.id in ids
+      refute shell.id in ids
+    end
+  end
+
+  describe "the nightly care after a refill" do
+    test "counts the note's age from the refill" do
+      remote =
+        insert_account!(%Account{
+          username: "refilled_author",
+          display_name: "refilled_author",
+          summary: "",
+          domain: "remote.example"
+        })
+
+      note =
+        insert_note!(%Note{
+          id: Ids.id_at(days_ago(120)),
+          account_id: remote.id,
+          content: "filled again",
+          visibility: "public",
+          ap_id: "https://remote.example/notes/refilled"
+        })
+
+      refilled_at = days_ago(10) |> DateTime.truncate(:second)
+
+      Repo.update_all(from(n in Note, where: n.id == ^note.id), set: [refilled_at: refilled_at])
+
+      assert %{hollowable: 0} = HollowRemote.run(:dry_run, settings: @settings)
+
+      later = DateTime.add(DateTime.utc_now(), 100 * 86_400, :second)
+      assert %{hollowable: 1} = HollowRemote.run(:dry_run, settings: @settings, now: later)
+    end
+  end
+
+  # A shell as the nightly care leaves it: the body out, `hollowed_at` set.
+  defp shell!(%Account{id: account_id}, ap_id) do
+    note =
+      insert_note!(%Note{
+        id: Ids.id_at(days_ago(120)),
+        account_id: account_id,
+        content: "the old body",
+        visibility: "public",
+        ap_id: ap_id
+      })
+
+    hollow!(note.id)
+    Repo.get!(Note, note.id)
+  end
+
+  defp hollow!(id) do
+    now = DateTime.utc_now() |> DateTime.truncate(:second)
+
+    Repo.update_all(from(n in Note, where: n.id == ^id),
+      set: [content: "", emojis: [], tags: [], media_ids: [], hollowed_at: now]
+    )
+  end
+
+  defp remote_note!(%Account{id: account_id}, slug) do
+    insert_note!(%Note{
+      account_id: account_id,
+      content: "remote body",
+      visibility: "public",
+      ap_id: "https://remote.example/notes/#{slug}"
+    })
+  end
+
+  defp public_note(id, author, content) do
+    %{
+      "id" => id,
+      "type" => "Note",
+      "content" => content,
+      "attributedTo" => author,
+      "to" => ["https://www.w3.org/ns/activitystreams#Public"]
+    }
+  end
+
+  defp serve(bypass, path, document) do
+    Bypass.stub(bypass, "GET", path, fn conn ->
+      conn
+      |> put_resp_content_type("application/activity+json")
+      |> resp(200, JSON.encode!(document))
+    end)
+  end
+
+  defp days_ago(days), do: DateTime.add(DateTime.utc_now(), -days * 86_400, :second)
+end

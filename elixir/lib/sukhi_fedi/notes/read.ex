@@ -11,10 +11,14 @@ defmodule SukhiFedi.Notes.Read do
   import Ecto.Query
 
   alias SukhiFedi.Accounts
+  alias SukhiFedi.Federation.NoteRefill
   alias SukhiFedi.Notes.{Ids, Parts}
   alias SukhiFedi.Repo
   alias SukhiFedi.Schema.Account
   alias SukhiFedi.Views.{ConversationParticipant, Follow, Note, Poll}
+
+  # How long opening a shell waits for its origin; the API's call to the gateway gives up at 5 s.
+  @refill_wait_ms 2_500
 
   @doc """
   Load a single note by id with the assocs Mastodon Status JSON
@@ -40,7 +44,11 @@ defmodule SukhiFedi.Notes.Read do
 
           note ->
             if visible_to?(note, viewer_id) do
-              {:ok, note |> Parts.load([:account, :media, :poll, :reactions]) |> with_refs(viewer_id)}
+              {:ok,
+               note
+               |> NoteRefill.refill_within(@refill_wait_ms)
+               |> Parts.load([:account, :media, :poll, :reactions])
+               |> with_refs(viewer_id)}
             else
               {:error, :not_found}
             end

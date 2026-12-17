@@ -278,6 +278,14 @@ defmodule SukhiApi.Views.MastodonStatus do
   defp mastodon_visibility(v) when v in ["public", "unlisted", "private", "direct"], do: v
   defp mastodon_visibility(_), do: "public"
 
+  # A shell: an old remote note whose body this server let go (SukhiFedi.RemoteRetention). Opening
+  # it fills it again from the origin; until that works, the post reads as a link to where it
+  # lives.
+  defp render_content(%{hollowed_at: %DateTime{}, ap_id: "http" <> _ = uri}) do
+    href = escape_html(uri)
+    ~s(<p><a href="#{href}" rel="nofollow noopener" target="_blank">#{href}</a></p>)
+  end
+
   defp render_content(note) do
     # A local note carries its rendered form (Markdown, line breaks and all);
     # a remote one carries the HTML its server sent. Either way `content_html`
@@ -295,6 +303,15 @@ defmodule SukhiApi.Views.MastodonStatus do
     html = if has_quote_card?(note), do: strip_quote_reference(html), else: html
 
     localize_hashtags(html)
+  end
+
+  defp escape_html(text) do
+    text
+    |> String.replace("&", "&amp;")
+    |> String.replace("<", "&lt;")
+    |> String.replace(">", "&gt;")
+    |> String.replace("\"", "&quot;")
+    |> String.replace("'", "&#39;")
   end
 
   # Remote posts carry hashtag links that point back at the origin server

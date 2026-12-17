@@ -68,6 +68,9 @@ defmodule SukhiFedi.Views.Note do
     # When the nightly care took a remote note's body out and kept its shell (the id, `ap_id`,
     # author, times and links). Ask `RemoteRetention.hollow?/1`, not this field.
     field :hollowed_at, :utc_datetime, source: :"note/hollowed-at"
+    # When `Federation.NoteRefill` filled a shell from its origin again. The nightly care counts a
+    # refilled note's age from here, not from `registered_at`.
+    field :refilled_at, :utc_datetime, source: :"note/refilled-at"
 
     field :account, :any, virtual: true
     field :media, {:array, :any}, virtual: true, default: []

@@ -7,13 +7,13 @@ defmodule SukhiFedi.RemoteRetention do
   A remote note is a copy of something another server keeps, and a public one can be fetched
   again. When it is old, the nightly care takes its body out and keeps a **shell**: the id,
   `ap_id`, author, times, visibility and the links (reply, conversation, quote). Bookmarks,
-  notifications, reactions and replies keep pointing at the same id, so nothing breaks. Fetching
-  a shell again into the same id is the read side's part and has not landed yet: until it does,
-  a shell reads as a note with no body, and nothing here brings the body back.
+  notifications, reactions and replies keep pointing at the same id, so nothing breaks. When
+  someone opens a shell, `Federation.NoteRefill` fetches it again into the same id; timelines
+  skip shells, and a shell that cannot be filled reads as a link to its origin.
 
   A note may be hollowed when it is remote, public or unlisted (followers-only and direct notes
-  cannot be fetched back), stored here longer ago than `after_days`, not hollow already, and not
-  held. Held: an open report names it or its author, or a `retention_holds` row does
+  cannot be fetched back), stored here longer ago than `after_days` (or, once refilled, refilled
+  longer ago than that), not hollow already, and not held. Held: an open report names it or its author, or a `retention_holds` row does
   (a preservation request, a dispute).
 
   Settings come from the instance config, `maintenance.hollow_remote_notes`
@@ -72,7 +72,10 @@ defmodule SukhiFedi.RemoteRetention do
     }
   end
 
-  @doc "The notes that may be hollowed: old enough, public or unlisted, remote, not held."
+  @doc """
+  The notes that may be hollowed: old enough, public or unlisted, remote, not held. A refilled
+  note is old enough once its refill is (someone opened it, so it may be read again).
+  """
   @spec hollowable(DateTime.t(), held()) :: Ecto.Query.t()
   def hollowable(%DateTime{} = cutoff, %{note_ids: note_ids, account_ids: account_ids}) do
     Note
@@ -80,6 +83,7 @@ defmodule SukhiFedi.RemoteRetention do
     |> where([n], n.visibility in ^Visibility.public_only())
     |> where([n], n.registered_at < ^cutoff)
     |> where([n], is_nil(n.hollowed_at))
+    |> where([n], is_nil(n.refilled_at) or n.refilled_at < ^cutoff)
     |> without(:id, note_ids)
     |> without(:account_id, account_ids)
   end

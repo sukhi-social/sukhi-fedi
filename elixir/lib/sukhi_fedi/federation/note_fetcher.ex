@@ -21,7 +21,7 @@ defmodule SukhiFedi.Federation.NoteFetcher do
   alias SukhiFedi.{Polls, Repo}
   alias SukhiFedi.Schema.Account
   alias SukhiFedi.Views.Note
-  alias SukhiFedi.Federation.{ActorFetcher, FedifyClient, RemoteAccounts}
+  alias SukhiFedi.Federation.{ActorFetcher, FedifyClient, NoteRefill, RemoteAccounts}
 
   @doc """
   The note at `uri`, from the mirror or fetched from its origin.
@@ -39,6 +39,8 @@ defmodule SukhiFedi.Federation.NoteFetcher do
 
     case Repo.get_by(Note, ap_id: uri) do
       %Note{} = n ->
+        # Someone points at a shell again (a boost, a reply, a quote): fill it for later.
+        NoteRefill.refill_later([n])
         admit({:ok, n}, allowed)
 
       nil ->

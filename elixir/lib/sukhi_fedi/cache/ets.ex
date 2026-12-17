@@ -29,7 +29,9 @@ defmodule SukhiFedi.Cache.Ets do
     :admission_bg,
     :admission_flight,
     # `{pid}` per translation running on the hosted translator (Translate.Gate)
-    :translate_flight
+    :translate_flight,
+    # Federation.NoteRefill: shell ids tried in the last ten minutes
+    :note_refill
   ]
   @sweep_interval_ms 60_000
 
