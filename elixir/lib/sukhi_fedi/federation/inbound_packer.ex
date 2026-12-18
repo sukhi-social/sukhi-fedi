@@ -26,6 +26,9 @@ defmodule SukhiFedi.Federation.InboundPacker do
 
   @pack_bytes 16 * 1024 * 1024
   @batch 5_000
+  # A run reads at most this many bytes of staged bodies at a time (the first
+  # row always comes, whatever its size), so the memory it holds is bounded.
+  @batch_bytes 32 * 1024 * 1024
   @default_min_age 60
 
   @impl Oban.Worker
@@ -43,8 +46,9 @@ defmodule SukhiFedi.Federation.InboundPacker do
         :ok
 
       rows ->
+        # Packed rows leave staging, so the next read is the next batch.
         case rows |> chunks() |> Enum.reduce_while(:ok, &pack_one/2) do
-          :ok when length(rows) == @batch -> run(min_age)
+          :ok -> run(min_age)
           result -> result
         end
     end
@@ -105,12 +109,16 @@ defmodule SukhiFedi.Federation.InboundPacker do
       QueueRepo.query!(
         """
         SELECT sha, received_at, body, actor, activity_type, activity_id, inbox, http_date, digest
-        FROM inbound_staging
-        WHERE staged_at <= now() - make_interval(secs => $1)
+        FROM (
+          SELECT *, sum(octet_length(body)) OVER (ORDER BY received_at, sha) AS running
+          FROM inbound_staging
+          WHERE staged_at <= now() - make_interval(secs => $1)
+        ) s
+        WHERE running - octet_length(body) < $3
         ORDER BY received_at, sha
         LIMIT $2
         """,
-        [min_age * 1.0, @batch]
+        [min_age * 1.0, @batch, @batch_bytes]
       )
 
     Enum.map(rows, fn [sha, at, body, actor, type, id, inbox, date, digest] ->

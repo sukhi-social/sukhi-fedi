@@ -173,17 +173,55 @@ defmodule SukhiFedi.Maintenance.RebuildFromArchive do
   # scoping to the same actor is both correct and far cheaper than
   # downloading every Delete in the archive.
   defp deleted_ap_ids_for(actor_id) do
-    from(e in InboundEvent,
-      where: e.activity_type == "Delete" and e.actor_id == ^actor_id
-    )
-    |> Repo.all()
-    |> Enum.flat_map(fn ev ->
-      case fetch_activity(ev) do
-        {:ok, %{"object" => obj}} -> List.wrap(object_ap_id(obj))
+    indexed =
+      from(e in InboundEvent,
+        where: e.activity_type == "Delete" and e.actor_id == ^actor_id
+      )
+      |> Repo.all()
+      |> Enum.flat_map(fn ev ->
+        case fetch_activity(ev) do
+          {:ok, %{"object" => obj}} -> List.wrap(object_ap_id(obj))
+          _ -> []
+        end
+      end)
+
+    # A Delete still waiting to be packed is as good as an indexed one.
+    staged =
+      for {actor_uri, target} <- staged_delete_targets(),
+          match?(%{id: ^actor_id}, SukhiFedi.Accounts.by_actor_uri(actor_uri)),
+          do: target
+
+    MapSet.new(indexed ++ staged)
+  end
+
+  @doc """
+  `{actor_uri, target ap_id}` of the `Delete`s that are staged and not yet in
+  `inbound_events` (`SukhiFedi.Federation.InboundPacker` indexes them within
+  minutes). A rebuild reads them too, or a note deleted a minute ago would
+  come back. Exposed for testing.
+  """
+  @spec staged_delete_targets() :: [{String.t() | nil, String.t()}]
+  def staged_delete_targets do
+    %{rows: rows} =
+      SukhiFedi.QueueRepo.query!(
+        "SELECT actor, body FROM inbound_staging WHERE activity_type = 'Delete'"
+      )
+
+    Enum.flat_map(rows, fn [actor, frame] ->
+      with {:ok, json} <- decode_frame(frame),
+           %{"object" => obj} <- json,
+           target when is_binary(target) <- object_ap_id(obj) do
+        [{actor, target}]
+      else
         _ -> []
       end
     end)
-    |> MapSet.new()
+  end
+
+  defp decode_frame(frame) do
+    frame |> :zstd.decompress() |> IO.iodata_to_binary() |> JSON.decode()
+  rescue
+    _ -> :error
   end
 
   @doc """
@@ -305,15 +343,17 @@ defmodule SukhiFedi.Maintenance.RebuildFromArchive do
   # ap_ids the archive says were deleted — download each `Delete` and read
   # its target. These must never be recreated.
   defp deleted_ap_ids do
-    from(e in InboundEvent, where: e.activity_type == "Delete")
-    |> Repo.all()
-    |> Enum.flat_map(fn ev ->
-      case fetch_activity(ev) do
-        {:ok, %{"object" => obj}} -> List.wrap(object_ap_id(obj))
-        _ -> []
-      end
-    end)
-    |> MapSet.new()
+    indexed =
+      from(e in InboundEvent, where: e.activity_type == "Delete")
+      |> Repo.all()
+      |> Enum.flat_map(fn ev ->
+        case fetch_activity(ev) do
+          {:ok, %{"object" => obj}} -> List.wrap(object_ap_id(obj))
+          _ -> []
+        end
+      end)
+
+    MapSet.new(indexed ++ Enum.map(staged_delete_targets(), &elem(&1, 1)))
   end
 
   defp object_ap_id(id) when is_binary(id), do: id

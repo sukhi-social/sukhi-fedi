@@ -71,6 +71,19 @@ defmodule SukhiFedi.Integration.InboundArchiveTest do
       assert compressed |> :zstd.decompress() |> IO.iodata_to_binary() == body
     end
 
+    test "a Delete is seen by a rebuild while it is still staged", %{bob: _bob} do
+      body =
+        ~s({"type":"Delete","actor":"https://social.example/users/bob","id":"https://social.example/act/del1","object":"https://social.example/notes/gone"})
+
+      assert {:ok, _} = InboundArchive.enqueue(body, JSON.decode!(body), %{}, "shared")
+
+      assert {"https://social.example/users/bob", "https://social.example/notes/gone"} in SukhiFedi.Maintenance.RebuildFromArchive.staged_delete_targets()
+
+      # Packed, it leaves staging and is in the index instead.
+      assert :ok = pack_now()
+      refute Enum.any?(SukhiFedi.Maintenance.RebuildFromArchive.staged_delete_targets(), &(elem(&1, 1) == "https://social.example/notes/gone"))
+    end
+
     test "is idempotent — a re-sent activity does not duplicate the index row", %{carol: _carol} do
       body =
         ~s({"type":"Like","actor":"https://social.example/users/carol","id":"https://social.example/like/9"})
