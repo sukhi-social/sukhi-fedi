@@ -765,13 +765,18 @@ defmodule SukhiFedi.Legacy.Import do
             id: id(ctx, "preview_cards", c["id"]),
             note_id: note,
             account_id: owner,
-            kind: c["type"] || "link"
+            kind: card_kind(c["type"])
           })
 
         {:ok, record(Views.PreviewCard, attrs)}
       end
     end)
   end
+
+  # The old version kept the page's og:type or oEmbed type as it was ("website", "article", ...);
+  # the store takes four kinds. What is not one of them is a plain link.
+  defp card_kind(type) when type in ["link", "photo", "video", "rich"], do: type
+  defp card_kind(_), do: "link"
 
   # A boost, a reaction or a follow of a local account had no stored address: the old version
   # made it from the row's id. It is kept, so the old address is still known.

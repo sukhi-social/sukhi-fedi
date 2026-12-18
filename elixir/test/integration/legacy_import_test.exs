@@ -87,7 +87,7 @@ defmodule SukhiFedi.Integration.LegacyImportTest do
       line("polls", id: 3, note_id: 1000, multiple: false, voters_count: 0, created_at: @t0 + @s),
       line("poll_options", id: 4, poll_id: 3, title: "x", position: 0, votes_count: 0),
       line("poll_options", id: 5, poll_id: 3, title: "y", position: 1, votes_count: 0),
-      line("preview_cards", id: 2, note_id: 1001, url: "https://x", type: "link", created_at: @t0),
+      line("preview_cards", id: 2, note_id: 1001, url: "https://x", type: "website", created_at: @t0),
       line("boosts", id: 11, account_id: 1, note_id: 1001, created_at: @t0 + 5 * @s),
       line("reactions", id: 12, account_id: 2, note_id: 1000, emoji: "👍", created_at: @t0),
       line("follows", id: 13, follower_uri: bob, followee_id: 1, state: "accepted",
@@ -240,6 +240,8 @@ defmodule SukhiFedi.Integration.LegacyImportTest do
     assert new_id(:note, 1006) == new_id(:note, 1001)
     assert new_id(:status, 26) == boost.id
     assert Repo.one!(Views.PreviewCard).note_id == new_id(:note, 1001)
+    # a kind the store does not know ("website" in the old rows) is a link
+    assert Repo.one!(Views.PreviewCard).kind == "link"
 
     # Signing in carries over.
     assert AccountRepo.one!(Session).account_id == alice
