@@ -137,6 +137,37 @@ defmodule SukhiFedi.Integration.LegacyImportTest do
 
   defp new_id(kind, old), do: SukhiFedi.Views.Ids.to_uuid(to_string(old), kind)
 
+  test "a remote copy of a local account, at its own address, is merged into the local one",
+       %{tmp_dir: dir} do
+    uri = SukhiFedi.AP.ActorJson.actor_uri("alice")
+    path = Path.join(dir, "rows.edn")
+
+    lines = [
+      # the copy is the older row: the local account still stays
+      line("accounts",
+        id: 9,
+        username: "alice",
+        domain: SukhiFedi.Config.domain!(),
+        actor_uri: uri,
+        created_at: @t0
+      ),
+      line("accounts", id: 1, username: "alice", created_at: @t0 + @s)
+    ]
+
+    File.write!(path, Enum.join(lines, "\n") <> "\n")
+
+    report = Legacy.Import.run(path)
+
+    assert report["accounts"] == %{{:left, :merged} => 1, read: 2, written: 1}
+    assert [%{domain: nil, id: id}] = AccountRepo.all(Account)
+
+    assert %{rows: [[2]]} =
+             AccountRepo.query!(
+               "SELECT count(*) FROM legacy_ids WHERE kind = 'accounts' AND id = $1",
+               [Ecto.UUID.dump!(id)]
+             )
+  end
+
   test "the old rows land as records and rows with new ids, and old numbers still open them",
        %{tmp_dir: dir} do
     report = Legacy.Import.run(rows(dir))
