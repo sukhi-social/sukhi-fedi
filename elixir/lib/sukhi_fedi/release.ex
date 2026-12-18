@@ -165,12 +165,12 @@ defmodule SukhiFedi.Release do
 
   # Inside the live app (web request or rpc) the stores are up. A one-shot
   # `eval` starts both for the length of the call.
-  defp with_stores(fun) do
+  defp with_stores(fun, store_opts \\ []) do
     if Process.whereis(SukhiFedi.Repo) do
       fun.()
     else
       {:ok, result, _apps} =
-        Ecto.Migrator.with_repo(SukhiFedi.AccountRepo, fn _repo -> with_store(fun) end)
+        Ecto.Migrator.with_repo(SukhiFedi.AccountRepo, fn _repo -> with_store(fun, store_opts) end)
 
       result
     end
@@ -181,8 +181,8 @@ defmodule SukhiFedi.Release do
   # files, which after a large write (the legacy import) takes longer.
   @store_close_timeout :timer.minutes(5)
 
-  defp with_store(fun) do
-    {:ok, _pid} = SukhiFedi.Repo.start_link(pool_size: 2)
+  defp with_store(fun, store_opts) do
+    {:ok, _pid} = SukhiFedi.Repo.start_link([pool_size: 2] ++ store_opts)
 
     try do
       fun.()
@@ -285,7 +285,13 @@ defmodule SukhiFedi.Release do
   """
   def import_legacy(rows_path) when is_binary(rows_path) do
     load_app()
-    report = with_stores(fn -> SukhiFedi.Legacy.Import.run(rows_path) end)
+    # precheck_unique: false: the import does not ask the index, for each record, whether its
+    # unique values are taken (about 40% of its time). The rows come from PostgreSQL, which
+    # held the same unique rules, the import merges the duplicates it knows, and hosigraph's
+    # own unique rule refuses a value that is taken (ecto_hosi's `precheck_unique` doc), so a
+    # duplicate stops the import instead of going in.
+    report =
+      with_stores(fn -> SukhiFedi.Legacy.Import.run(rows_path) end, precheck_unique: false)
 
     for {table, counts} <- Enum.sort(report),
         do: IO.puts("#{table}: #{inspect(counts)}")
