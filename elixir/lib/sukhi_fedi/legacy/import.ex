@@ -128,7 +128,7 @@ defmodule SukhiFedi.Legacy.Import do
     ctx = Map.merge(tables, %{path: rows_path, rows: rows, same: %{}, replaced: %{}})
     ctx = Map.merge(ctx, %{report: %{}, stored: MapSet.new()})
 
-    ctx = ctx |> merge() |> merge_notes()
+    ctx = ctx |> merge() |> merge_names() |> merge_notes()
     :ok = ids(ctx)
     ctx = Map.put(ctx, :domain, SukhiFedi.Config.domain!())
 
@@ -185,7 +185,9 @@ defmodule SukhiFedi.Legacy.Import do
   ## Rows the old store kept twice
 
   # The old store had no unique keys, so a remote account or a note fetched twice is there twice.
-  # Each such group becomes its oldest row, and the others' old ids name that row.
+  # Each such group becomes its oldest row, and the others' old ids name that row. A server that
+  # fetched its own account kept it a second time as a remote one, at the same address: that copy
+  # is merged into the local account, which stays whatever their ages.
   defp merge(ctx) do
     Enum.reduce(~w(accounts custom_emojis), ctx, fn table, ctx ->
       list = ctx.rows[table] || []
@@ -198,7 +200,9 @@ defmodule SukhiFedi.Legacy.Import do
             {group ++ keep, same}
 
           {_, group}, {keep, same} ->
-            [first | rest] = Enum.sort_by(group, &{&1["created_at"] || &1["inserted_at"], &1["id"]})
+            [first | rest] =
+              Enum.sort_by(group, &{remote_account?(table, &1), &1["created_at"] || &1["inserted_at"], &1["id"]})
+
             {[first | keep], Enum.reduce(rest, same, &Map.put(&2, {table, &1["id"]}, first["id"]))}
         end)
 
@@ -215,9 +219,57 @@ defmodule SukhiFedi.Legacy.Import do
     end)
   end
 
-  defp same_key("accounts", %{"domain" => d} = a) when is_binary(d), do: a["actor_uri"]
+  defp same_key("accounts", %{"domain" => d} = a) when is_binary(d) do
+    if a["actor_uri"] == SukhiFedi.AP.ActorJson.actor_uri(a["username"]),
+      do: {:local, String.downcase(a["username"])},
+      else: a["actor_uri"]
+  end
+
   defp same_key("accounts", a), do: {:local, String.downcase(a["username"])}
   defp same_key("custom_emojis", e), do: {e["shortcode"], e["domain"]}
+
+  defp remote_account?("accounts", a), do: is_binary(a["domain"])
+  defp remote_account?(_table, _row), do: false
+
+  # Another server's name can be held by one account only. Two addresses under one name (the
+  # server was set up again, or changed how it writes addresses) become the one fetched last;
+  # the others' old ids and addresses name it.
+  defp merge_names(ctx) do
+    list = ctx.rows["accounts"] || []
+
+    gone =
+      list
+      |> Enum.filter(&remote_account?("accounts", &1))
+      |> Enum.group_by(&{&1["username"], &1["domain"]})
+      |> Enum.flat_map(fn {_, group} ->
+        [keep | rest] = Enum.sort_by(group, &{&1["last_fetched_at"] || &1["created_at"], &1["id"]}, :desc)
+        Enum.map(rest, &{&1, keep["id"]})
+      end)
+
+    case gone do
+      [] ->
+        ctx
+
+      _ ->
+        into = Map.new(gone, fn {a, keep} -> {a["id"], keep} end)
+
+        # rows merged into one that goes now follow it
+        same =
+          Map.new(ctx.same, fn
+            {{"accounts", old}, to} -> {{"accounts", old}, Map.get(into, to, to)}
+            other -> other
+          end)
+
+        same = Enum.reduce(into, same, fn {old, to}, acc -> Map.put(acc, {"accounts", old}, to) end)
+        kept = Enum.reject(list, &is_map_key(into, &1["id"]))
+        aliases = Enum.map(gone, fn {a, keep} -> {a["actor_uri"], keep} end)
+
+        %{ctx | rows: Map.put(ctx.rows, "accounts", kept), same: same}
+        |> Map.put(:aliases, aliases)
+        |> count("accounts", :read, length(gone))
+        |> count("accounts", {:left, :merged}, length(gone))
+    end
+  end
 
   # The same for notes, without holding them: by address, only the oldest seen so far is kept.
   # A note with no address is never merged.
@@ -313,6 +365,9 @@ defmodule SukhiFedi.Legacy.Import do
   @doc false
   # A UUIDv7 at `micros`, with `old_id` at the head of the random part.
   def uuid(micros, old_id) do
+    # Some servers date posts before 1970, which an id cannot say: its time stops at 1970. The
+    # row keeps its own date.
+    micros = max(micros, 0)
     rand = Bitwise.bsl(rem(old_id, Bitwise.bsl(1, 40)), 34) + :rand.uniform(Bitwise.bsl(1, 34)) - 1
     <<a::12, b::62>> = <<rand::74>>
     {:ok, uuid} = Ecto.UUID.load(<<div(micros, 1000)::48, 7::4, a::12, 2::2, b::62>>)
@@ -499,10 +554,17 @@ defmodule SukhiFedi.Legacy.Import do
     ctx
     |> count("accounts", :written, length(rows))
     |> store("actors", names)
-    |> Map.put(:actor_by_uri, Map.new(rows, &{actor_uri(&1), &1.id}))
+    |> Map.put(:actor_by_uri, actors_by_uri(ctx, rows))
     |> Map.put(:local, MapSet.new(for a <- rows, is_nil(a[:domain]), do: a.id))
     |> Map.put(:username, Map.new(rows, &{&1.id, &1.username}))
     |> Map.put(:closed, for(a <- rows, a[:deleted_at], do: a.id))
+  end
+
+  # A follow or a request knows the other side by its address, a merged one's included.
+  defp actors_by_uri(ctx, rows) do
+    aliases = Map.get(ctx, :aliases, [])
+    Map.new(Enum.map(aliases, fn {uri, old} -> {uri, id(ctx, "accounts", old)} end) ++
+              Enum.map(rows, &{actor_uri(&1), &1.id}))
   end
 
   # As `SukhiFedi.Names` makes it: an account of this server by its name, any other by its URI.
@@ -703,13 +765,18 @@ defmodule SukhiFedi.Legacy.Import do
             id: id(ctx, "preview_cards", c["id"]),
             note_id: note,
             account_id: owner,
-            kind: c["type"] || "link"
+            kind: card_kind(c["type"])
           })
 
         {:ok, record(Views.PreviewCard, attrs)}
       end
     end)
   end
+
+  # The old version kept the page's og:type or oEmbed type as it was ("website", "article", ...);
+  # the store takes four kinds. What is not one of them is a plain link.
+  defp card_kind(type) when type in ["link", "photo", "video", "rich"], do: type
+  defp card_kind(_), do: "link"
 
   # A boost, a reaction or a follow of a local account had no stored address: the old version
   # made it from the row's id. It is kept, so the old address is still known.
