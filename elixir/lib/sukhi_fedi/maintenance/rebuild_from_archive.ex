@@ -442,8 +442,9 @@ defmodule SukhiFedi.Maintenance.RebuildFromArchive do
   defp download(key) do
     bucket = Application.get_env(:sukhi_fedi, :s3, [])[:inbound_bucket] || "inbound"
 
-    case bucket |> ExAws.S3.get_object(key) |> ExAws.request() do
-      {:ok, %{body: compressed}} ->
+    # A packed record is a byte range of its pack (InboundPack.fetch_frame/2).
+    case SukhiFedi.Federation.InboundPack.fetch_frame(bucket, key) do
+      {:ok, compressed} ->
         # :zstd.decompress/1 raises on bytes that aren't a zstd frame.
         try do
           {:ok, compressed |> :zstd.decompress() |> IO.iodata_to_binary()}

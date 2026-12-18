@@ -52,6 +52,8 @@ config :sukhi_fedi, Oban,
        # Daily read-only archive health check (counts + S3 HEAD of the
        # latest inbound original). Logs a WARNING if the archive drifted.
        {"30 3 * * *", SukhiFedi.Maintenance.ArchiveIntegrity},
+       # Staged inbound originals into packs (InboundPacker).
+       {"*/5 * * * *", SukhiFedi.Federation.InboundPacker},
        # Closing accounts whose one day of grace is up (AccountDeletion).
        {"*/10 * * * *", SukhiFedi.AccountDeletion.Worker},
        # Applications to join that nobody confirmed (JoinApplications).
