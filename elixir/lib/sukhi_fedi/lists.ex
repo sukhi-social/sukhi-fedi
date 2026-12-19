@@ -185,7 +185,9 @@ defmodule SukhiFedi.Lists do
       from n in Note,
         join: la in ListMember,
         on: la.account_id == n.account_id,
-        where: la.list_id == ^lid and n.visibility in ^SukhiFedi.Visibility.not_direct()
+        where: la.list_id == ^lid and n.visibility in ^SukhiFedi.Visibility.not_direct(),
+        # shells (`SukhiFedi.RemoteRetention`) have no body to list, as in `Views.Timelines`
+        where: is_nil(n.hollowed_at)
 
     results =
       base

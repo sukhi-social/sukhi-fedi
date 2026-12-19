@@ -43,6 +43,7 @@ defmodule SukhiFedi.Views.Timelines do
       newest(Note, note_ids, limit, opts, fn ids ->
         Note
         |> where([n], n.id in ^ids)
+        |> skip_shells()
         |> gate(excluded, fn q, m ->
           pattern = Map.fetch!(opts, :reply_here)
           where(q, [n], n.account_id not in ^m or like(n.in_reply_to_ap_id, ^pattern))
@@ -98,6 +99,7 @@ defmodule SukhiFedi.Views.Timelines do
         on: n.id == b.note_id,
         where: b.id in ^ids,
         where: n.visibility in ["public", "unlisted"],
+        where: is_nil(n.hollowed_at),
         order_by: [desc: b.id],
         limit: ^limit,
         select: %{id: b.id, booster_id: b.account_id, published_at: b.published_at, note: n}
@@ -119,6 +121,7 @@ defmodule SukhiFedi.Views.Timelines do
       Note
       |> where([n], n.id in ^ids)
       |> where([n], n.visibility == "public")
+      |> skip_shells()
       |> only_media(opts[:only_media])
       |> hide_sensitive(opts[:hide_sensitive])
       |> page(opts)
@@ -132,6 +135,7 @@ defmodule SukhiFedi.Views.Timelines do
     Note
     |> where([n], n.visibility == "public")
     |> where([n], n.account_id not in ^Map.get(opts, :hidden, []))
+    |> skip_shells()
     |> local_only(Map.get(opts, :local, true))
     |> page(opts)
     |> only_media(opts[:only_media])
@@ -145,6 +149,7 @@ defmodule SukhiFedi.Views.Timelines do
   defp bubble_page(domains, opts) do
     Note
     |> where([n], n.visibility == "public" and n.domain in ^domains)
+    |> skip_shells()
     |> gate(Map.get(opts, :hidden, []), fn q, m -> where(q, [n], n.account_id not in ^m) end)
     |> only_media(opts[:only_media])
     |> hide_sensitive(opts[:hide_sensitive])
@@ -159,6 +164,7 @@ defmodule SukhiFedi.Views.Timelines do
 
     Note
     |> where([n], ^name in n.tags and n.visibility == "public")
+    |> skip_shells()
     |> local_only(Map.get(opts, :local, true))
     |> only_media(opts[:only_media])
     |> hide_sensitive(opts[:hide_sensitive])
@@ -182,6 +188,9 @@ defmodule SukhiFedi.Views.Timelines do
       opts -> page.(opts)
     end
   end
+
+  # A shell (`SukhiFedi.RemoteRetention`) has no body to show in a list; opening one fills it.
+  defp skip_shells(query), do: where(query, [n], is_nil(n.hollowed_at))
 
   # sukhi's `EXISTS (SELECT 1 FROM note_media ..)`: the note has an attachment
   defp only_media(query, true), do: where(query, [n], not is_nil(n.media_ids))

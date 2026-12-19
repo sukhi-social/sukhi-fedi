@@ -61,6 +61,8 @@ defmodule SukhiFedi.Application do
         # when :pull_federation tick_ms is nil, as in the test env).
         {SukhiShared.PullStats, repo: SukhiFedi.AccountRepo},
         {Task.Supervisor, name: SukhiFedi.PullFederation.TaskSup},
+        # Federation.NoteRefill: shells fetched again from their origin
+        {Task.Supervisor, name: SukhiFedi.Federation.RefillSup},
         SukhiFedi.PullFederation.Puller,
         # Holds the latest L4 telemetry snapshot the WebTransport edge relay
         # (wt-relay, x64) publishes over NATS, for the /admin/system page. After

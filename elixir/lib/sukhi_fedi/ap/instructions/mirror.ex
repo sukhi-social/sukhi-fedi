@@ -182,24 +182,102 @@ defmodule SukhiFedi.AP.Instructions.Mirror do
     with ap_id when is_binary(ap_id) <- Extract.extract_object_id(object),
          true <- Extract.same_host?(ap_id, actor_uri),
          %Note{} = note <- Repo.get_by(Note, ap_id: ap_id) do
-      attrs =
-        %{
-          "content" => Extract.content_with_title(object),
-          "title" => Extract.article_title(object),
-          "cw" => Extract.content_warning(object),
-          "sensitive" => object["sensitive"] == true,
-          "emojis" => Emojis.from_tag(object["tag"]),
-          "mfm" => Extract.extract_mfm(object)
-        }
-        |> keep_existing_when_blank_body()
-
-      note |> Note.changeset(attrs) |> Repo.update()
+      apply_update(note, object, actor_uri)
     end
 
     :ok
   end
 
   def maybe_handle_update(_), do: :ok
+
+  # The edit `object` from `actor_uri` onto `note` as it was read. Public for the tests, which hand
+  # it a note read before another write.
+  #
+  # A shell (`SukhiFedi.RemoteRetention`) is filled only by its own author, and only with an edit
+  # that the origin still shows to everyone (public or unlisted), as `Federation.NoteRefill`
+  # would fill it. Any other edit leaves the shell as it is: its media are not made, and the row
+  # does not become an ordinary note under an audience the edit no longer has.
+  @doc false
+  def apply_update(%Note{hollowed_at: %DateTime{}} = note, object, actor_uri) do
+    if fills_shell?(note, object, actor_uri), do: write_edit(note, object), else: {:ok, note}
+  end
+
+  def apply_update(%Note{} = note, object, _actor_uri), do: write_edit(note, object)
+
+  defp fills_shell?(%Note{account_id: account_id}, object, actor_uri) do
+    Extract.visibility_from(object) in SukhiFedi.Visibility.public_only() and
+      match?(%Account{id: ^account_id}, SukhiFedi.Accounts.by_actor_uri(actor_uri))
+  end
+
+  defp write_edit(%Note{} = note, object) do
+    attrs =
+      %{
+        "content" => Extract.content_with_title(object),
+        "title" => Extract.article_title(object),
+        "cw" => Extract.content_warning(object),
+        "sensitive" => object["sensitive"] == true,
+        "emojis" => Emojis.from_tag(object["tag"]),
+        "mfm" => Extract.extract_mfm(object)
+      }
+      |> keep_existing_when_blank_body()
+
+    changeset = note |> Note.changeset(attrs) |> fill_shell(note, attrs, object)
+
+    with {:ok, _} = ok <- write_update(changeset, 3) do
+      case Ecto.Changeset.get_change(changeset, :media_ids, []) do
+        [] ->
+          ok
+
+        media_ids ->
+          MediaIngest.stamp_attached(media_ids)
+          ok
+      end
+    end
+  end
+
+  # The adapter reads the record and writes on condition that what it read still holds. A write
+  # that landed in between (a refill filling the shell) makes that condition fail; the edit is
+  # the newer one, so it is written again over what is there now. Forced fields go in whatever
+  # the record holds.
+  defp write_update(changeset, tries) do
+    case Repo.update(changeset, stale_error_field: :id) do
+      {:error, %Ecto.Changeset{errors: [{:id, {_, [stale: true]}} | _]}} when tries > 1 ->
+        write_update(changeset, tries - 1)
+
+      result ->
+        result
+    end
+  end
+
+  # An edit from the origin that carries a body, to a shell (`SukhiFedi.RemoteRetention`), brings
+  # the body back: the note is filled again with its media, as `Federation.NoteRefill` would fill
+  # it, and counts its age from now. Body and media go in ONE write, and the media ids are the
+  # edit's own, and every field of the body (its hashtags too) is written even where it equals
+  # the shell's: a refill that filled the shell between this read and this write leaves no older
+  # media, warning, emoji or tag under the newer body. A refill that comes after finds no shell (its write holds on
+  # `hollowed_at`) and leaves this edit alone.
+  @body_fields [:content, :title, :cw, :sensitive, :emojis, :mfm, :tags]
+
+  # An edit the changeset already refuses (a body over the limit) writes nothing, so it makes no
+  # media either.
+  defp fill_shell(%Ecto.Changeset{valid?: false} = changeset, _note, _attrs, _object),
+    do: changeset
+
+  defp fill_shell(changeset, %Note{hollowed_at: %DateTime{}} = note, %{"content" => _}, object) do
+    media_ids = MediaIngest.create(note.account_id, object["attachment"])
+
+    @body_fields
+    |> Enum.reduce(changeset, fn field, cs ->
+      Ecto.Changeset.force_change(cs, field, Ecto.Changeset.get_field(cs, field))
+    end)
+    |> Ecto.Changeset.put_change(:hollowed_at, nil)
+    |> Ecto.Changeset.put_change(:refilled_at, DateTime.utc_now() |> DateTime.truncate(:second))
+    |> Ecto.Changeset.force_change(:media_ids, media_ids)
+    # what the origin says now, as a refill writes it
+    |> Ecto.Changeset.force_change(:visibility, Extract.visibility_from(object))
+  end
+
+  defp fill_shell(changeset, _note, _attrs, _object), do: changeset
 
   # A remote Update with an empty/missing body must not wipe the stored post.
   # content_with_title/1 returns "" when the object carries neither a body nor

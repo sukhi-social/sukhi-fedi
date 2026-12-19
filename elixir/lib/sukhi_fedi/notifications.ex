@@ -48,6 +48,7 @@ defmodule SukhiFedi.Notifications do
   alias SukhiFedi.{Accounts, AccountRepo, Repo}
   alias SukhiFedi.Addons.Moderation
   alias SukhiFedi.Addons.WebPush
+  alias SukhiFedi.Federation.NoteRefill
   alias SukhiFedi.Schema.Account
   alias SukhiFedi.Views.{Note, Notification}
 
@@ -228,8 +229,11 @@ defmodule SukhiFedi.Notifications do
           %{}
 
         ids ->
-          from(n in Note, where: n.id in ^ids)
-          |> Repo.all()
+          found = from(n in Note, where: n.id in ^ids) |> Repo.all()
+          # A shell (an old remote reply or mention) shows as a link now and is filled for later.
+          NoteRefill.refill_later(found)
+
+          found
           |> SukhiFedi.Notes.Parts.load()
           |> Map.new(&{&1.id, &1})
       end
