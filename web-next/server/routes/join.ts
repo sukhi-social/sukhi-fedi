@@ -219,8 +219,21 @@ function deadPage(ctx: Ctx): Promise<Reply> {
 
 // ── 書く ─────────────────────────────────────────────────────────
 
+// 訊けなかったら「要る」に倒す(auth.ts の inviteRequired と同じ)。
+async function inviteNeeded(ctx: Ctx): Promise<boolean> {
+  try {
+    const i = await gwJson<{ registrations?: { approval_required?: boolean } }>(ctx, 'GET', '/api/v2/instance', { auth: false });
+    return i.registrations?.approval_required !== false;
+  } catch (e) {
+    if (e instanceof GatewayError || e instanceof TypeError) return true;
+    throw e;
+  }
+}
+
 // 申し込みを止めているとき。書き直しのリンク(/join/edit)と、招待コードでの加入は、そのまま使える。
 async function closedPage(ctx: Ctx): Promise<Reply> {
+  // 招待コードのいらないサーバ(INVITE_REQUIRED=false)は、そのまま加入できる。
+  if (!(await inviteNeeded(ctx))) return redirect('/signup');
   const t = ctx.t;
   return frame(
     ctx,
@@ -263,7 +276,7 @@ export async function submitJoin(ctx: Ctx, draft: JoinDraft): Promise<Reply> {
     saveSession(s);
     return redirect('/join/asked');
   } catch (e) {
-    if (e instanceof GatewayError && e.status === 403) return closedPage(ctx);
+    if (e instanceof GatewayError && e.status === 403 && e.message === 'join_closed') return closedPage(ctx);
     const f = failure(ctx, e);
     return formPage(ctx, { draft, error: f.error }, f.status);
   }

@@ -562,12 +562,12 @@ export async function startApiServer({ port = Number(process.env.PORT ?? 4000), 
       if (pathname === '/api/v1/join/info' && method === 'GET') return reply(200, { open: !joinClosed, greeter: 'くろ', weekday: 4, days_after: 3, ...when });
       if (method === 'POST') {
         const email = String(json?.email ?? '');
+        if (pathname === '/api/v1/join' && joinClosed) return reply(403, { error: 'join_closed' });
         if (pathname === '/api/v1/join' || pathname === '/api/v1/join/email') {
           if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return reply(422, { error: 'validation_failed', details: { email: 'is invalid' } });
           if (email.includes('rate@')) return reply(429, { error: 'rate_limited' });
           if (email.includes('fail@')) return reply(502, { error: 'send_failed' });
         }
-        if (pathname === '/api/v1/join' && joinClosed) return reply(403, { error: 'join_closed' });
         if (pathname === '/api/v1/join') {
           requestLog.push(`join ${email} ${json?.call_name ?? ''}`);
           return reply(202, { receipt: '482913', claim: 'mock-claim', weekday: 4, days_after: 3, ...when });

@@ -23,7 +23,9 @@
     <h2>いま、見ている人</h2>
     <div class="card">
       <p><b>{who}</b> が、申し込みを見ています。</p>
-      {#if data}
+      {#if data?.open === false}
+        <p class="small muted">いまは、新しい申し込みを止めています。</p>
+      {:else if data}
         <p class="small muted">つぎに確認するのは、{weekdayName(data.weekday)}({data.days_after}日後)です。</p>
         <div class="days" role="img" aria-label={weekdayName(data.weekday)}>
           {#each [1, 2, 3, 4, 5, 6, 7] as d}
@@ -42,7 +44,7 @@
       <p>ゆっくり時間をかけて待てる人、ここで静かに過ごせる人を、望んでいます。気になっただけ、でも大丈夫です。</p>
       <p class="small muted">誘われた人も、同じ申し込みを通ります。身内ノリを防ぐためです。</p>
     </div>
-    <div class="row"><a class="btn primary" href="https://sukhi.social/join">申し込む</a><a class="btn" href="https://sukhi.social/terms">規約を読む</a></div>
+    <div class="row">{#if data?.open !== false}<a class="btn primary" href="https://sukhi.social/join">申し込む</a>{/if}<a class="btn" href="https://sukhi.social/terms">規約を読む</a></div>
   </section>
 
   {#if !auth}

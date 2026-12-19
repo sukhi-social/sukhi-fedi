@@ -49,6 +49,14 @@ An application nobody confirmed is **deleted after three hours**
 (`JoinApplications.Sweeper`, every ten minutes). A mistyped address therefore does not
 keep someone else's words around.
 
+## Closing to new applications
+
+`JOIN_APPLICATIONS=closed` on the gateway (default `open`; any other value stops
+the boot). `POST /api/v1/join` answers 403 `join_closed`, `info` says
+`open: false`, web-next shows a notice at `/join`, and gov hides its button.
+People who already applied keep the receipt, edit link and entry link, and the
+greeter can still welcome or decline them. Invite-code sign-up is unchanged.
+
 ## Keys
 
 | Key | Held by | Used for | At rest |

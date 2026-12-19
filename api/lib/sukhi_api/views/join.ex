@@ -11,7 +11,8 @@ defmodule SukhiApi.Views.Join do
   @spec render_info(map()) :: map()
   def render_info(info) do
     %{
-      open: info.open,
+      # A gateway from before the key (mid-update) cannot close, so it is open.
+      open: Map.get(info, :open, true),
       greeter: info.greeter,
       check_on: Date.to_iso8601(info.check_on),
       weekday: info.weekday,
