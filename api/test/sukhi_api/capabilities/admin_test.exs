@@ -190,6 +190,18 @@ defmodule SukhiApi.Capabilities.AdminTest do
       assert Enum.at(body["items"], 0)["is_admin"] == false
     end
 
+    test "local=true is passed on as a filter" do
+      args = [%{local: true}, SukhiApi.OffsetPagination.parse("local=true")]
+
+      Application.put_env(:sukhi_api, :fake_accounts, %{
+        {:list_accounts, args} => {:ok, {[], 7}}
+      })
+
+      req = authed("GET", "/api/admin/accounts", admin_fixture(), ["admin:read"], %{query: "local=true"})
+      {:ok, resp} = Router.handle(req)
+      assert JSON.decode!(resp.body)["pagination"]["total"] == 7
+    end
+
     test "clamps per_page > 100 to 100" do
       Application.put_env(:sukhi_api, :fake_accounts, %{list_accounts: {:ok, {[], 0}}})
 

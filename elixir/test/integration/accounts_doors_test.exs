@@ -45,6 +45,16 @@ defmodule SukhiFedi.Integration.AccountsDoorsTest do
     assert Accounts.by_handle("carol", "remote.test") == nil
   end
 
+  test "list_accounts/2 with local: true leaves the mirrored remote accounts out" do
+    a = insert!(username: "alice")
+    insert!(username: "bob", domain: "remote.test", actor_uri: "https://remote.test/users/bob")
+    page = %{offset: 0, limit: 10}
+
+    assert {:ok, {[got], 1}} = Accounts.list_accounts(%{local: true}, page)
+    assert got.id == a.id
+    assert {:ok, {_, 2}} = Accounts.list_accounts(%{}, page)
+  end
+
   test "by_monitored_domain/1 finds the monitor actor of that instance" do
     m = insert!(username: "watch-1", monitored_domain: "watched.test")
     insert!(username: "watch-2", monitored_domain: "other-watched.test")

@@ -96,12 +96,13 @@ export const feedback = {
 };
 
 // 利用者。一覧は、絞り(all / suspended / admins)と、ユーザー名の頭で。
-const FILTERS = { suspended: 'suspended=true', admins: 'is_admin=true' };
+// 利用者はこのサーバーの人だけ。「止めている人」だけは、よその人も出す(ここから解くので)。
+const FILTERS = { all: 'local=true', suspended: 'suspended=true', admins: 'local=true&is_admin=true' };
 
 export const accounts = {
   list: (filter = 'all', username = '') => {
     const q = ['per_page=100'];
-    if (FILTERS[filter]) q.push(FILTERS[filter]);
+    q.push(FILTERS[filter] ?? FILTERS.all);
     if (username.trim()) q.push(`username=${encodeURIComponent(username.trim())}`);
     return adminCall('GET', `/api/admin/accounts?${q.join('&')}`);
   },
