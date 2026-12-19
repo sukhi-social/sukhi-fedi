@@ -302,6 +302,15 @@ defmodule SukhiFedi.Integration.NoteRefillTest do
 
       assert whole.id in ids
       refute shell.id in ids
+
+      viewer =
+        insert_account!(%Account{username: "tl_shell_viewer", display_name: "v", summary: ""})
+
+      {:ok, list} = SukhiFedi.Lists.create(viewer.id, %{title: "shells"})
+      :ok = SukhiFedi.Lists.add_accounts(viewer.id, list.id, [remote.id])
+      {:ok, listed} = SukhiFedi.Lists.timeline(viewer.id, list.id)
+
+      assert Enum.map(listed, & &1.id) == [whole.id]
     end
   end
 
