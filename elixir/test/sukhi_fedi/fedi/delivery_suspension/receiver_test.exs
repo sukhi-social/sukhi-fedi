@@ -175,14 +175,20 @@ defmodule SukhiFedi.Fedi.DeliverySuspension.ReceiverTest do
       %{pub: pub, priv: priv}
     end
 
+    # as a server answers: `actor#key-1` and `actor` are both the actor document
     defp fetch_key(pub, controller) do
-      fn key_id, _opts ->
+      fn _uri, _opts ->
         {:ok,
          %{
-           "id" => key_id,
-           "type" => "Multikey",
-           "controller" => controller,
-           "publicKeyMultibase" => JWK.ed25519_multibase(pub)
+           "id" => controller,
+           "assertionMethod" => [
+             %{
+               "id" => controller <> "#key-1",
+               "type" => "Multikey",
+               "controller" => controller,
+               "publicKeyMultibase" => JWK.ed25519_multibase(pub)
+             }
+           ]
          }}
       end
     end

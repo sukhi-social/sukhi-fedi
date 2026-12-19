@@ -382,4 +382,16 @@ defmodule SukhiFedi.Fedi.HttpSignatureTest do
       assert key_id == FediGolden.key_id()
     end
   end
+
+  test "a component name chosen by the sender does not become an atom" do
+    headers = %{
+      "signature-input" => ~s[sig1=("x-never-seen-component");keyid="https://a.example/k";created=1],
+      "signature" => "sig1=:aGk=:"
+    }
+
+    assert {:error, :unbuildable_signature_base} =
+             SukhiShared.HttpSignature.verify("GET", "https://sukhi.test/inbox", headers, "", nil, now: 1)
+
+    assert_raise ArgumentError, fn -> String.to_existing_atom("missing_header_x-never-seen-component") end
+  end
 end

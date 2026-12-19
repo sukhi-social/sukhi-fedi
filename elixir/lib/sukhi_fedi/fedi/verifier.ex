@@ -25,7 +25,7 @@ defmodule SukhiFedi.Fedi.Verifier do
   `Web.SignedRequest.verify/3` turns it away first.
   """
 
-  alias SukhiFedi.Fedi.{Fetcher, Ojak, OjakShadow}
+  alias SukhiFedi.Fedi.{Fetcher, KeyBinding, Ojak, OjakShadow}
   alias SukhiShared.{HttpSignature, JWK}
 
   @type fetch_fun :: (String.t(), [:fresh] -> {:ok, map()} | {:error, term()})
@@ -61,7 +61,9 @@ defmodule SukhiFedi.Fedi.Verifier do
   defp default_fetch_fun(sign_as), do: fn uri, opts -> Fetcher.fetch_cached(uri, opts, sign_as) end
 
   defp check(method, url, headers, raw, key_id, fetch_fun, retried? \\ false) do
-    with {:ok, document} <- fetch_fun.(key_id, if(retried?, do: [:fresh], else: [])),
+    fetch_opts = if retried?, do: [:fresh], else: []
+
+    with {:ok, document} <- fetch_fun.(key_id, fetch_opts),
          {:ok, pem, owner} <- find_public_key(document, key_id),
          {:ok, public_key} <- JWK.public_key_from_pem(pem) do
       result = HttpSignature.verify(method, url, headers, raw, public_key)
@@ -74,7 +76,19 @@ defmodule SukhiFedi.Fedi.Verifier do
 
       case result do
         :ok ->
-          {:ok, %{"ok" => true, "keyId" => key_id, "owner" => owner}}
+          listed? = &publishes?(&1, key_id, pem)
+
+          case KeyBinding.confirm(key_id, owner, document, listed?, fetch_fun, fetch_opts) do
+            :ok ->
+              {:ok, %{"ok" => true, "keyId" => key_id, "owner" => owner}}
+
+            # The owner's cached document may predate this key.
+            {:error, _} when not retried? ->
+              check(method, url, headers, raw, key_id, fetch_fun, true)
+
+            error ->
+              error
+          end
 
         {:error, :bad_signature} when not retried? ->
           # The cached key may be stale (remote rotated it). One retry
@@ -85,6 +99,21 @@ defmodule SukhiFedi.Fedi.Verifier do
           {:error, reason}
       end
     end
+  end
+
+  # The keys are compared, not their PEM text: line endings may differ.
+  defp publishes?(document, key_id, pem) do
+    key = JWK.public_key_from_pem(pem)
+
+    document["publicKey"]
+    |> List.wrap()
+    |> Enum.any?(fn
+      %{"id" => ^key_id, "publicKeyPem" => other} ->
+        match?({:ok, _}, key) and JWK.public_key_from_pem(other) == key
+
+      _ ->
+        false
+    end)
   end
 
   # The keyId document is either the actor (with a `publicKey` member,

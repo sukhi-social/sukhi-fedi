@@ -20,7 +20,7 @@ defmodule SukhiFedi.Fedi.Fetcher do
   alias SukhiFedi.Cache.Ets
   alias SukhiShared.UrlGuard
   alias SukhiFedi.Fedi.HttpFetch
-  alias SukhiShared.{HttpSignature, JWK}
+  alias SukhiShared.{HttpSignature, JWK, PeerCapabilities}
 
   @accept ~s(application/activity+json, application/ld+json; profile="https://www.w3.org/ns/activitystreams")
   @max_redirects 5
@@ -53,6 +53,9 @@ defmodule SukhiFedi.Fedi.Fetcher do
   retry in `Fedi.Verifier`), at most once a minute per document: a second
   `:fresh` within the minute is served like a plain cached fetch.
 
+  A redirect to another host is not followed: these documents say whose a
+  key is, and an open redirect must not let another host say it.
+
   Unsigned by default; `sign_as` is the *receiving* account's signing
   identity (only known for a user-scoped inbox — shared inbox has none).
   A peer with authorized-fetch on can 401/403 even this key lookup, not
@@ -84,9 +87,11 @@ defmodule SukhiFedi.Fedi.Fetcher do
   end
 
   defp refresh(uri, sign_as) do
-    case get_json(uri, nil) do
+    host = PeerCapabilities.host_of(uri)
+
+    case get_json(uri, nil, @max_redirects, host) do
       {:error, {:http_status, status}} when status in [401, 403] and not is_nil(sign_as) ->
-        with {:ok, document} <- get_json(uri, signer(sign_as)) do
+        with {:ok, document} <- get_json(uri, signer(sign_as), @max_redirects, host) do
           Ets.put(@cache_table, uri, document, @cache_ttl_seconds)
           {:ok, document}
         end
@@ -133,18 +138,19 @@ defmodule SukhiFedi.Fedi.Fetcher do
     end
   end
 
-  defp get_json(url, signer, redirects_left \\ @max_redirects)
+  # `only_host`: redirects may not leave this host (nil: any public host).
+  defp get_json(url, signer, redirects_left \\ @max_redirects, only_host \\ nil)
 
-  defp get_json(_url, _signer, 0), do: {:error, :too_many_redirects}
+  defp get_json(_url, _signer, 0, _only_host), do: {:error, :too_many_redirects}
 
-  defp get_json(url, signer, redirects_left) do
+  defp get_json(url, signer, redirects_left, only_host) do
     with :ok <- guard(url),
          {:ok, response} <- request(url, signer) do
       case response do
         %{status: status, headers: headers} when status in [301, 302, 303, 307, 308] ->
           case location(headers, url) do
             nil -> {:error, {:redirect_without_location, status}}
-            next -> get_json(next, signer, redirects_left - 1)
+            next -> follow(next, signer, redirects_left - 1, only_host)
           end
 
         %{status: 200, body: body} when is_binary(body) ->
@@ -154,6 +160,12 @@ defmodule SukhiFedi.Fedi.Fetcher do
           {:error, {:http_status, status}}
       end
     end
+  end
+
+  defp follow(url, signer, redirects_left, only_host) do
+    if is_nil(only_host) or PeerCapabilities.host_of(url) == only_host,
+      do: get_json(url, signer, redirects_left, only_host),
+      else: {:error, :redirect_off_host}
   end
 
   defp request(url, signer) do

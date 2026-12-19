@@ -52,13 +52,14 @@ defmodule SukhiFedi.Fedi.DeliverySuspension.PublisherTest do
 
   # a peer: another sukhi, which reads the key from the controller's actor
   defp peer(c, activity, at \\ @now) do
-    fetch_key = fn key_id, _ ->
+    # as a server answers: the key's address is the actor's plus a fragment
+    fetch_key = fn uri, _ ->
       {:ok,
        %{
-         "id" => key_id,
-         "type" => "Multikey",
-         "controller" => @ops,
-         "publicKeyMultibase" => c.multibase
+         "id" => @ops,
+         "assertionMethod" => [
+           %{"id" => uri, "type" => "Multikey", "controller" => @ops, "publicKeyMultibase" => c.multibase}
+         ]
        }}
     end
 

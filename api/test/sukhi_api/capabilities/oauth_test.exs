@@ -428,6 +428,23 @@ defmodule SukhiApi.Capabilities.OAuthTest do
       assert location == "http://localhost:4000/cb#code=frag_code&state=st"
     end
 
+    test "another scheme naming our host is not first-party: consent is asked" do
+      for uri <- ["evil-app://localhost:4000/cb", "javascript://localhost/%0A1", "http://a@localhost/cb"] do
+        Application.put_env(:sukhi_api, :fake_sessions, %{"t" => %{id: 5, username: "alice"}})
+
+        Application.put_env(:sukhi_api, :fake_oauth, %{
+          find_app_by_client_id: {:ok, %{id: 1, name: "App", client_id: "c", redirect_uri: uri}}
+        })
+
+        {:ok, resp} =
+          decide("client_id=c&redirect_uri=#{URI.encode_www_form(uri)}&scope=read", [
+            {"cookie", "session_token=t"}
+          ])
+
+        assert %{"decision" => "consent"} = body(resp)
+      end
+    end
+
     test "a redirect_uri with its own query keeps it; the code comes after &" do
       Application.put_env(:sukhi_api, :fake_sessions, %{"t" => %{id: 5, username: "alice"}})
 
