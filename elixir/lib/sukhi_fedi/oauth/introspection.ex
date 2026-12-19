@@ -3,13 +3,14 @@ defmodule SukhiFedi.OAuth.Introspection do
   @moduledoc """
   Token introspection (RFC 7662) for one confidential client: a resource
   server that takes our tokens but does not share our database (sukhi-matrix).
+  The same client may ask for a local account's public profile.
 
   The client is set by `OAUTH_INTROSPECTION_CLIENT_ID` and
   `OAUTH_INTROSPECTION_CLIENT_SECRET`; unset, there is no such endpoint. This
   is the one place that says who may ask and what they are told.
   """
 
-  alias SukhiFedi.OAuth
+  alias SukhiFedi.{Accounts, OAuth}
 
   @doc "Whether an introspection client is set."
   @spec configured?() :: boolean()
@@ -38,23 +39,56 @@ defmodule SukhiFedi.OAuth.Introspection do
   all from one address, and does not wait in line.
   """
   @spec request?(Plug.Conn.t()) :: boolean()
-  def request?(%Plug.Conn{request_path: "/oauth/introspect"} = conn),
-    do: conn |> Plug.Conn.get_req_header("authorization") |> List.first() |> client?()
+  def request?(%Plug.Conn{request_path: "/oauth/introspect"} = conn), do: from_client?(conn)
+
+  def request?(%Plug.Conn{method: "GET", path_info: ["oauth", "resource", "users", _]} = conn),
+    do: from_client?(conn)
 
   def request?(_), do: false
+
+  defp from_client?(conn),
+    do: conn |> Plug.Conn.get_req_header("authorization") |> List.first() |> client?()
 
   @doc """
   Answer the client about `token`. Anything that is not a live token of a
   local account in good standing is `%{"active" => false}`, with no reason.
   """
   @spec introspect(String.t() | nil, term()) :: {:ok, map()} | {:error, :off | :unauthorized}
-  def introspect(authorization, token) do
+  def introspect(authorization, token), do: as_client(authorization, fn -> claims(token) end)
+
+  @doc """
+  The name and picture of the local account `username`, for the client. An
+  account that is suspended or closed, and one that never was, are all
+  `:not_found`.
+  """
+  @spec profile(String.t() | nil, term()) ::
+          {:ok, map() | :not_found} | {:error, :off | :unauthorized}
+  def profile(authorization, username),
+    do: as_client(authorization, fn -> public_profile(username) end)
+
+  defp as_client(authorization, answer) do
     cond do
       not configured?() -> {:error, :off}
       not client?(authorization) -> {:error, :unauthorized}
-      true -> {:ok, claims(token)}
+      true -> {:ok, answer.()}
     end
   end
+
+  defp public_profile(username) when is_binary(username) and username != "" do
+    case Accounts.by_local_username(username) do
+      %{suspended_at: nil} = account ->
+        %{
+          "username" => account.username,
+          "display_name" => account.display_name,
+          "avatar_url" => account.avatar_url
+        }
+
+      _ ->
+        :not_found
+    end
+  end
+
+  defp public_profile(_), do: :not_found
 
   # Only a token answered as active counts as used.
   defp claims(token) when is_binary(token) and token != "" do
