@@ -17,12 +17,13 @@ defmodule SukhiFedi.AP.Instructions.Quotes do
   path (`AP.Instructions.execute/2`).
   """
 
-  alias SukhiFedi.AP.Instructions.Extract
+  alias SukhiFedi.AP.Instructions.{Extract, Resolve}
   alias SukhiFedi.AP.ActorJson
   alias SukhiFedi.Notes
-  alias SukhiFedi.Notes.Ids
+  alias SukhiFedi.Notes.{Ids, Parts}
   alias SukhiFedi.Repo
-  alias SukhiFedi.Schema.{Note, QuoteAuthorization}
+  alias SukhiFedi.Schema.Account
+  alias SukhiFedi.Views.{Note, QuoteAuthorization}
 
   # Delivery runs on its own BEAM node with an Oban supervisor on the
   # :delivery queue; reach its worker by the fully-qualified string so the
@@ -44,9 +45,9 @@ defmodule SukhiFedi.AP.Instructions.Quotes do
     quote_post_uri = Extract.extract_object_id(quote_request["instrument"])
 
     with true <- is_binary(requester) and is_binary(target_uri) and is_binary(quote_post_uri),
-         note_id when is_integer(note_id) <- Ids.local_note_id_from_uri(target_uri),
-         %Note{domain: nil} = note <- Note |> Repo.get(note_id) |> preload_account() do
-      if note.visibility == "public" do
+         note_id when is_binary(note_id) <- Ids.local_note_id_from_uri(target_uri),
+         %Note{domain: nil} = note <- Note |> Repo.get(note_id) |> Parts.load([:account]) do
+      if SukhiFedi.Visibility.shown_to_peers?(note) do
         approve(note, requester, quote_post_uri, quote_request, inbox_url)
       else
         deliver(reject_activity(note, quote_request), inbox_url)
@@ -71,21 +72,24 @@ defmodule SukhiFedi.AP.Instructions.Quotes do
   end
 
   # One stamp per (note, quote post): a re-sent QuoteRequest reuses it
-  # rather than minting a fresh URI. `returning: true` gives us the id
-  # (existing or new) to build the authorization URL from.
-  defp grant(%Note{id: note_id}, requester, quote_post_uri) do
-    %QuoteAuthorization{}
-    |> QuoteAuthorization.changeset(%{
-      note_id: note_id,
-      requester_actor_uri: requester,
-      interacting_object_uri: quote_post_uri,
-      state: "approved"
-    })
-    |> Repo.insert(
-      on_conflict: {:replace, [:requester_actor_uri, :state]},
-      conflict_target: [:note_id, :interacting_object_uri],
-      returning: true
-    )
+  # rather than minting a fresh URI. The requester is held as its record, so
+  # it is resolved first; one that cannot be resolved gets no stamp.
+  defp grant(%Note{} = note, requester, quote_post_uri) do
+    case Repo.get_by(QuoteAuthorization, note_id: note.id, interacting_object_uri: quote_post_uri) do
+      %QuoteAuthorization{} = auth ->
+        {:ok, auth}
+
+      nil ->
+        with {:ok, %Account{id: requester_id}} <- Resolve.resolve_or_ingest_actor(requester) do
+          note
+          |> QuoteAuthorization.for_note(%{
+            requester_id: requester_id,
+            interacting_object_uri: quote_post_uri,
+            state: "approved"
+          })
+          |> Repo.insert()
+        end
+    end
   end
 
   # ── Inbound Accept / Reject of our outbound QuoteRequest ─────────────────
@@ -100,11 +104,12 @@ defmodule SukhiFedi.AP.Instructions.Quotes do
       } = activity) do
     with stamp when is_binary(stamp) <- Extract.extract_uri(activity["result"]),
          %Note{} = note <- our_quote_note(inner),
-         {:ok, %Note{id: id}} <-
+         true <- answered_by_quoted_author?(note, inner, activity),
+         {:ok, %Note{} = note} <-
            note |> Ecto.Changeset.change(quote_authorization_ap_id: stamp) |> Repo.update() do
       # Re-deliver so followers' servers pick up the stamp and render the
       # quote inline rather than as a bare link.
-      Notes.enqueue_update(id)
+      redeliver(note)
     end
 
     :ok
@@ -119,13 +124,14 @@ defmodule SukhiFedi.AP.Instructions.Quotes do
   def maybe_handle_quote_reject(%{
         "type" => "Reject",
         "object" => %{"type" => "QuoteRequest"} = inner
-      }) do
+      } = activity) do
     with %Note{} = note <- our_quote_note(inner),
-         {:ok, %Note{id: id}} <-
+         true <- answered_by_quoted_author?(note, inner, activity),
+         {:ok, %Note{} = note} <-
            note
            |> Ecto.Changeset.change(quote_of_ap_id: nil, quote_authorization_ap_id: nil)
            |> Repo.update() do
-      Notes.enqueue_update(id)
+      redeliver(note)
     end
 
     :ok
@@ -133,11 +139,33 @@ defmodule SukhiFedi.AP.Instructions.Quotes do
 
   def maybe_handle_quote_reject(_), do: :ok
 
+  # The inbox proves who sent the reply, not that the answer is theirs to give: it must come from
+  # the author of the post we asked to quote, and name that post. A post we do not hold has no
+  # author we can compare, and our QuoteRequest was only sent for one we hold.
+  defp answered_by_quoted_author?(%Note{quote_of_ap_id: quoted}, inner, activity)
+       when is_binary(quoted) do
+    with ^quoted <- Extract.extract_uri(inner["object"]),
+         %Note{account_id: author_id} <- Repo.get_by(Note, ap_id: quoted),
+         %Account{actor_uri: author} when is_binary(author) <- SukhiFedi.Accounts.get(author_id) do
+      Extract.extract_uri(activity["actor"]) == author
+    else
+      _ -> false
+    end
+  end
+
+  defp answered_by_quoted_author?(_note, _inner, _activity), do: false
+
+  # Followers and relays get the new state. A note that is not public is not sent out again: the
+  # event does not say who it was meant for, and the stamp is kept here all the same.
+  defp redeliver(%Note{id: id, visibility: visibility}) do
+    if visibility in SukhiFedi.Visibility.public_only(), do: Notes.enqueue_update(id), else: :ok
+  end
+
   # The `instrument` of an Accept/Reject echoes our quote post — one of
   # our own notes. Resolve it back to the local row.
   defp our_quote_note(inner) do
     with uri when is_binary(uri) <- Extract.extract_object_id(inner["instrument"]),
-         note_id when is_integer(note_id) <- Ids.local_note_id_from_uri(uri) do
+         note_id when is_binary(note_id) <- Ids.local_note_id_from_uri(uri) do
       Repo.get(Note, note_id)
     else
       _ -> nil
@@ -195,7 +223,4 @@ defmodule SukhiFedi.AP.Instructions.Quotes do
   defp activity_id do
     "https://#{SukhiFedi.Config.domain!()}/activities/quote-auth/#{Ecto.UUID.generate()}"
   end
-
-  defp preload_account(%Note{} = note), do: Repo.preload(note, :account)
-  defp preload_account(other), do: other
 end

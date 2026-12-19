@@ -7,8 +7,8 @@ This is a working note, not a specification. [specs/misskey/](specs/misskey/READ
 
 | Need | Misskey behaviour (page) | sukhi action | Where |
 | --- | --- | --- | --- |
-| Accept our signature | cavage, with digest and host signed ([signatures](specs/misskey/signatures.md)) | falls back to cavage on 400/401 | [sukhi-0001](specs/sukhi-0001-signature-fallback.md) |
-| Show our quote | reads `_misskey_quote`, `quoteUrl` ([quote](specs/misskey/quote.md)) | sends both and the tag `Link` | [sukhi-0003](specs/sukhi-0003-legacy-quote-profile.md) |
+| Accept our signature | cavage, with digest and host signed ([signatures](specs/misskey/signatures.md)) | falls back to cavage on 400/401 | [sukhi-1](https://github.com/sukhi-social/spec-sukhi/blob/main/specs/sukhi-1-signature-fallback.md) |
+| Show our quote | reads `_misskey_quote`, `quoteUrl` ([quote](specs/misskey/quote.md)) | sends both and the tag `Link` | [sukhi-3](https://github.com/sukhi-social/spec-sukhi/blob/main/specs/sukhi-3-legacy-quote-profile.md) |
 | Show our reaction | reads `_misskey_reaction`, `content`, `name` ([reactions](specs/misskey/reactions.md)) | sends `Like` with `content` | `fedi/builders.ex:206-227` |
 | Show our formatting | reads `_misskey_content`, `source` ([mfm](specs/misskey/mfm.md)) | reads and keeps MFM; sends `_misskey_content` | `notes/create.ex` |
 | Find our account | WebFinger: first `self` link, its host must equal the acct host; name lowercased ([webfinger](specs/misskey/webfinger.md)) | `self` first; case handling of the account lookup unverified | `web/webfinger_controller.ex` |
@@ -27,8 +27,8 @@ This is a working note, not a specification. [specs/misskey/](specs/misskey/READ
 
 ### Signatures
 
-- No RFC 9421 at Misskey: a sender that signs only with RFC 9421 is refused. sukhi falls back to cavage on 400 or 401 ([sukhi-0001](specs/sukhi-0001-signature-fallback.md)).
-- Key owner must equal `actor`: matches [sukhi-0004](specs/sukhi-0004-signer-binding.md) on the receiving side. sukhi signs as the actor it names.
+- No RFC 9421 at Misskey: a sender that signs only with RFC 9421 is refused. sukhi falls back to cavage on 400 or 401 ([sukhi-1](https://github.com/sukhi-social/spec-sukhi/blob/main/specs/sukhi-1-signature-fallback.md)).
+- Key owner must equal `actor`: matches [sukhi-4](https://github.com/sukhi-social/spec-sukhi/blob/main/specs/sukhi-4-signer-binding.md) on the receiving side. sukhi signs as the actor it names.
 - Every `id` sukhi puts on an activity is on its own domain, so the `activity.id` host rule holds (`fedi/builders.ex`).
 - A FEP-8b32 proof adds nothing for Misskey. The HTTP signature carries the trust.
 - Misskey uses sukhi's Linked-Data signature only when the HTTP signature fails.
@@ -73,7 +73,7 @@ Actors and notes carry `Emoji` tags built from the saved emoji; rows without a U
 
 ### Quote (`fedi/builders.ex:347-364`)
 
-sends all three forms ([sukhi-0003](specs/sukhi-0003-legacy-quote-profile.md)). It reads all of them on receipt, including a tag `Link` and `quoteUri` (`ap/instructions/extract.ex`). sukhi keeps sending the two Misskey reads until Misskey also reads `quote` (FEP-044f).
+sends all three forms ([sukhi-3](https://github.com/sukhi-social/spec-sukhi/blob/main/specs/sukhi-3-legacy-quote-profile.md)). It reads all of them on receipt, including a tag `Link` and `quoteUri` (`ap/instructions/extract.ex`). sukhi keeps sending the two Misskey reads until Misskey also reads `quote` (FEP-044f).
 
 ### Reactions (`fedi/builders.ex:206-227`)
 
@@ -101,7 +101,7 @@ Receiving (`ap/instructions/extract.ex`, `mirror.ex`, `dms.ex`, `schema/note.ex`
 - `Extract.extract_mfm/1` takes `_misskey_content` if it is a non-empty string, otherwise `source.content`. It does not check `source.mediaType`.
 - The text is stored in `notes.mfm` for notes, mirrored notes, and DMs, and extracted again on an edit.
 - The Mastodon-compatible API passes it through as an extra key `mfm`.
-- The web client shows `mfm` through `renderMfm` (`web/src/lib/mfm.ts`) when present, and `content` otherwise.
+- The web client shows `mfm` through `web-next/server/mfm.ts` when present, and `content` otherwise.
 - `renderMfm` escapes the whole source first, then applies a static subset. Kept: fenced code, `<center>`, quote lines, inline code, `<small>`, `<b>`, `<i>`, `<s>`, `**`, `__`, `*`, `_`, `~~`, `[label](http(s) url)`, bare URLs, mentions, hashtags, emoji. Every `$[name args content]` is replaced by its content, so motion and decoration are dropped on purpose (calm UX). Not handled: `<plain>`, `search`, math, and the meaning of any `$[...]`.
 
 Sending (`notes/create.ex`, `fedi/builders.ex` `inject_misskey_content`):
@@ -121,7 +121,7 @@ Suggestions (not statements about Misskey):
 | --- | --- | --- |
 | `_misskey_content` | read and stored; sent on every note | keep both directions |
 | `source` (`text/x.misskeymarkdown`) | read (media type not checked); not sent | check the media type; add on send |
-| `_misskey_quote`, `quoteUrl` | read and sent | keep until [sukhi-0003](specs/sukhi-0003-legacy-quote-profile.md) ends them |
+| `_misskey_quote`, `quoteUrl` | read and sent | keep until [sukhi-3](https://github.com/sukhi-social/spec-sukhi/blob/main/specs/sukhi-3-legacy-quote-profile.md) ends them |
 | `_misskey_reaction` | not sent; read not seen | read it first, then `content`, as Misskey does |
 | `_misskey_votes` | not seen | read it if poll results from Misskey are to be shown |
 | `sensitive` | read and sent | keep |

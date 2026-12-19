@@ -20,13 +20,13 @@ defmodule SukhiFedi.Fedi.Inbox do
 
   alias SukhiFedi.Fedi.Fetcher
 
-  # Mirror of bun/fedify/activity_kinds.ts — Follow and QuoteRequest stay
-  # out of this list because of their special reply shapes (both resolve
-  # the requester's inbox here and hand back a reply for the executor to
-  # deliver). The matching `Accept`/`Reject` of *our* outbound
-  # QuoteRequest ride the generic `save` path (see AP.Instructions.Quotes).
-  @generic_kinds ~w(Announce Create Update Delete Like EmojiReact Undo
-                    Accept Reject Move Block Flag Add Remove)
+  # Follow and QuoteRequest stay out of this list because of their special
+  # reply shapes (both resolve the requester's inbox here and hand back a
+  # reply for the executor to deliver). The matching `Accept`/`Reject` of
+  # *our* outbound QuoteRequest ride the generic `save` path (see
+  # AP.Instructions.Quotes). The list itself is the dispatcher's table, so
+  # a kind is passed through exactly when the executor has a row for it.
+  @generic_kinds SukhiFedi.AP.Instructions.Route.kinds()
 
   @type fetch_fun :: (String.t(), map() | nil -> {:ok, map()} | {:error, term()})
 

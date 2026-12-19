@@ -14,13 +14,14 @@ defmodule SukhiFedi.PullFederation.Pull do
   activity would block its actor for ever — and the refusal is counted.
   """
 
+  alias SukhiFedi.Schema.{PullCursor, PullPending}
   require Logger
 
   import Ecto.Query
 
   alias SukhiFedi.AP.Ingest
-  alias SukhiFedi.Fedi.Fetcher
-  alias SukhiFedi.Repo
+  alias SukhiFedi.Fedi.{Fetcher, HttpFetch}
+  alias SukhiFedi.AccountRepo
   alias SukhiShared.{PeerCapabilities, PullStats}
 
   @max_cursors 64
@@ -61,20 +62,20 @@ defmodule SukhiFedi.PullFederation.Pull do
   # [{actor_uri, head, cursor}] — heads ahead of what we have applied.
   defp pending(host) do
     rows =
-      from(p in "pull_pending",
+      from(p in PullPending,
         where: p.host == ^host,
         order_by: p.received_at,
         limit: ^@max_cursors,
         select: {p.actor_uri, p.head}
       )
-      |> Repo.all()
+      |> AccountRepo.all()
 
     cursors =
-      from(c in "pull_cursors",
+      from(c in PullCursor,
         where: c.actor_uri in ^Enum.map(rows, &elem(&1, 0)),
         select: {c.actor_uri, c.seq}
       )
-      |> Repo.all()
+      |> AccountRepo.all()
       |> Map.new()
 
     rows
@@ -88,7 +89,7 @@ defmodule SukhiFedi.PullFederation.Pull do
 
     if done != [] do
       uris = Enum.map(done, &elem(&1, 0))
-      Repo.delete_all(from(p in "pull_pending", where: p.host == ^host and p.actor_uri in ^uris))
+      AccountRepo.delete_all(from(p in PullPending, where: p.host == ^host and p.actor_uri in ^uris))
     end
 
     todo
@@ -111,7 +112,7 @@ defmodule SukhiFedi.PullFederation.Pull do
 
     case Fetcher.get_raw(url, SukhiFedi.Accounts.signing_identity()) do
       {:ok, %{status: 200, body: body}} when is_binary(body) ->
-        case JSON.decode(body) do
+        case HttpFetch.decode_json(body) do
           {:ok, %{"type" => "PullPage", "items" => items} = page} when is_list(items) ->
             {:ok, page}
 
@@ -225,32 +226,32 @@ defmodule SukhiFedi.PullFederation.Pull do
     now = NaiveDateTime.utc_now()
 
     for {uri, seq} <- reached do
-      Repo.insert_all(
-        "pull_cursors",
-        [%{actor_uri: uri, host: host, seq: seq, updated_at: now}],
+      AccountRepo.insert_all(
+        PullCursor,
+        [%{id: new_id(), actor_uri: uri, host: host, seq: seq, updated_at: now}],
         on_conflict: :nothing,
         conflict_target: [:actor_uri]
       )
 
-      from(c in "pull_cursors", where: c.actor_uri == ^uri and c.seq < ^seq)
-      |> Repo.update_all(set: [seq: seq])
+      from(c in PullCursor, where: c.actor_uri == ^uri and c.seq < ^seq)
+      |> AccountRepo.update_all(set: [seq: seq])
 
-      from(c in "pull_cursors", where: c.actor_uri == ^uri)
-      |> Repo.update_all(set: [updated_at: now])
+      from(c in PullCursor, where: c.actor_uri == ^uri)
+      |> AccountRepo.update_all(set: [updated_at: now])
     end
 
     # Whatever the cursors now cover is no longer pending.
     uris = Map.keys(reached)
 
     cursors =
-      from(c in "pull_cursors", where: c.actor_uri in ^uris, select: {c.actor_uri, c.seq})
-      |> Repo.all()
+      from(c in PullCursor, where: c.actor_uri in ^uris, select: {c.actor_uri, c.seq})
+      |> AccountRepo.all()
       |> Map.new()
 
     done =
       for {uri, head} <-
-            Repo.all(
-              from(p in "pull_pending",
+            AccountRepo.all(
+              from(p in PullPending,
                 where: p.host == ^host and p.actor_uri in ^uris,
                 select: {p.actor_uri, p.head}
               )
@@ -259,7 +260,7 @@ defmodule SukhiFedi.PullFederation.Pull do
           do: uri
 
     if done != [],
-      do: Repo.delete_all(from(p in "pull_pending", where: p.host == ^host and p.actor_uri in ^done))
+      do: AccountRepo.delete_all(from(p in PullPending, where: p.host == ^host and p.actor_uri in ^done))
 
     :ok
   end
@@ -277,4 +278,7 @@ defmodule SukhiFedi.PullFederation.Pull do
       _ -> 5
     end
   end
+
+  # `insert_all` does not make the UUIDv7 key the schema autogenerates on `insert`.
+  defp new_id, do: Ecto.UUID.generate(version: 7, precision: :monotonic)
 end

@@ -7,14 +7,14 @@
 // 仕事で、ここは、フォームの形を gateway の形に写すだけ。ことばの切り替えだけは cookie なので /lang へ。
 
 import { config } from '../config.ts';
-import { GatewayError, gwJson } from '../gateway.ts';
+import { GatewayError, gwJson, updateMe } from '../gateway.ts';
 import { html, type SafeHtml } from '../html.ts';
 import { ok, redirect, route, type Ctx, type Reply } from '../http.ts';
 import { LOCALES, LOCALE_NAMES, type TranslationKey } from '../i18n.ts';
-import { saveSession } from '../session.ts';
 import { delayWords } from '../time.ts';
 import { isAdmin, type Account } from '../types.ts';
 import { layout } from '../views/layout.ts';
+import { cropSpec } from '../views/media.ts';
 import { avatar } from '../views/parts.ts';
 import { nameOf } from '../views/account.ts';
 import { failText, needMe } from './shared.ts';
@@ -76,17 +76,23 @@ async function settingsPage(ctx: Ctx, me: Account, v: Values, error?: string, st
       ${flash ? html`<p class="${flash.kind === 'error' ? 'error' : 'notice'}" role="status">${flash.text}</p>` : ''}
       <nav class="settings-nav" aria-label="${t('settings.title')}">
         <ul>
+          <li><a class="chip" href="/settings/translation">${t('translate.settings')}</a></li>
           <li><a class="chip" href="/settings/security">${t('settings.security')}</a></li>
           <li><a class="chip" href="/settings/migration">${t('settings.migration')}</a></li>
           <li><a class="chip" href="/settings/data">${t('settings.data')}</a></li>
+          <li><a class="chip" href="/settings/people">${t('settings.blockMute')}</a></li>
+          <li><a class="chip" href="/settings/cleanup">${t('settings.cleanup')}</a></li>
+          <li><a class="chip" href="/settings/bot">${t('settings.botManagement')}</a></li>
+          <li><a class="chip" href="/settings/close">${t('close.title')}</a></li>
+          <li><a class="chip" href="/feedback">${t('feedback.open')}</a></li>
         </ul>
       </nav>
       ${isAdmin(me.role?.name)
-        ? html`<form method="post" action="/settings/admin" class="stack-tight">
+        ? html`<section class="stack-tight">
             <h2 class="text-base">${t('settings.admin')}</h2>
             <p class="muted text-sm">${t('settings.adminDesc')}</p>
-            <button type="submit" class="chip">${t('settings.adminEnter')}</button>
-          </form>`
+            <p><a class="chip" href="${config.govUrl}/" rel="noopener">${t('settings.adminEnter')}</a></p>
+          </section>`
         : ''}
       <form class="settings-form" method="post" action="/settings" enctype="multipart/form-data">
         <p class="muted">@${me.acct}</p>
@@ -129,13 +135,15 @@ async function settingsPage(ctx: Ctx, me: Account, v: Values, error?: string, st
           <label class="stack-tight">
             <span>${t('settings.avatarNow')}</span>
             ${avatar(me.avatar, nameOf(me), 'avatar avatar-lg')}
-            <input type="file" name="avatar" accept="image/*" />
+            <input type="file" name="avatar" accept="image/*" data-crop="${cropSpec(t, 'avatar')}" />
+            <img class="avatar avatar-lg" data-crop-preview hidden alt="" />
           </label>
 
           <label class="stack-tight">
             <span>${t('settings.headerNow')}</span>
             ${showHeader ? html`<img class="profile-header" src="${me.header}" alt="" />` : ''}
-            <input type="file" name="header" accept="image/*" />
+            <input type="file" name="header" accept="image/*" data-crop="${cropSpec(t, 'header')}" />
+            <img class="profile-header" data-crop-preview hidden alt="" />
             <small class="muted">${t('settings.avatarKeep')}</small>
           </label>
         </section>
@@ -149,6 +157,7 @@ async function settingsPage(ctx: Ctx, me: Account, v: Values, error?: string, st
             ${check('indexable', t('settings.indexable'), v.indexable)}
             <p class="muted">${t('settings.searchConsentHint')}</p>
           </div>
+          <p class="text-sm"><a href="/requests">${t('settings.requestsLink')}</a></p>
         </section>
 
         <section class="stack">
@@ -212,7 +221,7 @@ async function settingsPage(ctx: Ctx, me: Account, v: Values, error?: string, st
 }
 
 route('GET', '/settings', async (ctx) => {
-  const me = await needMe(ctx);
+  const me = await needMe(ctx, { fresh: true });
   return settingsPage(ctx, me, valuesOf(me));
 });
 
@@ -271,44 +280,11 @@ route('POST', '/settings', async (ctx) => {
   if (headerFile) fd.set('header', headerFile);
 
   try {
-    const updated = await gwJson<Account>(ctx, 'PATCH', '/api/v1/accounts/update_credentials', { form: fd });
-    // 返ってきた自分を手元にひかえ直す(ナビのアイコンも、これを読む)。
-    const s = ctx.sess();
-    s.me = updated;
-    saveSession(s);
+    await updateMe(ctx, fd);
     ctx.flash('notice', t('settings.saved'));
     return redirect('/settings');
   } catch (e) {
     if (e instanceof GatewayError || e instanceof TypeError) return settingsPage(ctx, me, v, failText(ctx, e), e instanceof GatewayError && e.status === 422 ? 422 : 502);
     throw e;
   }
-});
-
-// ── 管理ページへ ──
-// 管理ページ(gateway の /admin)は、自分の cookie で入る。トークンはブラウザに渡さないので、
-// ここ(サーバ)が代わりに /admin/login へ置き、返ってきた cookie をブラウザへ渡す。
-// 入れるかどうかの判定は gateway(is_admin を毎回確かめる)の仕事。ここは、案内だけ。
-route('POST', '/settings/admin', async (ctx) => {
-  const me = await needMe(ctx);
-  const token = ctx.session?.token?.access_token;
-  if (!isAdmin(me.role?.name) || !token) return redirect('/settings');
-  let res: Response;
-  try {
-    res = await fetch(`${config.gateway}/admin/login`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({ token }),
-      redirect: 'manual'
-    });
-  } catch {
-    ctx.flash('error', ctx.t('check.err.internal_error'));
-    return redirect('/settings');
-  }
-  const cookies = res.headers.getSetCookie();
-  if (res.headers.get('location') !== '/admin' || cookies.length === 0) {
-    ctx.flash('error', ctx.t('check.err.internal_error'));
-    return redirect('/settings');
-  }
-  for (const c of cookies) ctx.cookies.push(c);
-  return redirect('/admin');
 });

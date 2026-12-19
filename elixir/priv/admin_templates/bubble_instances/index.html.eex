@@ -55,7 +55,7 @@
 <%= for b <- current do %>
     <tr>
       <td><strong><%= h(b.domain) %></strong></td>
-      <td class="muted"><%= h(NaiveDateTime.to_iso8601(b.inserted_at)) %></td>
+      <td class="muted"><%= h(DateTime.to_iso8601(b.registered_at)) %></td>
       <td>
         <form method="post" action="/admin/bubble_instances/<%= URI.encode(b.domain) %>/remove" style="display: inline;">
           <button type="submit">Remove</button>

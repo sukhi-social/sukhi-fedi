@@ -5,7 +5,9 @@ defmodule SukhiFedi.Web.Router do
 
   @doc false
   def uncounted?(conn),
-    do: SukhiFedi.Web.SpaRoutes.page_request?(conn) or SukhiFedi.Web.AdmissionQueue.ticket_due?(conn)
+    do:
+      SukhiFedi.Web.AdmissionQueue.ticket_due?(conn) or
+        SukhiFedi.OAuth.Introspection.request?(conn)
 
   alias SukhiFedi.Web.InboxController
   alias SukhiFedi.Web.WebfingerController
@@ -16,15 +18,19 @@ defmodule SukhiFedi.Web.Router do
   alias SukhiFedi.Web.NoteController
   alias SukhiFedi.Web.QuoteAuthorizationController
   alias SukhiFedi.Web.ViewerController
+  alias SukhiFedi.Web.SetupController
+  alias SukhiFedi.Web.Auth.SessionCookie
   alias SukhiFedi.Web.StatsController
   alias SukhiFedi.Web.MetricsController
   alias SukhiFedi.Web.StreamingController
   alias SukhiFedi.Web.StreamingSseController
+  alias SukhiFedi.Web.Auth.BrowserSessionsController
   alias SukhiFedi.Web.Auth.EmailLoginController
   alias SukhiFedi.Web.Auth.LoginController
   alias SukhiFedi.Web.Auth.PasskeyLoginController
   alias SukhiFedi.Web.Auth.PasswordController
   alias SukhiFedi.Web.Auth.SecurityController
+  alias SukhiFedi.Web.Auth.MatrixSettingsController
   alias SukhiFedi.Web.SelfCleanupController
   alias SukhiFedi.Web.AccountDeletionController
   alias SukhiFedi.Web.Auth.SignupEmailController
@@ -41,9 +47,9 @@ defmodule SukhiFedi.Web.Router do
   # like /up from k8s LBs still fit easily. Tighten per-endpoint via
   # dedicated forwarders when needed.
   #
-  # Files served as-is (the SPA build, custom emoji, twemoji) are left out:
-  # the emoji picker alone asks for hundreds of images at once, and counting
-  # them used up the window, so the next 60s of API calls and images got 429.
+  # Files served as-is (custom emoji) are left out: the emoji picker alone
+  # asks for hundreds of images at once, and counting them used up the
+  # window, so the next 60s of API calls and images got 429.
   # /proxy/ (remote avatars, banners, attachments) is the same shape: a
   # timeline asks for dozens at once, and a 429 there looks like a stalled image.
   # Its cost is bounded elsewhere (edge cache, the Finch pool, the fetch deadline).
@@ -51,9 +57,9 @@ defmodule SukhiFedi.Web.Router do
     bucket: "global",
     limit: 500,
     scale_ms: 60_000,
-    skip_prefixes: ["/static/", "/_app/", "/twemoji/", "/proxy/"],
-    # A SPA page, or a client polling its place in the admission line at the
-    # pace it was told (the ticket was issued to a request already counted).
+    skip_prefixes: ["/static/", "/proxy/"],
+    # A client polling its place in the admission line at the pace it was
+    # told (the ticket was issued to a request already counted).
     skip_if: &SukhiFedi.Web.Router.uncounted?/1,
     # Signed in, a month old: counted as the account, not as the address
     # (and boxed in as the account) — so a shared connection does not share
@@ -66,6 +72,11 @@ defmodule SukhiFedi.Web.Router do
     strike_window_ms: 600_000,
     ban_ms: 900_000
   )
+
+  # While the server is closed for maintenance (SukhiShared.Intake), every
+  # write — and every federation inbox POST — is answered 503 + Retry-After
+  # here, before the body is read. Reads pass. One gate, by method.
+  plug(SukhiFedi.Web.IntakePlug)
 
   # HEAD を GET として捌く。Plug.Router の `get` は GET しか拾わないので、
   # これが無いと HEAD は一つ残らず 404 になる ── 見張りサービスの多くは
@@ -81,12 +92,11 @@ defmodule SukhiFedi.Web.Router do
   # と media upload は plugin node 側で raw body から自前 parse するので、
   # ここで Plug.Upload を介して temp file に書き出されると二重コピーに
   # なる。`pass:` 指定で body は未読のまま PluginPlug に届く。
-  plug(Plug.Parsers,
-    parsers: [:json, :urlencoded],
-    pass: ["multipart/form-data"],
-    json_decoder: Jason,
-    body_reader: {SukhiFedi.Web.CacheBodyReader, :read_body, []}
-  )
+  #
+  # Matrix の media upload(`/_matrix/media/*`)も同じく parse しない。本文は
+  # ファイルそのもの(image/png など)で、SukhiFedi.Matrix.Client.Media が
+  # 上限つきで読む。
+  plug(:parse_body)
 
   plug(:fetch_query_params)
 
@@ -97,11 +107,6 @@ defmodule SukhiFedi.Web.Router do
   # session middleware (cookie-signed via SECRET_KEY_BASE) and runs the
   # Mastodon-OAuth-bearer auth check on every request.
   forward("/admin", to: SukhiFedi.Web.Admin.Router)
-
-  # ── User-facing login (session_token cookie minter) ────────────────────
-  # The form lives in the SPA (`web/src/routes/login`); GET serves the
-  # shell, POST is the JSON endpoint that validates credentials and mints
-  # the session_token cookie `/oauth/authorize` consumes.
 
   # ── Legal pages (static HTML baked at compile time) ────────────────────
   # Robust on purpose: no SPA, no JS, no DB — served even if everything
@@ -170,6 +175,16 @@ defmodule SukhiFedi.Web.Router do
     LoginController.logout(conn)
   end
 
+  # The browser's accounts, one at a time (switch / sign one out) —
+  # the front's account menu. Cookie only; see BrowserSessionsController.
+  post "/auth/sessions/primary" do
+    BrowserSessionsController.primary(conn)
+  end
+
+  post "/auth/sessions/remove" do
+    BrowserSessionsController.remove(conn)
+  end
+
   # Pre-signup mailbox proof: code mail + exchange for the signed
   # email_proof that POST /api/v1/accounts now requires. Accounts are
   # born with a verified address — that's what makes the password
@@ -189,7 +204,7 @@ defmodule SukhiFedi.Web.Router do
   end
 
   # ── Password set / change / remove (session_token cookie required) ─────
-  # Form in the SPA (`web/src/routes/settings/password`), POST is JSON.
+  # Form in the web front (`web-next`, `/settings/password`), POST is JSON.
   # Same cookie auth surface as /login (not the OAuth bearer).
 
   post "/settings/password" do
@@ -257,6 +272,22 @@ defmodule SukhiFedi.Web.Router do
     SecurityController.session_revoke(conn)
   end
 
+  # ── Matrix account page (cookie-gated; the addon's third door) ──────────
+  # Where a Matrix client sends its user to sign a device out or approve
+  # new cross-signing keys. See MatrixSettingsController.
+
+  get "/settings/matrix/state" do
+    matrix(conn, &MatrixSettingsController.state/1)
+  end
+
+  post "/settings/matrix/devices/:device_id/sign_out" do
+    matrix(conn, &MatrixSettingsController.sign_out/1)
+  end
+
+  post "/settings/matrix/reset" do
+    matrix(conn, &MatrixSettingsController.reset/1)
+  end
+
   # ── Self-cleanup (archive own old posts; cookie-gated, reauth on execute) ─
   # The page is the SPA; preview is read-only (dry-run), execute is the
   # owner-re-proof–gated commit. See SelfCleanupController.
@@ -283,11 +314,10 @@ defmodule SukhiFedi.Web.Router do
     AccountDeletionController.cancel(conn)
   end
 
-  # ── Static assets for the SPA + login page ─────────────────────────────
-  # The SvelteKit build at `web/build` is copied (or symlinked) into
-  # `priv/static`. Cloudflare Pages style deploys can ignore this and
-  # serve the SPA from the CDN; this fallback keeps a self-contained
-  # one-binary deploy possible.
+  # ── Files the gateway itself hands out (SukhiFedi.Web.StaticFiles) ─────
+  # Not a UI: the custom emoji the importer drops into the override dir, and
+  # the placeholder avatar the API names for an account without one. Pages,
+  # icons and the web manifest belong to the web front, not to this router.
 
   get "/static/*path" do
     serve_static(conn, path)
@@ -434,111 +464,57 @@ defmodule SukhiFedi.Web.Router do
   end
 
   # ── Human-facing HTML + JSON proxy for nodeinfo lookup ──────────────────
-  # Gated on the :nodeinfo_monitor addon: this is the watcher UI surface
-  # (dashboard at /, register/list watchers, host stats SSE). A deployment
-  # running sukhi-fedi as a real SNS — not as a watcher app — sets
-  # DISABLE_ADDONS=nodeinfo_monitor and these routes go 404.
+  # Gated on the :nodeinfo_monitor addon: this is the watcher UI fallback.
+  # A configured web frontend gets the request first, so enabling the watcher
+  # cannot steal the SNS frontend's `/` route.
 
   get "/" do
-    cond do
-      nodeinfo_monitor_enabled?() -> ViewerController.home(conn, [])
-      true -> serve_spa(conn)
+    case unauthenticated_redirect_target(conn) do
+      target when is_binary(target) ->
+        conn
+        |> put_resp_header("location", target)
+        |> send_resp(302, "")
+
+      nil ->
+        if frontend_configured?() do
+          via_upstream(conn, fn ->
+            if nodeinfo_monitor_enabled?(),
+              do: ViewerController.home(conn, []),
+              else: not_found(conn)
+          end)
+        else
+          SetupController.home(conn, [])
+        end
     end
   end
 
-  # The SPA's own pages (`/signup`, `/lists/:id`, ...) are not listed here:
-  # the build says which exist (`routes.json`, SukhiFedi.Web.SpaRoutes) and
-  # the catch-all at the bottom answers them with the shell. Only a page
-  # that needs more than the shell gets a route of its own above.
-
-  # SvelteKit がビルド出力に `_app/` を使うので、こちらも static として
-  # 配る(`/static/` と同じ priv/static ルート、prefix だけ別)。
-  get "/_app/*path" do
-    # SSR のときは Node から。HTML が指す chunk と同じビルドでないと
-    # いけない(SukhiFedi.Web.SSR.proxy/1 に理由)。
-    if SukhiFedi.Web.SSR.enabled?(),
-      do: SukhiFedi.Web.SSR.proxy(conn),
-      else: serve_static(conn, ["_app" | path])
+  defp unauthenticated_redirect_target(conn) do
+    case {Application.get_env(:sukhi_fedi, :unauthenticated_redirect),
+          SessionCookie.account(conn)} do
+      {target, nil} when is_binary(target) and target != "" -> target
+      _ -> nil
+    end
   end
 
-  # Self-hosted Twemoji SVGs, baked into priv/static/twemoji by the SPA
-  # build. The SPA points unicode emoji + UI icons at /twemoji/svg/<cp>.svg.
-  get "/twemoji/*path" do
-    serve_static(conn, ["twemoji" | path])
-  end
-
-  get "/favicon.ico" do
-    serve_logo_or_static(conn, ["favicon.ico"])
-  end
-
-  # Site icon — handwritten 好 (くろ lives inside it). Also the
-  # /api/v2/instance thumbnail.
-  get "/favicon.png" do
-    serve_logo_or_static(conn, ["favicon.png"])
-  end
-
-  get "/apple-touch-icon.png" do
-    serve_logo_or_static(conn, ["apple-touch-icon.png"])
-  end
-
-  get "/icon-512.png" do
-    serve_logo_or_static(conn, ["icon-512.png"])
-  end
-
-  # PWA インストール用のもう一段(192px)と、Android の adaptive icon
-  # 向け(セーフゾーン込みで描いてある)。natadeco だけが今のところ使う。
-  get "/icon-192.png" do
-    serve_static(conn, ["icon-192.png"])
-  end
-
-  get "/icon-maskable-512.png" do
-    serve_static(conn, ["icon-maskable-512.png"])
-  end
-
-  get "/manifest.webmanifest" do
-    serve_static(conn, ["manifest.webmanifest"])
-  end
-
-  # natadeco の web-natadeco 側だけが使う画像(ひなたの肖像)。他の
-  # favicon 等と同じ、明示の一枚もの。
-  get "/hinata.png" do
-    serve_static(conn, ["hinata.png"])
-  end
-
-  # signup で見せる、もう一枚のひなた。
-  get "/hinata-signup.png" do
-    serve_static(conn, ["hinata-signup.png"])
-  end
-
-  # scope が `/` になるよう、ルート直下から配る。中身は static/ にある
-  # 手書きの一枚(依存なし)。
-  get "/service-worker.js" do
-    serve_static(conn, ["service-worker.js"])
-  end
-
-  # natadeco の板の直リンク / リロード。web-natadeco の SPA も同じ shell
-  # (priv/static/index.html) を返すやり方で、JS が URL を読んで描く。
+  # 投稿の住所は `/d/<slug>/p/<id>`(板の名前が読める)。`/posts/<id>` は
+  # id しか知らない人(通知・友デコ・古いリンク)のための入り口。
   #
   # 連合側(Mastodon/Misskey)がこの URL を「返信先」として解決しようと
   # すると、`Accept: application/activity+json` で来る ── その場合は
-  # SPA を返さず、本当の ap_id(/users/:name/notes/:id)へ回す。他の
-  # 投稿からこの URL を貼るだけで、外から返信できて、それが板の
-  # コメントとして出てくるようにするための入り口。
+  # 本当の ap_id(/users/:name/notes/:id)へ回す。他の投稿からこの URL を
+  # 貼るだけで、外から返信できて、それが板のコメントとして出てくるように
+  # するための入り口。
   #
   # ブラウザ以外(LLM のクローラ等、JS を実行しない/しないクライアント)
-  # が直接見に来たときは、空の SPA shell を返しても中身が見えない ──
-  # その場合は投稿をそのまま Markdown で返す。
-  #
-  # 投稿の住所は `/d/<slug>/p/<id>`(板の名前が読める)。`/posts/<id>` は
-  # id しか知らない人(通知・友デコ・古いリンク)のための入り口で、
-  # SPA がそこから本当の住所へ回す。線の向こう(AP JSON / Markdown)には
-  # どちらも同じものを返す。
+  # が直接見に来たときは、投稿をそのまま Markdown で返す。ブラウザには
+  # 頁を持っている web(front)が答える ── ここは頁を持たない。
+  # the id in the address is the UUID, its `s1k` form, or a note's number from before UUIDv7
   get "/posts/:id" do
-    serve_post_page(conn, conn.path_params["id"])
+    serve_post_page(conn, SukhiFedi.Views.Ids.to_uuid(conn.path_params["id"], :note))
   end
 
   get "/d/:slug/p/:id" do
-    serve_post_page(conn, conn.path_params["id"])
+    serve_post_page(conn, SukhiFedi.Views.Ids.to_uuid(conn.path_params["id"], :note))
   end
 
   get "/api/nodeinfo" do
@@ -570,6 +546,18 @@ defmodule SukhiFedi.Web.Router do
 
   get "/up" do
     send_resp(conn, 200, "ok")
+  end
+
+  # Is the door open? For the web fronts and anything that wants to show a
+  # read-only banner instead of letting a post fail (SukhiShared.Intake.public/1:
+  # state, since, reason, until, retry_after_s — no paths, no counts). A dot
+  # path, so no front can claim it; it never touches the store, so it answers
+  # while everything else is stopped.
+  get "/.sukhi/intake.json" do
+    conn
+    |> put_resp_header("cache-control", "no-store")
+    |> put_resp_content_type("application/json")
+    |> send_resp(200, JSON.encode!(SukhiShared.Intake.public(SukhiShared.Intake.status())))
   end
 
   # Prometheus scrape. Behind the `:metrics_token` bearer, 404 when
@@ -627,7 +615,7 @@ defmodule SukhiFedi.Web.Router do
   end
 
   # 路線図ページ（SPA `/map`）の公開の数字口。粗い累積カウンタだけなので
-  # 認証なし。gateway が NATS/Postgres を直接持つのでここで完結する。
+  # 認証なし。gateway が NATS と store を直接持つのでここで完結する。
   get "/api/map" do
     SukhiFedi.Web.MapController.show(conn, [])
   end
@@ -649,19 +637,43 @@ defmodule SukhiFedi.Web.Router do
   # bucket and never stored with the feedback. Must precede the
   # `/api/v1/*_` forwarder.
   post "/api/v1/feedback" do
-    limited =
-      SukhiFedi.Web.RateLimitPlug.call(
-        conn,
-        SukhiFedi.Web.RateLimitPlug.init(bucket: "feedback", limit: 5, scale_ms: 900_000)
-      )
+    plugin_limited(conn, "feedback", 5, 900_000)
+  end
 
-    case limited do
-      %Plug.Conn{halted: true} -> limited
-      %Plug.Conn{halted: false} -> SukhiFedi.Web.PluginPlug.call(limited, SukhiFedi.Web.PluginPlug.init([]))
-    end
+  # Asking to join (docs/JOIN.md) is open to someone with no account and
+  # sends mail, so it is held the same way: 10 writes a quarter-hour per
+  # peer for the whole `/api/v1/join` family (apply, "I got it", fix the
+  # address, the edit link), one shared bucket. The per-address mail limit
+  # sits in `JoinApplications`. `GET /api/v1/join/info` reads only and
+  # falls to the forwarder below.
+  post "/api/v1/join" do
+    plugin_limited(conn, "join", 10, 900_000)
+  end
+
+  post "/api/v1/join/*_" do
+    plugin_limited(conn, "join", 10, 900_000)
   end
 
   match "/api/v1/*_" do
+    SukhiFedi.Web.PluginPlug.call(conn, SukhiFedi.Web.PluginPlug.init([]))
+  end
+
+  # Bonfire's draft groups API names its own prefix (join / leave a group).
+  match "/api/v1-bonfire/*_" do
+    SukhiFedi.Web.PluginPlug.call(conn, SukhiFedi.Web.PluginPlug.init([]))
+  end
+
+  # The Misskey-shaped paths the api node serves (:misskey_api): the compose
+  # draft and the custom emoji directory.
+  match "/api/i/*_" do
+    SukhiFedi.Web.PluginPlug.call(conn, SukhiFedi.Web.PluginPlug.init([]))
+  end
+
+  match "/api/emojis" do
+    SukhiFedi.Web.PluginPlug.call(conn, SukhiFedi.Web.PluginPlug.init([]))
+  end
+
+  match "/api/emoji" do
     SukhiFedi.Web.PluginPlug.call(conn, SukhiFedi.Web.PluginPlug.init([]))
   end
 
@@ -676,54 +688,80 @@ defmodule SukhiFedi.Web.Router do
     SukhiFedi.Web.PluginPlug.call(conn, SukhiFedi.Web.PluginPlug.init([]))
   end
 
-  # OAuth 2.0 server endpoints (`/oauth/authorize`, `/oauth/token`,
-  # `/oauth/revoke`) live on the api plugin node. PluginPlug is
-  # path-agnostic so the same forwarder handles them.
+  # OAuth 2.0 server endpoints (`/oauth/token`, `/oauth/revoke`) live on the
+  # api plugin node. PluginPlug is path-agnostic so the same forwarder
+  # handles them. The pages — sign in, pick an account, consent — are the
+  # web front's; the api only decides which of them to show
+  # (`/api/v1/sukhi/oauth/authorize`).
+  # Matrix client registration is the gateway's own (the :matrix addon).
+  match "/oauth/register" do
+    matrix(conn)
+  end
+
+  # What our authorization server says about itself (RFC 8414).
+  get "/.well-known/oauth-authorization-server" do
+    matrix? = SukhiFedi.Addon.Registry.enabled?(:matrix)
+
+    conn
+    |> put_resp_content_type("application/json")
+    |> send_resp(200, JSON.encode!(SukhiFedi.OAuth.Metadata.document(matrix?)))
+  end
+
   match "/oauth/*_" do
     SukhiFedi.Web.PluginPlug.call(conn, SukhiFedi.Web.PluginPlug.init([]))
   end
 
-  # SPA のプロフィール画面 (`/@alice`, `/@alice@example.tld`,
-  # `/@alice/followers`, `/@alice/following`) は `/@` プレフィクスで
-  # 来る。ActivityPub の actor URL は `/users/:name` 側に分けてあるので
-  # 衝突しない。Plug.Router の `*glob` は segment の先頭にしか書けず、
-  # `/@` で始まる任意のパスを 1 行で書けないので、catch-all の中で
-  # 文字列マッチして SPA に渡す。
-  # SvelteKit の client-side navigation は、次の頁の load の結果を
-  # `<path>/__data.json` で取りに来る(頁ごとの server load があるので、
-  # natadeco では全部の頁がそう)。頁と同じで、横の Node が答える ──
-  # 届かないと、SvelteKit は遷移のたびに丸ごと読み直しに倒れる。
-  # SSR が無いところ(sukhi)では今までどおり下の 404 へ。
-  # `/@…` の振り分けもここ ── `*path` は `@` で始まる segment も拾うので、
-  # 下の `match _` に置いたままだと GET は一度も届かない。
-  # `/@…` を `/people/<id>` へ案内するのは **natadeco の画面のときだけ**
-  # ── その front は `/@alice` を持たない。見分けは SSR の有無で付ける
-  # (この函数の `__data.json` と同じ印)。sukhi は `ENABLED_ADDONS=all` で
-  # deco addon も積むが、画面は `/@alice` を持つ自分の web なので、addon の
-  # 有無で分けてはいけなかった(2026-09-22、`/@kuro_admin` が
-  # `/people/33` へ飛んで 404 になった)。
-  # 頁そのもの(`/lists/:id` など)は、ビルドの `routes.json` が頁と言った
-  # path だけここで shell を返す(SukhiFedi.Web.SpaRoutes)。
+  # ── Matrix (the :matrix addon) ─────────────────────────────────────────
+  # Two doors: the Matrix APIs (client, federation, keys, media) and the
+  # well-known files that tell other servers and clients where those are.
+  # Both shut — the same 404 as any path nobody serves — unless instance.json
+  # turned the addon on; then SukhiFedi.Matrix.Plug answers.
+  # docs/MATRIX_POLYJUICE_PLAN.ja.md
+  match "/_matrix/*_" do
+    matrix(conn)
+  end
+
+  get "/.well-known/matrix/*_" do
+    matrix(conn)
+  end
+
+  # Whatever no route above names: a page of a web front (WEB_UPSTREAMS), or
+  # a crawler asking for the public preview of a profile / note at `/@alice`
+  # (`/@alice/123`). `*path` catches a `@`-leading segment too, so the split
+  # is made inside.
   get "/*path" do
-    at? = String.starts_with?(conn.request_path, "/@")
-
     cond do
-      List.last(path) == "__data.json" and SukhiFedi.Web.SSR.enabled?() ->
-        SukhiFedi.Web.SSR.render(conn)
-
-      at? and SukhiFedi.Web.SSR.enabled?() ->
-        redirect_deco_page(conn)
-
-      at? ->
-        serve_at_path(conn)
+      # A dot-led segment (`/.env`, `/.sukhi/web.json`) is the gateway's
+      # alone — never a page, never forwarded (Upstreams.dot_path?/1).
+      SukhiFedi.Web.Upstreams.dot_path?(path) ->
+        not_found(conn)
 
       true ->
-        serve_page_or_404(conn, path)
+        via_upstream(conn, fn -> serve_unclaimed(conn) end)
     end
   end
 
   match _ do
     send_resp(conn, 404, "not found")
+  end
+
+  # The web fronts behind this gateway (WEB_UPSTREAMS, see
+  # SukhiFedi.Web.Upstreams): the one that claims this path answers it.
+  # Nothing claims it — or no upstream is configured — and `fallback`
+  # is exactly what answered before.
+  defp via_upstream(conn, fallback) do
+    case SukhiFedi.Web.Upstreams.lookup(conn.method, path_segments(conn)) do
+      {:ok, upstream} -> SukhiFedi.Web.Proxy.forward(conn, upstream)
+      :none -> fallback.()
+    end
+  end
+
+  # No front claims it, and the gateway has no page of its own to give —
+  # except the preview a crawler gets for a profile or a note.
+  defp serve_unclaimed(conn) do
+    if String.starts_with?(conn.request_path, "/@"),
+      do: serve_at_path(conn),
+      else: not_found(conn)
   end
 
   # A DB pool that is full is "busy", not "a bug": the checkout waited its
@@ -741,42 +779,11 @@ defmodule SukhiFedi.Web.Router do
 
   def handle_errors(conn, _), do: conn
 
-  # natadeco のフロントは `/@alice` `/@alice/123` を持たない(人は
-  # `/people/<id>`、投稿は `/d/<slug>/p/<id>`)。連合に出ている `url` は
-  # sukhi 流のままなので、外から「元の投稿を見る」で来た人をここで
-  # 案内する。板は `GroupJson.profile_uri/1` が最初から `/d/<slug>` を
-  # 名乗っているので、ここには来ない。
-  defp redirect_deco_page(conn) do
-    case path_segments(conn) do
-      ["@" <> username] ->
-        case SukhiFedi.Accounts.by_local_username(username) do
-          %{id: id} -> redirect_to(conn, "/people/#{id}")
-          nil -> send_resp(conn, 404, "not found")
-        end
-
-      ["@" <> _username, note_id] ->
-        case SukhiFedi.Addons.Deco.slug_for_post(note_id) do
-          {:ok, slug} -> redirect_to(conn, "/d/#{slug}/p/#{note_id}")
-          _ -> send_resp(conn, 404, "not found")
-        end
-
-      _ ->
-        send_resp(conn, 404, "not found")
-    end
-  end
-
-  defp redirect_to(conn, path) do
-    conn
-    |> put_resp_header("location", path)
-    |> send_resp(302, "")
-  end
-
-  # `/@alice` (profile) and `/@alice/123` (a note) are SPA routes. For an
-  # app client we serve the SPA shell as before; for a crawler / no-JS GET
-  # with the preview enabled we render the same HTML the actor/note routes
-  # do, by re-deriving the `:name`/`:note_id` path params from the URL (the
-  # `*glob` can't bind a `/@`-leading segment, so we split here). Any other
-  # `/@…` path (followers/following) keeps falling through to the shell.
+  # `/@alice` (profile) and `/@alice/123` (a note) for a crawler / no-JS GET,
+  # with the preview enabled: the same HTML the actor/note routes give, by
+  # re-deriving the `:name`/`:note_id` path params from the URL (the `*glob`
+  # can't bind a `/@`-leading segment, so we split here). Everyone else is
+  # answered by a web front or not at all.
   defp serve_at_path(conn) do
     if PublicPreviewController.wants_html_preview?(conn) do
       case path_segments(conn) do
@@ -790,10 +797,10 @@ defmodule SukhiFedi.Web.Router do
           |> PublicPreviewController.note()
 
         _ ->
-          serve_spa(conn)
+          not_found(conn)
       end
     else
-      serve_spa(conn)
+      not_found(conn)
     end
   end
 
@@ -823,13 +830,12 @@ defmodule SukhiFedi.Web.Router do
     cond do
       wants_activity_json?(conn) -> redirect_to_ap_object(conn, id)
       wants_markdown?(conn) -> serve_post_markdown(conn, id)
-      true -> serve_spa(conn)
+      true -> via_upstream(conn, fn -> not_found(conn) end)
     end
   end
 
   defp redirect_to_ap_object(conn, id_raw) do
-    with {id, ""} <- Integer.parse(id_raw || ""),
-         {:ok, ap_id} <- SukhiFedi.Addons.Deco.ap_id_for_post(id) do
+    with {:ok, ap_id} <- SukhiFedi.Addons.Deco.ap_id_for_post(id_raw) do
       conn
       |> put_resp_header("location", ap_id)
       |> send_resp(302, "")
@@ -862,8 +868,7 @@ defmodule SukhiFedi.Web.Router do
   end
 
   defp serve_post_markdown(conn, id_raw) do
-    with {id, ""} <- Integer.parse(id_raw || ""),
-         {:ok, post} <- SukhiFedi.Addons.Deco.get_post(id) do
+    with {:ok, post} <- SukhiFedi.Addons.Deco.get_post(id_raw) do
       conn
       |> put_resp_content_type("text/markdown")
       |> send_resp(200, render_post_markdown(post))
@@ -883,58 +888,7 @@ defmodule SukhiFedi.Web.Router do
     Enum.join(parts)
   end
 
-  # With SSR_URL set (natadeco), the page comes from the Node renderer
-  # next door instead of the static shell — see SukhiFedi.Web.SSR.
-  defp serve_spa(conn) do
-    if SukhiFedi.Web.SSR.enabled?(), do: SukhiFedi.Web.SSR.render(conn), else: serve_shell(conn)
-  end
-
-  # A page of the SPA, per the build's `routes.json`. Without one, the SSR
-  # renderer (if there is one) is the authority and 404s what it does not
-  # know; with neither, nothing is claimed.
-  defp serve_page_or_404(conn, path) do
-    case SukhiFedi.Web.SpaRoutes.classify(path) do
-      :page -> serve_spa(conn)
-      :no_manifest -> if SukhiFedi.Web.SSR.enabled?(), do: serve_spa(conn), else: not_found(conn)
-      :not_page -> not_found(conn)
-    end
-  end
-
   defp not_found(conn), do: send_resp(conn, 404, "not found")
-
-  defp serve_shell(conn) do
-    # index.html refers to content-hashed chunks (`_app/immutable/...`).
-    # If a CDN (Cloudflare here) caches the HTML, the browser keeps
-    # asking for old chunk names and never sees a new SPA push. Force
-    # revalidation on the shell; the chunks themselves are
-    # cache-forever-safe because their URL changes per build.
-    case SukhiFedi.Web.StaticFiles.resolve("index.html") do
-      {source, index} ->
-        conn
-        |> put_resp_content_type("text/html; charset=utf-8")
-        |> put_resp_header("cache-control", "no-cache, must-revalidate")
-        |> put_static_source(source)
-        |> send_file(200, index)
-
-      nil ->
-        send_resp(conn, 404, "frontend not built — run `cd web && pnpm run build`")
-    end
-  end
-
-  # `INSTANCE_LOGO_URL` を決めてあるときは、ブラウザや連合先が決め打ちで
-  # 取りに来る入口(/favicon.ico など)をそちらへ回す。連合先は redirect を
-  # 追うし、短い cache にしておけば、ロゴを替えたあとに古い絵が長く残らない。
-  # 決めていなければ、同梱の一枚をそのまま配る。
-  defp serve_logo_or_static(conn, path_segments) do
-    if SukhiFedi.Config.logo_custom?() do
-      conn
-      |> put_resp_header("location", SukhiFedi.Config.logo_url())
-      |> put_resp_header("cache-control", "public, max-age=3600")
-      |> send_resp(302, "")
-    else
-      serve_static(conn, path_segments)
-    end
-  end
 
   defp serve_static(conn, path_segments) do
     if Enum.any?(path_segments, &(&1 == "..")) do
@@ -942,41 +896,31 @@ defmodule SukhiFedi.Web.Router do
     else
       relative = Path.join(path_segments)
 
-      # baked と override のどちらを出すか ─ 決め方は
-      # SukhiFedi.Web.StaticFiles の moduledoc に。
+      # どの木から出すかは SukhiFedi.Web.StaticFiles が決める(絵文字は
+      # override、そのほかは release に焼いたもの)。
       case SukhiFedi.Web.StaticFiles.resolve(relative) do
         nil ->
           send_resp(conn, 404, "")
 
-        {source, full} ->
+        full ->
           conn
-          |> put_resp_content_type(content_type_for(full))
+          |> put_resp_content_type(SukhiFedi.Web.Uploads.content_type(full))
           |> put_static_cache_control(relative)
-          |> put_static_source(source)
           |> send_static(relative, full)
       end
     end
   end
 
-  # serve_spa のコメントで「chunks は cache-forever-safe」と言っておきながら
-  # ヘッダを付け忘れていた ─ CF が BYPASS して毎回 origin まで来ていた。
-  # `_app/immutable/` は content-hash 付きなので永久キャッシュ、twemoji は
-  # 名前が安定(package 更新時だけ変わる)なので一日。それ以外は触らない。
-  defp put_static_cache_control(conn, relative) do
-    cond do
-      String.starts_with?(relative, "_app/immutable/") ->
-        put_resp_header(conn, "cache-control", "public, max-age=31536000, immutable")
-
-      String.starts_with?(relative, "twemoji/") ->
-        put_resp_header(conn, "cache-control", "public, max-age=86400")
-
-      String.starts_with?(relative, "emojis/") ->
-        put_resp_header(conn, "cache-control", "public, max-age=2592000, stale-while-revalidate=604800")
-
-      true ->
-        conn
-    end
+  # 長く持たせるのはカスタム絵文字だけ(理由は send_static)。それ以外は触らない。
+  defp put_static_cache_control(conn, "emojis/" <> _) do
+    put_resp_header(
+      conn,
+      "cache-control",
+      "public, max-age=2592000, stale-while-revalidate=604800"
+    )
   end
+
+  defp put_static_cache_control(conn, _relative), do: conn
 
   # カスタム絵文字(`emojis/`)は同じ名前で差し替えられうる(取り込み直し)
   # ので immutable にはできない。代わりに一か月は問い合わせなしで使わせ、
@@ -1000,125 +944,65 @@ defmodule SukhiFedi.Web.Router do
 
   defp send_static(conn, _relative, full), do: send_file(conn, 200, full)
 
-  # どちらの木が答えたかを一目で見えるように。今回の取り違えが 10 日
-  # 見つからなかったのは、外から確かめる方法が無かったからでもある。
-  #   curl -sI https://.../static/index.html | grep x-static-source
-  defp put_static_source(conn, source),
-    do: put_resp_header(conn, "x-static-source", to_string(source))
-
   # `/uploads/<key>` を S3 backend (rustfs) から proxy する。avatar /
   # 添付などはすべてここを通る。key は upload パイプラインが生成する
   # ランダムバイト列なので traversal は事実上不可だが、`..` segment は
   # 念のため弾く。S3 未設定の env では 503 を返す(本番でしか効かない経路)。
-  defp serve_upload(conn, path_segments) do
-    cond do
-      Enum.any?(path_segments, &(&1 == "..")) ->
-        send_resp(conn, 400, "")
+  # The one place an upload leaves the store is SukhiFedi.Web.Uploads.
+  defp serve_upload(conn, path_segments), do: SukhiFedi.Web.Uploads.serve(conn, path_segments)
 
-      not s3_enabled?() ->
-        send_resp(conn, 503, "media backend not configured")
+  @parsers [
+    parsers: [:json, :urlencoded],
+    pass: ["multipart/form-data"],
+    json_decoder: Jason,
+    body_reader: {SukhiFedi.Web.CacheBodyReader, :read_body, []}
+  ]
 
-      true ->
-        key = Enum.join(path_segments, "/")
-        proxy_from_s3(conn, key)
-    end
-  end
-
-  defp proxy_from_s3(conn, key) do
-    case ExAws.S3.get_object(s3_bucket(), key) |> ExAws.request() do
-      {:ok, %{body: body, headers: headers}} ->
-        ct = header_value(headers, "content-type") || content_type_for(key)
-
-        conn
-        |> put_resp_content_type(ct)
-        # Upload keys are random and content-addressed by birth — a given
-        # `/uploads/<key>` never changes — so let browsers and any CDN in
-        # front cache it hard instead of re-proxying the full bytes
-        # through the BEAM from rustfs on every view.
-        |> put_resp_header("cache-control", "public, max-age=31536000, immutable")
-        # Media is data, never executable. Lock the response down so an
-        # uploaded `.html` / `.svg` can't run script in our origin, stop
-        # MIME sniffing, and force non-media types to download rather than
-        # render as a page. (Overrides the gateway's general CSP.)
-        |> put_resp_header("content-security-policy", "default-src 'none'; sandbox")
-        |> put_resp_header("x-content-type-options", "nosniff")
-        |> put_resp_header("content-disposition", media_disposition(ct))
-        |> send_resp(200, body)
-
-      {:error, {:http_error, 404, _}} ->
-        send_resp(conn, 404, "")
-
-      {:error, reason} ->
-        require Logger
-        Logger.warning("serve_upload: s3 get_object failed key=#{key} reason=#{inspect(reason)}")
-        send_resp(conn, 502, "")
-    end
-  end
-
-  # Real media renders inline; anything else (an uploaded text/html or
-  # image/svg+xml, which can carry script) is forced to download so it
-  # can't render as a page in our origin.
-  defp media_disposition("image/svg+xml"), do: "attachment"
-  defp media_disposition("image/" <> _), do: "inline"
-  defp media_disposition("video/" <> _), do: "inline"
-  defp media_disposition("audio/" <> _), do: "inline"
-  defp media_disposition(_), do: "attachment"
-
-  defp header_value(headers, name) when is_list(headers) do
-    target = String.downcase(name)
-
-    Enum.find_value(headers, fn
-      {k, v} -> if String.downcase(to_string(k)) == target, do: v
-      _ -> nil
-    end)
-  end
-
-  defp header_value(_, _), do: nil
-
-  defp s3_enabled?, do: Application.get_env(:sukhi_fedi, :s3, [])[:enabled] == true
-  defp s3_bucket, do: Application.get_env(:sukhi_fedi, :s3, [])[:bucket] || "media"
-
-  defp content_type_for(path) do
-    case Path.extname(path) |> String.downcase() do
-      ".png" -> "image/png"
-      ".jpg" -> "image/jpeg"
-      ".jpeg" -> "image/jpeg"
-      ".gif" -> "image/gif"
-      ".webp" -> "image/webp"
-      ".svg" -> "image/svg+xml"
-      ".ico" -> "image/x-icon"
-      ".mp4" -> "video/mp4"
-      ".webm" -> "video/webm"
-      ".mp3" -> "audio/mpeg"
-      ".ogg" -> "audio/ogg"
-      # SvelteKit ビルド成果物。.js は ES module として読まれるので
-      # text/javascript が必須(application/octet-stream だと browser
-      # が module load を拒否する)。
-      ".js" -> "text/javascript"
-      ".mjs" -> "text/javascript"
-      ".css" -> "text/css"
-      ".html" -> "text/html; charset=utf-8"
-      ".json" -> "application/json"
-      ".map" -> "application/json"
-      # PWA の manifest。octet-stream だと browser が読まずに捨てる。
-      ".webmanifest" -> "application/manifest+json"
-      ".woff" -> "font/woff"
-      ".woff2" -> "font/woff2"
-      ".ttf" -> "font/ttf"
-      _ -> "application/octet-stream"
-    end
-  end
+  defp parse_body(%Plug.Conn{path_info: ["_matrix", "media" | _]} = conn, _opts), do: conn
+  defp parse_body(conn, _opts), do: Plug.Parsers.call(conn, Plug.Parsers.init(@parsers))
 
   # Reads the addon config at request time — set via env vars in
   # config/runtime.exs (ENABLED_ADDONS, DISABLE_ADDONS, ADDON_PRESETS).
+  # The one check that the :matrix addon is on, for all of its doors.
+  defp matrix(conn, serve \\ &SukhiFedi.Matrix.Plug.call(&1, [])) do
+    if SukhiFedi.Addon.Registry.enabled?(:matrix),
+      do: serve.(conn),
+      else: send_resp(conn, 404, "not found")
+  end
+
   defp nodeinfo_monitor_enabled? do
+    configured? = Application.get_env(:sukhi_fedi, :nodeinfo_monitor_configured, false)
     enabled = Application.get_env(:sukhi_fedi, :enabled_addons, :all)
     disabled = Application.get_env(:sukhi_fedi, :disabled_addons, [])
 
     cond do
+      not configured? -> false
       :nodeinfo_monitor in disabled -> false
       enabled == :all -> true
       true -> :nodeinfo_monitor in enabled
+    end
+  end
+
+  defp frontend_configured? do
+    Application.get_env(:sukhi_fedi, :frontend_configured, false)
+  end
+
+  # An open door into the plugin node with its own per-peer limit, on top of
+  # the global bucket. The limit lives here and only here; the peer id is
+  # held in the in-memory bucket and never stored with what was sent.
+  defp plugin_limited(conn, bucket, limit, scale_ms) do
+    limited =
+      SukhiFedi.Web.RateLimitPlug.call(
+        conn,
+        SukhiFedi.Web.RateLimitPlug.init(bucket: bucket, limit: limit, scale_ms: scale_ms)
+      )
+
+    case limited do
+      %Plug.Conn{halted: true} ->
+        limited
+
+      %Plug.Conn{halted: false} ->
+        SukhiFedi.Web.PluginPlug.call(limited, SukhiFedi.Web.PluginPlug.init([]))
     end
   end
 end

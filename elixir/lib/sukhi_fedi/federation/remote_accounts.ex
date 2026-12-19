@@ -11,8 +11,10 @@ defmodule SukhiFedi.Federation.RemoteAccounts do
   signature verifier, not the outbound signer.
   """
 
+  alias SukhiFedi.Accounts
   alias SukhiFedi.AP.Emojis
-  alias SukhiFedi.Repo
+  alias SukhiFedi.AccountRepo
+  alias SukhiFedi.Names
   alias SukhiFedi.Schema.Account
 
   @doc """
@@ -50,6 +52,10 @@ defmodule SukhiFedi.Federation.RemoteAccounts do
       mergeable = %{
         display_name: actor_json["name"],
         summary: actor_json["summary"],
+        actor_type: actor_type(actor_json["type"]),
+        group_openness: group_openness(actor_json["openness"]),
+        group_accepts_joins: boolean_or_nil(get_in(actor_json, ["capabilities", "acceptsJoins"])),
+        group_posting_restricted_to_mods: boolean_or_nil(actor_json["postingRestrictedToMods"]),
         fields: property_values(actor_json["attachment"]),
         emojis: Emojis.from_tag(actor_json["tag"]),
         inbox_url: actor_json["inbox"],
@@ -70,24 +76,41 @@ defmodule SukhiFedi.Federation.RemoteAccounts do
       # Location and birthday are the person's to take back, so on a complete
       # Person (one that carries its inbox) absence means "cleared" and the
       # mirror drops them; a degraded doc leaves them alone, like the rest.
+      # The shared inbox goes the same way: delivery prefers it to the inbox,
+      # so one the actor stopped declaring must not outlive its document.
       identity = Map.merge(identity, entries(actor_json))
 
-      case Repo.get_by(Account, actor_uri: actor_uri) do
+      case Accounts.by_actor_uri(actor_uri) do
         nil ->
           # New row: blanks are fine; restore the historical defaults so a
           # nameless actor still shows its handle and summary is "" not nil.
           attrs = Map.merge(identity, insert_defaults(mergeable, username))
-          %Account{} |> Account.changeset_remote(attrs) |> Repo.insert() |> then_decorate(actor_json)
+          %Account{}
+          |> Account.changeset_remote(attrs)
+          |> AccountRepo.insert()
+          |> then_named()
+          |> then_decorate(actor_json)
 
         %Account{} = existing ->
           # Merge only the fields the fetched doc actually carries.
           attrs = Map.merge(identity, present_only(mergeable))
-          existing |> Account.changeset_remote(attrs) |> Repo.update() |> then_decorate(actor_json)
+          existing
+          |> Account.changeset_remote(attrs)
+          |> AccountRepo.update()
+          |> then_named()
+          |> then_decorate(actor_json)
       end
     end
   end
 
   def upsert_from_actor_json(_, _), do: {:error, :invalid_actor}
+
+  # Nothing the actor makes can be stored before its name record is there.
+  defp then_named({:ok, account}) do
+    with {:ok, _} <- Names.ensure(account), do: {:ok, account}
+  end
+
+  defp then_named(other), do: other
 
   # Avatar decorations are not in the Person document; a Misskey-family origin
   # serves them from its own API. Read them in the background, only for actors
@@ -109,7 +132,7 @@ defmodule SukhiFedi.Federation.RemoteAccounts do
   # FEP-844e: remember what the actor's host says it implements. A failure
   # here must never fail the ingest that found the document.
   defp learn_capabilities(actor_json) do
-    SukhiShared.PeerCapabilities.learn(Repo, actor_json)
+    SukhiShared.PeerCapabilities.learn(AccountRepo, actor_json)
   rescue
     e -> require Logger; Logger.warning("peer capabilities: #{Exception.message(e)}")
   end
@@ -177,6 +200,20 @@ defmodule SukhiFedi.Federation.RemoteAccounts do
     end
   end
 
+  # Actor type and group capabilities are identity-shaped facts, but a sparse
+  # document may omit them. Keep only values the document actually carries;
+  # `present_only/1` then stops a partial refetch from clobbering them.
+  defp actor_type(type) when is_binary(type) and byte_size(type) <= 64, do: type
+  defp actor_type(_), do: nil
+
+  defp group_openness(openness) when openness in ["open", "moderated", "invite_only"],
+    do: openness
+
+  defp group_openness(_), do: nil
+
+  defp boolean_or_nil(value) when is_boolean(value), do: value
+  defp boolean_or_nil(_), do: nil
+
   defp shared_inbox(actor_json) do
     case get_in(actor_json, ["endpoints", "sharedInbox"]) do
       v when is_binary(v) -> v
@@ -223,7 +260,8 @@ defmodule SukhiFedi.Federation.RemoteAccounts do
   defp entries(%{"inbox" => inbox} = actor_json) when is_binary(inbox) do
     %{
       location: text_or_nil(actor_json["vcard:Address"]),
-      birthday: birthday(actor_json["vcard:bday"])
+      birthday: birthday(actor_json["vcard:bday"]),
+      shared_inbox_url: shared_inbox(actor_json)
     }
   end
 

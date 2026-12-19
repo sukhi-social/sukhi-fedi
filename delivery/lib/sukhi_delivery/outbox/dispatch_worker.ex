@@ -14,7 +14,7 @@ defmodule SukhiDelivery.Outbox.DispatchWorker do
 
     * structural results (`:ok`, `:no_recipients`, `:ignored`,
       `:no_handler`, `:no_actor`, `:no_followee`, `:missing_account`,
-      `:missing_fields`, `:bad_json`) — done. Retry can't help.
+      `:missing_fields`, `:bad_json`, `:deleted`) — done. Retry can't help.
     * transient results (`:translate_failed`, `:crashed`) — the
       translator (the gateway's native `fedify.*` service) is the only
       signer, so a gateway restart or OOM makes *every* outbound activity

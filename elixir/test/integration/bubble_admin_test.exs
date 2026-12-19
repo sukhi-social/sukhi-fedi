@@ -5,12 +5,13 @@ defmodule SukhiFedi.Integration.BubbleAdminTest do
   @moduletag :integration
 
   alias SukhiFedi.Addons.Moderation
-  alias SukhiFedi.Schema.{Account, BubbleInstance}
+  alias SukhiFedi.Schema.Account
+  alias SukhiFedi.Views.Server
   alias SukhiFedi.Web.Admin.Render
 
   defp remote!(username, domain),
     do:
-      Repo.insert!(%Account{
+      insert_account!(%Account{
         username: username,
         display_name: username,
         summary: "",
@@ -21,7 +22,7 @@ defmodule SukhiFedi.Integration.BubbleAdminTest do
     remote!("a", "misskey.io")
     remote!("b", "misskey.io")
     remote!("c", "hackers.pub")
-    Repo.insert!(%Account{username: "local", display_name: "local", summary: ""})
+    insert_account!(%Account{username: "local", display_name: "local", summary: ""})
 
     all = Moderation.known_domains()
 
@@ -49,15 +50,15 @@ defmodule SukhiFedi.Integration.BubbleAdminTest do
   end
 
   test "list_bubble_instances returns rows newest-first" do
-    Repo.insert!(%BubbleInstance{domain: "one.example"})
-    Repo.insert!(%BubbleInstance{domain: "two.example"})
+    for d <- ["one.example", "two.example"],
+        do: SukhiFedi.Servers.put(d, %{bubble: true}) |> Repo.insert_or_update!()
 
     assert Moderation.list_bubble_instances() |> Enum.map(& &1.domain) ==
              ["two.example", "one.example"]
   end
 
   test "the bubble admin template renders in every branch" do
-    row = %BubbleInstance{domain: "neighbor.example", inserted_at: ~N[2026-06-20 00:00:00]}
+    row = %Server{domain: "neighbor.example", registered_at: ~U[2026-06-20 00:00:00Z]}
 
     # searched, with suggestions
     html =

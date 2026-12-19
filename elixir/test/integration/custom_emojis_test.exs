@@ -6,7 +6,7 @@ defmodule SukhiFedi.Integration.CustomEmojisTest do
 
   alias SukhiFedi.{CustomEmojis, Notes, Repo}
   alias SukhiFedi.Schema.Account
-  alias SukhiFedi.Schema.CustomEmoji
+  alias SukhiFedi.Views.Emoji
 
   describe "cache" do
     test "a re-registered local emoji is seen at once, not after the TTL" do
@@ -38,23 +38,23 @@ defmodule SukhiFedi.Integration.CustomEmojisTest do
         aliases: ["cat_test", "neko_test"]
       }
 
-      assert {:ok, %CustomEmoji{} = emoji} = CustomEmojis.register(attrs)
+      assert {:ok, %Emoji{} = emoji} = CustomEmojis.register(attrs)
       assert emoji.shortcode == "blobcat_test"
       assert emoji.category == "Cats"
       assert "cat_test" in emoji.aliases
 
       # Find by bare name
-      assert %CustomEmoji{} = CustomEmojis.get_local("blobcat_test")
+      assert %Emoji{} = CustomEmojis.get_local("blobcat_test")
 
       # Find by colon-wrapped name
-      assert %CustomEmoji{} = CustomEmojis.get_local(":blobcat_test:")
+      assert %Emoji{} = CustomEmojis.get_local(":blobcat_test:")
 
       # Find by local @. suffix
-      assert %CustomEmoji{} = CustomEmojis.get_local(":blobcat_test@.:")
+      assert %Emoji{} = CustomEmojis.get_local(":blobcat_test@.:")
 
       # Find by alias
-      assert %CustomEmoji{} = CustomEmojis.get_local("cat_test")
-      assert %CustomEmoji{} = CustomEmojis.get_local(":neko_test:")
+      assert %Emoji{} = CustomEmojis.get_local("cat_test")
+      assert %Emoji{} = CustomEmojis.get_local(":neko_test:")
     end
 
     test "updates existing emoji on conflict" do
@@ -71,11 +71,11 @@ defmodule SukhiFedi.Integration.CustomEmojisTest do
       for n <- 1..2, do: {:ok, _} = CustomEmojis.register(%{name: "once_only", url: "https://example.com/#{n}.png"})
 
       import Ecto.Query
-      assert Repo.aggregate(from(e in CustomEmoji, where: e.shortcode == "once_only"), :count) == 1
+      assert Repo.aggregate(from(e in Emoji, where: e.shortcode == "once_only"), :count) == 1
     end
 
     test "the database itself refuses a second local row with the same shortcode" do
-      row = fn -> %CustomEmoji{} |> CustomEmoji.changeset(%{shortcode: "db_says", image_url: "https://example.com/a.png"}) end
+      row = fn -> %Emoji{} |> Emoji.changeset(%{shortcode: "db_says", image_url: "https://example.com/a.png"}) end
 
       assert {:ok, _} = Repo.insert(row.())
       assert {:error, changeset} = Repo.insert(row.())
@@ -116,7 +116,7 @@ defmodule SukhiFedi.Integration.CustomEmojisTest do
 
     alias SukhiFedi.Schema.{AdminAudit, OutboxEvent}
 
-    defp admin!(u), do: Repo.insert!(%Account{username: u, display_name: u, summary: ""})
+    defp admin!(u), do: insert_account!(%Account{username: u, display_name: u, summary: ""})
 
     defp item(name, extra \\ %{}),
       do: Map.merge(%{"shortcode" => name, "image_url" => "https://example.com/#{name}.png"}, extra)
@@ -141,15 +141,15 @@ defmodule SukhiFedi.Integration.CustomEmojisTest do
                %{index: 3, shortcode: nil, status: :error, error: :not_an_object}
              ] = results
 
-      assert %CustomEmoji{category: "Pack"} = CustomEmojis.get_local("imp_a")
-      assert %CustomEmoji{} = CustomEmojis.get_local("imp_a2")
+      assert %Emoji{category: "Pack"} = CustomEmojis.get_local("imp_a")
+      assert %Emoji{} = CustomEmojis.get_local("imp_a2")
       assert CustomEmojis.get_local("imp_no_url") == nil
 
-      audit = Repo.one(from(a in AdminAudit, where: a.action == "emoji_imported"))
+      audit = SukhiFedi.AccountRepo.one(from(a in AdminAudit, where: a.action == "emoji_imported"))
       assert audit.admin_account_id == admin.id
       assert audit.metadata["count"] == 2
 
-      assert Repo.aggregate(
+      assert SukhiFedi.AccountRepo.aggregate(
                from(e in OutboxEvent, where: e.subject == "sns.outbox.admin.emoji_imported"),
                :count,
                :id
@@ -161,7 +161,7 @@ defmodule SukhiFedi.Integration.CustomEmojisTest do
       assert {:ok, %{imported: 1}} = CustomEmojis.import_many([item("imp_dup", %{"category" => "A"})], admin.id)
       assert {:ok, %{imported: 1}} = CustomEmojis.import_many([item("imp_dup", %{"category" => "B"})], admin.id)
 
-      assert Repo.aggregate(from(e in CustomEmoji, where: e.shortcode == "imp_dup"), :count, :id) == 1
+      assert Repo.aggregate(from(e in Emoji, where: e.shortcode == "imp_dup"), :count, :id) == 1
       assert CustomEmojis.get_local("imp_dup").category == "B"
     end
 
@@ -171,7 +171,7 @@ defmodule SukhiFedi.Integration.CustomEmojisTest do
       assert {:ok, %{imported: 1}} =
                CustomEmojis.import_many([item("imp_dom", %{"domain" => "evil.example"})], admin.id)
 
-      assert %CustomEmoji{domain: nil} = CustomEmojis.get_local("imp_dom")
+      assert %Emoji{domain: nil} = CustomEmojis.get_local("imp_dom")
     end
 
     test "dry_run checks and reports but writes nothing, not even an audit row" do
@@ -181,13 +181,13 @@ defmodule SukhiFedi.Integration.CustomEmojisTest do
                CustomEmojis.import_many([item("imp_dry"), %{}], admin.id, dry_run: true)
 
       assert CustomEmojis.get_local("imp_dry") == nil
-      refute Repo.exists?(from(a in AdminAudit, where: a.admin_account_id == ^admin.id))
+      refute SukhiFedi.AccountRepo.exists?(from(a in AdminAudit, where: a.admin_account_id == ^admin.id))
     end
 
     test "all-invalid input writes nothing (no empty audit row)" do
       admin = admin!("imp_admin4")
       assert {:ok, %{imported: 0, failed: 2}} = CustomEmojis.import_many([%{}, 1], admin.id)
-      refute Repo.exists?(from(a in AdminAudit, where: a.admin_account_id == ^admin.id))
+      refute SukhiFedi.AccountRepo.exists?(from(a in AdminAudit, where: a.admin_account_id == ^admin.id))
     end
 
     test "empty and oversized batches are refused" do
@@ -219,6 +219,6 @@ defmodule SukhiFedi.Integration.CustomEmojisTest do
   # Same helper social_test.exs and conversations_test.exs each carry.
   defp create_account!(username) do
     %Account{username: username, display_name: username, summary: ""}
-    |> Repo.insert!()
+    |> insert_account!()
   end
 end

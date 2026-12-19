@@ -1,0 +1,72 @@
+(* SPDX-License-Identifier: AGPL-3.0-or-later *)
+(* matrix.build: 例と試しのための、イベントを作る短い道具。
+   ts(origin_server_ts)を流して作る:  3 -> member "IMA" "@alice" "@alice" "join" <"CREATE">
+   prev_events は空で作る。要るときは after で付ける:  2 -> member … -> after <"CREATE"> *)
+use matrix.event;
+
+(* power_levels。users のほかは既定の値(users_default 0、state_default 50、ban 50、kick 50、invite 0、
+   events_default 0、redact 50) *)
+levels : (Str | Int)* => Pl;
+levels := _ -> u |-> (u | 0 | <> | 50 | 50 | 50 | 0 | 0 | 50 | <>);
+
+(* 版 ver の部屋を作る。more は additional_creators(v12) *)
+createIn : Str => Str* => Str => Str => Int => Ev;
+createIn ver more id sender := _ -> ts |-> (id | "m.room.create" | "" | sender | ts | <> | (ver | sender | more | () -> Fed.Federated) -> Body.Create | <>);
+
+(* room version 11 の部屋を作る *)
+create : Str => Str => Int => Ev;
+create id sender := _ -> createIn "11" <> id sender;
+
+member : Str => Str => Str => Str => Str* => Int => Ev;
+member id sender key m auth := _ -> ts |-> (id | "m.room.member" | key | sender | ts | auth | m -> Body.Member | <>);
+
+(* restricted な部屋に、via が通して入る *)
+joinVia : Str => Str => Str => Str* => Int => Ev;
+joinVia id sender via auth := _ -> ts |-> (id | "m.room.member" | sender | sender | ts | auth | ("join" | via) -> Body.MemberVia | <>);
+
+(* 第三者の招き。signed は (mxid | token | 通った公開鍵) *)
+invite3p : Str => Str => Str => Signed => Str* => Int => Ev;
+invite3p id sender key signed auth := _ -> ts |-> (id | "m.room.member" | key | sender | ts | auth | ("invite" | signed) -> Body.Member3p | <>);
+
+(* m.room.third_party_invite。token が state_key、keys は公開鍵 *)
+pending3p : Str => Str => Str => Str* => Str* => Int => Ev;
+pending3p id sender token keys auth := _ -> ts |-> (id | "m.room.third_party_invite" | token | sender | ts | auth | keys -> Body.Invite3p | <>);
+
+power : Str => Str => (Str | Int)* => Str* => Int => Ev;
+power id sender users auth := _ -> ts |-> (id | "m.room.power_levels" | "" | sender | ts | auth | users -> levels -> Body.Power | <>);
+
+rules : Str => Str => Str => Str* => Int => Ev;
+rules id sender r auth := _ -> ts |-> (id | "m.room.join_rules" | "" | sender | ts | auth | r -> Body.Rules | <>);
+
+topic : Str => Str => Str* => Int => Ev;
+topic id sender auth := _ -> ts |-> (id | "m.room.topic" | "" | sender | ts | auth | () -> Body.Plain | <>);
+
+(* よく使う始まり: alice が作り、public にして、bob・charlie・zara が入った部屋 *)
+initialEvents : Ev*;
+initialEvents := <
+  1 -> create "CREATE" "@alice",
+  2 -> member "IMA" "@alice" "@alice" "join" <"CREATE"> -> after <"CREATE">,
+  3 -> power "IPOWER" "@alice" <("@alice" | 100)> <"CREATE", "IMA">,
+  4 -> rules "IJR" "@alice" "public" <"CREATE", "IMA", "IPOWER">,
+  5 -> member "IMB" "@bob" "@bob" "join" <"CREATE", "IJR", "IPOWER">,
+  6 -> member "IMC" "@charlie" "@charlie" "join" <"CREATE", "IJR", "IPOWER">,
+  7 -> member "IMZ" "@zara" "@zara" "join" <"CREATE", "IJR", "IPOWER">
+>;
+
+initialState : StateMap;
+initialState := initialEvents -> map entryOf;
+
+(* 状態に、いくつかのイベントをかぶせる(同じ場所は、あとのイベントが勝つ) *)
+onto : StateMap => Ev* => StateMap;
+onto base := _ -> map entryOf -> fold_left (base -> boardOf) boardStep -> boardList;
+
+(* 始まりの状態に、いくつかのイベントをかぶせる *)
+withEvents : Ev* => StateMap;
+withEvents := _ -> onto initialState;
+
+putAuth : (Ev | AuthState) => AuthState;
+putAuth := _ -> (e | acc) |-> acc -> setSlot (e -> slot) e;
+
+(* イベントを並べて、認可の状態にする(同じ場所は、あとのイベントが勝つ) *)
+authOf : Ev* => AuthState;
+authOf := _ -> fold_left <> putAuth;

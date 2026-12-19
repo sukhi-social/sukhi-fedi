@@ -10,9 +10,9 @@
 
 import { config } from './config.ts';
 import { getClient } from './client.ts';
-import { destroySession, saveSession } from './session.ts';
+import { destroySession, dropActive, dropAll, dropSeat, replaceToken, setMe, type Seat } from './session.ts';
 import { Unauthorized, NotFound, type Ctx } from './http.ts';
-import type { Page, TokenSet } from './types.ts';
+import type { Account, Page, TokenSet } from './types.ts';
 
 export class GatewayError extends Error {
   status: number;
@@ -44,16 +44,23 @@ type Init = {
   form?: FormData;
   query?: Record<string, string | string[] | undefined>;
   notFound?: boolean; // 404 を NotFound にする(頁の 404 にしたいとき)
+  accept?: string; // 既定は application/json。流れ(text/event-stream)を読むときだけ変える
+  signal?: AbortSignal; // 待つのをやめるとき(流れを読みおえた・相手が去ったとき)
+  background?: boolean; // だれも見ていない定期の取得。「後ろに回してよい」と名乗る(gateway の待機列が、人を先に通す)
+  cookie?: string; // ブラウザの session cookie を添えるとき(アカウントを足すログイン。gateway が、いまの人の横に足す)
 };
 
-// 同時に飛んだ 401 が、それぞれ refresh を叩かないように、セッションごとに一本へ束ねる。
+// 同時に飛んだ 401 が、それぞれ refresh を叩かないように、refresh token ごとに一本へ束ねる。
 // refresh token は使うと rotate するので、並行に叩くと片方が負ける。
+// (束ねる鍵はセッションではなく token そのもの ── マルチアカウントで、引きなおしのあいだに切り替わっても、
+// 新しいトークンは持ち主の段に戻る。session.ts の replaceToken。)
 const refreshing = new Map<string, Promise<TokenSet | null>>();
 
-async function refresh(ctx: Ctx): Promise<TokenSet | null> {
+async function refresh(ctx: Ctx, old: TokenSet | undefined): Promise<TokenSet | null> {
   const s = ctx.session;
-  if (!s?.token?.refresh_token) return null;
-  const inflight = refreshing.get(s.id);
+  if (!s || !old?.refresh_token) return null;
+  const key = old.refresh_token;
+  const inflight = refreshing.get(key);
   if (inflight) return inflight;
 
   const p = (async () => {
@@ -64,21 +71,20 @@ async function refresh(ctx: Ctx): Promise<TokenSet | null> {
         headers: { 'content-type': 'application/json', ...clientHeaders(ctx) },
         body: JSON.stringify({
           grant_type: 'refresh_token',
-          refresh_token: s.token!.refresh_token,
+          refresh_token: key,
           client_id: client.client_id,
           client_secret: client.client_secret
         })
       });
       if (!res.ok) return null;
       const t = (await res.json()) as TokenSet;
-      s.token = t;
-      saveSession(s);
+      replaceToken(s, old, t);
       return t;
     } catch {
       return null;
     }
-  })().finally(() => refreshing.delete(s.id));
-  refreshing.set(s.id, p);
+  })().finally(() => refreshing.delete(key));
+  refreshing.set(key, p);
   return p;
 }
 
@@ -96,8 +102,13 @@ export async function gw(ctx: Ctx, method: string, path: string, init: Init = {}
     if (s) url += (path.includes('?') ? '&' : '?') + s;
   }
 
+  // 送りはじめたときの人のトークン。返事を待つあいだに別のタブで切り替わっても、引きなおし・再送・
+  // 「切れた」の知らせは、この人のぶんだけ(replaceToken は入れ物を替えないので、引きなおしたあとも同じ)。
+  const token = ctx.session?.token;
   const send = (anonymous = false) => {
-    const headers: Record<string, string> = { accept: 'application/json', ...clientHeaders(ctx) };
+    const headers: Record<string, string> = { accept: init.accept ?? 'application/json', ...clientHeaders(ctx) };
+    if (init.background) headers['x-sukhi-purpose'] = 'background';
+    if (init.cookie) headers.cookie = init.cookie;
     let body: BodyInit | undefined;
     if (init.json !== undefined) {
       headers['content-type'] = 'application/json';
@@ -105,24 +116,23 @@ export async function gw(ctx: Ctx, method: string, path: string, init: Init = {}
     } else if (init.form) {
       body = init.form;
     }
-    const token = ctx.session?.token;
     if (auth !== false && token && !anonymous) headers.authorization = `Bearer ${token.access_token}`;
-    return fetch(url, { method, headers, body });
+    return fetch(url, { method, headers, body, signal: init.signal });
   };
 
-  if (auth === true && !ctx.session?.token) throw new Unauthorized();
+  if (auth === true && !token) throw new Unauthorized();
 
   let res = await send();
 
   if (auth === true && res.status === 401) {
-    if (await refresh(ctx)) res = await send();
-    if (res.status === 401) throw new Unauthorized();
+    if (await refresh(ctx, token)) res = await send();
+    if (res.status === 401) throw new Unauthorized(token);
   }
 
   // 'optional' は、入っていれば見える範囲が広がる、というだけの読み。トークンが古くて 401 でも、
   // 取り直してだめなら、匿名で読み直す(公開のものまで読めなくならないように)。終わらせはしない。
-  if (auth === 'optional' && res.status === 401 && ctx.session?.token) {
-    if (await refresh(ctx)) res = await send();
+  if (auth === 'optional' && res.status === 401 && token) {
+    if (await refresh(ctx, token)) res = await send();
     if (res.status === 401) res = await send(true);
   }
 
@@ -138,6 +148,15 @@ export async function gwJson<T>(ctx: Ctx, method: string, path: string, init: In
   const res = await gw(ctx, method, path, init);
   if (res.status === 204) return null as T;
   return (await res.json()) as T;
+}
+
+// プロフィールと設定(update_credentials)を書いて、返ってきた「自分」を、書いた人の段にひかえ直す(ナビのアイコンも、これを読む)。
+// 持ち主は、送る前のトークン ── 返事を待つあいだに別のタブで切り替わっても、いまの人に、前の人の「自分」を置かない。
+export async function updateMe(ctx: Ctx, form: FormData): Promise<Account> {
+  const owner = ctx.session?.token;
+  const updated = await gwJson<Account>(ctx, 'PATCH', '/api/v1/accounts/update_credentials', { form });
+  if (ctx.session) setMe(ctx.session, updated, owner);
+  return updated;
 }
 
 // Link: <…max_id=N>; rel="next" から、次のページの印(max_id)を読む。
@@ -193,6 +212,65 @@ export async function gwCookie<T = Record<string, unknown>>(
   if (cookie) headers.cookie = `session_token=${cookie}`;
   const token = ctx.session?.token;
   if (token) headers.authorization = `Bearer ${token.access_token}`;
+  // 変える呼び出しは、cookie の持ち主が、いま見せている人と同じときだけ送る。
+  // アカウントを入れ替えて使うので、別のタブの切り替えで cookie の先頭が別の人になっていることがある
+  // ── そのまま送ると、その人のログインの要素や合言葉を変えてしまう。
+  // 頁が見ていた人(?as=)があれば、送る直前にも、いまの人と同じかを見なおす(確かめを待つあいだに、別のタブで切り替わることがある)。
+  // 持ち主が読めないとき(届かない・名前が無い)は、送らない。cookie が無い(manageable: false)ときは、gateway がそのまま断る。
+  const me = token ? ctx.session?.me : undefined;
+  if (method === 'POST' && me) {
+    const refuse = (error: string): CookieReply<T> => ({ status: 409, body: { error } as T & { error?: string }, setCookies: [] });
+    const shown = ctx.url.searchParams.get('as');
+    if (shown !== null && shown !== me.id) return refuse('account_mismatch');
+    const owner = await callCookie<{ acct?: string; manageable?: boolean }>('GET', '/auth/state', { ...headers });
+    if (owner.status !== 200 || (owner.body.manageable !== false && !owner.body.acct)) return refuse('account_unverified');
+    if (owner.body.manageable !== false && owner.body.acct !== me.username) return refuse('account_mismatch');
+    const liveId = ctx.session?.token ? ctx.session.me?.id : undefined;
+    if (liveId !== me.id) return refuse('account_mismatch');
+  }
+  return callCookie<T>(method, path, headers, json);
+}
+
+// ── ブラウザの cookie だけで聞く口 ────────────────────────────────
+// 同意の頁(/oauth/authorize)は、ブラウザが持っている session cookie を、あるだけ見て決める:
+// 同名の session_token が二つ(古い host-only と、新しい Domain 付き)・複数アカウントの session_tokens。
+// bearer は添えない ── この郵便局の札は、いまブラウザで入っている人とは別の人かもしれず、
+// api は、添えられた bearer を「この呼び手」と読んでしまう。
+// この返事で、もう Set-Cookie を積んであれば(加入の直後など)、それを足した形 ── ブラウザが次に送ってくるはずのもの。
+// 積んだ名前は、要求に来ていたほうを置き換える(消す Set-Cookie なら、外す)。
+export function browserSessions(ctx: Pick<Ctx, 'req'> & Partial<Pick<Ctx, 'cookies'>>): string {
+  let pairs = (ctx.req.headers.cookie ?? '')
+    .split(';')
+    .map((p) => p.trim())
+    .filter((p) => /^session_tokens?=/.test(p));
+  for (const c of ctx.cookies ?? []) {
+    const m = /^(session_tokens?)=([^;]*)/.exec(c);
+    if (!m) continue;
+    pairs = pairs.filter((p) => !p.startsWith(`${m[1]}=`));
+    const cleared = !m[2] || /;\s*max-age=0\b/i.test(c) || /;\s*expires=thu, 01 jan 1970/i.test(c);
+    if (!cleared) pairs.push(`${m[1]}=${m[2]}`);
+  }
+  return pairs.join('; ');
+}
+
+export async function gwBrowser<T = Record<string, unknown>>(
+  ctx: Ctx,
+  method: 'GET' | 'POST',
+  path: string,
+  json?: unknown
+): Promise<CookieReply<T>> {
+  const headers: Record<string, string> = { accept: 'application/json', ...clientHeaders(ctx) };
+  const cookie = browserSessions(ctx);
+  if (cookie) headers.cookie = cookie;
+  return callCookie<T>(method, path, headers, json);
+}
+
+async function callCookie<T>(
+  method: 'GET' | 'POST',
+  path: string,
+  headers: Record<string, string>,
+  json?: unknown
+): Promise<CookieReply<T>> {
   let body: string | undefined;
   if (json !== undefined) {
     headers['content-type'] = 'application/json';
@@ -203,25 +281,71 @@ export async function gwCookie<T = Record<string, unknown>>(
   return { status: res.status, body: parsed, setCookies: res.headers.getSetCookie() };
 }
 
-// この郵便局の預かりものを閉じる(出る・合言葉を変えたあと)。gateway にも失効を伝える(RFC 7009、ベストエフォート)。
-export async function endSession(ctx: Ctx): Promise<void> {
-  const s = ctx.session;
-  if (s?.token) {
-    try {
-      const client = await getClient();
-      await fetch(`${config.gateway}/oauth/revoke`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', ...clientHeaders(ctx) },
-        body: JSON.stringify({
-          token: s.token.access_token,
-          client_id: client.client_id,
-          client_secret: client.client_secret
-        })
-      });
-    } catch {
-      // そっとしておく。落ちても、出るのは止めない。
-    }
+// gateway にトークンの失効を伝える(RFC 7009、ベストエフォート)。落ちても、出るのは止めない。
+async function revokeToken(ctx: Ctx, token: TokenSet): Promise<void> {
+  try {
+    const client = await getClient();
+    await fetch(`${config.gateway}/oauth/revoke`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', ...clientHeaders(ctx) },
+      body: JSON.stringify({ token: token.access_token, client_id: client.client_id, client_secret: client.client_secret })
+    });
+  } catch {
+    // そっとしておく。
   }
-  if (s) destroySession(s.id);
+}
+
+// 控えから外れたアカウント(同じ人で入りなおした・多すぎた)のトークンを返す。
+export async function revokeSeats(ctx: Ctx, seats: Seat[]): Promise<void> {
+  await Promise.all(seats.map((seat) => revokeToken(ctx, seat.token)));
+}
+
+// ブラウザの session cookie(gateway のもの)を、この郵便局のアカウントの並びに合わせる。
+//   forget   このブラウザから出たアカウント。残っていると、次に入るとき「どのアカウントで?」に並んでしまう
+//   primary  いま使っているアカウント。ログインと安全の設定(cookie 専用)は、cookie の先頭の人に効くので
+// 返ってきた Set-Cookie を、そのままブラウザへ。合わせきれたら true ── 切り替えは、これを見て決める(accounts.ts)。
+// 出るときは見ない(出るのは止めない)。
+export async function alignBrowser(ctx: Ctx, opts: { forget?: string[]; primary?: string }): Promise<boolean> {
+  try {
+    let ok = true;
+    if (opts.forget?.length) {
+      const r = await gwBrowser(ctx, 'POST', '/auth/sessions/remove', { usernames: opts.forget });
+      for (const c of r.setCookies) ctx.cookies.push(c);
+      ok &&= r.status === 200;
+    }
+    if (opts.primary) {
+      const r = await gwBrowser(ctx, 'POST', '/auth/sessions/primary', { username: opts.primary });
+      for (const c of r.setCookies) ctx.cookies.push(c);
+      ok &&= r.status === 200;
+    }
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+// ログインが切れた人を外す(Unauthorized を受けたところ: http.ts と、公開の頁の maybeMe)。外すのは、切れたトークンの人だけ
+// ── 待つあいだに別のタブで切り替わっていても、いまの人は巻きこまない。ブラウザの cookie も、残った人に合わせる。
+export async function letGo(ctx: Ctx, e: Unauthorized): Promise<Seat | undefined> {
+  const s = ctx.session;
+  if (!s) return undefined;
+  const gone = dropSeat(s, e.token ?? s.token);
+  const forget = gone?.me ? [gone.me.username] : [];
+  if (forget.length || s.me) await alignBrowser(ctx, { forget, primary: s.me?.username });
+  return gone;
+}
+
+// この郵便局から、いまのアカウントを外す(出る・合言葉を変えたあと)。gateway にも失効を伝える。
+// ほかのアカウントが残っていれば、その先頭がいまの人になり、札(sukhi_sid)は残る。`all` なら、ぜんぶ外して札も閉じる。
+export async function endSession(ctx: Ctx, opts: { all?: boolean } = {}): Promise<void> {
+  const s = ctx.session;
+  if (s) {
+    const gone = opts.all ? dropAll(s) : [dropActive(s)].filter((x): x is Seat => !!x);
+    await revokeSeats(ctx, gone);
+    const forget = gone.map((seat) => seat.me?.username).filter((u): u is string => !!u);
+    await alignBrowser(ctx, { forget, primary: s.me?.username });
+    if (s.token) return;
+    destroySession(s.id);
+  }
   ctx.setCookie('sukhi_sid', '', { maxAge: 0, httpOnly: true });
 }

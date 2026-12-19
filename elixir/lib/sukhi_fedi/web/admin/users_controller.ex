@@ -10,8 +10,9 @@ defmodule SukhiFedi.Web.Admin.UsersController do
   import Ecto.Query
   import Plug.Conn
 
+  alias SukhiFedi.Accounts
   alias SukhiFedi.Addons.Moderation
-  alias SukhiFedi.Repo
+  alias SukhiFedi.AccountRepo
   alias SukhiFedi.Schema.Account
   alias SukhiFedi.Web.Admin.Render
 
@@ -22,8 +23,7 @@ defmodule SukhiFedi.Web.Admin.UsersController do
     page = parse_page(conn.params["page"])
 
     base =
-      from a in Account,
-        where: is_nil(a.domain),
+      from a in Accounts.local_people(),
         order_by: [asc: a.username]
 
     base =
@@ -38,7 +38,7 @@ defmodule SukhiFedi.Web.Admin.UsersController do
       base
       |> limit(@page_size)
       |> offset(^((page - 1) * @page_size))
-      |> Repo.all()
+      |> AccountRepo.all()
 
     Render.send_page(conn, "users/index.html.eex",
       page_title: "Users",
@@ -93,9 +93,9 @@ defmodule SukhiFedi.Web.Admin.UsersController do
   end
 
   defp find_local(id) do
-    case Integer.parse(to_string(id)) do
-      {n, ""} ->
-        case Repo.get(Account, n) do
+    case SukhiShared.Uuid.cast(id) do
+      {:ok, id} ->
+        case Accounts.get(id) do
           %Account{domain: nil} = a -> {:ok, a}
           _ -> :error
         end

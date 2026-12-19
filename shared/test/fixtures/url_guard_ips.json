@@ -1,0 +1,157 @@
+{
+  "_about": "Addresses and what the SSRF guard says about each: \"public\", or the name and CIDR of the row that refuses it (\"outer > inner\" when an IPv6 form carries an IPv4 address). SukhiShared.UrlGuard.check_ip/1 must answer these; another implementation of the same table (sara/fedi/ipguard.sara on #223) should too.",
+  "examples": [
+    {
+      "ip": "1.1.1.1",
+      "expect": "public"
+    },
+    {
+      "ip": "93.184.216.34",
+      "expect": "public"
+    },
+    {
+      "ip": "192.0.80.239",
+      "expect": "public"
+    },
+    {
+      "ip": "0.0.0.0",
+      "expect": "this network 0.0.0.0/8"
+    },
+    {
+      "ip": "10.0.0.5",
+      "expect": "private 10.0.0.0/8"
+    },
+    {
+      "ip": "100.64.0.1",
+      "expect": "carrier-grade NAT 100.64.0.0/10"
+    },
+    {
+      "ip": "100.128.0.1",
+      "expect": "public"
+    },
+    {
+      "ip": "127.0.0.1",
+      "expect": "loopback 127.0.0.0/8"
+    },
+    {
+      "ip": "169.254.169.254",
+      "expect": "link-local 169.254.0.0/16"
+    },
+    {
+      "ip": "172.16.0.1",
+      "expect": "private 172.16.0.0/12"
+    },
+    {
+      "ip": "172.31.255.255",
+      "expect": "private 172.16.0.0/12"
+    },
+    {
+      "ip": "172.32.0.1",
+      "expect": "public"
+    },
+    {
+      "ip": "192.0.0.5",
+      "expect": "IETF protocol assignments 192.0.0.0/24"
+    },
+    {
+      "ip": "192.0.2.5",
+      "expect": "documentation (TEST-NET-1) 192.0.2.0/24"
+    },
+    {
+      "ip": "192.168.1.10",
+      "expect": "private 192.168.0.0/16"
+    },
+    {
+      "ip": "224.0.0.1",
+      "expect": "multicast and reserved 224.0.0.0/3"
+    },
+    {
+      "ip": "255.255.255.255",
+      "expect": "multicast and reserved 224.0.0.0/3"
+    },
+    {
+      "ip": "::",
+      "expect": "IPv4-compatible (unspecified, loopback) ::/96"
+    },
+    {
+      "ip": "::1",
+      "expect": "IPv4-compatible (unspecified, loopback) ::/96"
+    },
+    {
+      "ip": "::7f00:1",
+      "expect": "IPv4-compatible (unspecified, loopback) ::/96"
+    },
+    {
+      "ip": "::ffff:7f00:1",
+      "expect": "IPv4-mapped ::ffff:0:0/96 > loopback 127.0.0.0/8"
+    },
+    {
+      "ip": "::ffff:808:808",
+      "expect": "public"
+    },
+    {
+      "ip": "64:ff9b::7f00:1",
+      "expect": "NAT64 64:ff9b::/96 > loopback 127.0.0.0/8"
+    },
+    {
+      "ip": "64:ff9b::a00:1",
+      "expect": "NAT64 64:ff9b::/96 > private 10.0.0.0/8"
+    },
+    {
+      "ip": "64:ff9b::808:808",
+      "expect": "public"
+    },
+    {
+      "ip": "64:ff9b:1::1",
+      "expect": "local-use NAT64 64:ff9b:1::/48"
+    },
+    {
+      "ip": "100::1",
+      "expect": "discard-only 100::/64"
+    },
+    {
+      "ip": "2001:0:4136:e378:8000:63bf:3fff:fdd2",
+      "expect": "Teredo 2001::/32"
+    },
+    {
+      "ip": "2001:db8::1",
+      "expect": "documentation 2001:db8::/32"
+    },
+    {
+      "ip": "2002:7f00:1::",
+      "expect": "6to4 2002::/16 > loopback 127.0.0.0/8"
+    },
+    {
+      "ip": "2002:a00:1::1",
+      "expect": "6to4 2002::/16 > private 10.0.0.0/8"
+    },
+    {
+      "ip": "2002:808:808::",
+      "expect": "public"
+    },
+    {
+      "ip": "fc00::1",
+      "expect": "unique local fc00::/7"
+    },
+    {
+      "ip": "fd12:3456::1",
+      "expect": "unique local fc00::/7"
+    },
+    {
+      "ip": "fe80::1",
+      "expect": "link-local fe80::/10"
+    },
+    {
+      "ip": "ff02::1",
+      "expect": "multicast ff00::/8"
+    },
+    {
+      "ip": "ff05::2",
+      "expect": "multicast ff00::/8"
+    },
+    {
+      "ip": "2606:4700:4700::1111",
+      "expect": "public"
+    }
+  ]
+}

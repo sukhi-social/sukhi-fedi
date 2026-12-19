@@ -1,13 +1,22 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 defmodule SukhiDelivery.Delivery.FedifyClient do
   @moduledoc """
-  NATS Micro client for the Bun `fedify` service.
+  NATS Micro client for the `fedify` service (served by the gateway's
+  `SukhiFedi.Fedi.Service`).
 
   Wraps request/reply to the service endpoints:
 
     * `fedify.translate.v1` — build ActivityPub JSON-LD from a domain object
-    * `fedify.sign.v1`      — sign an outbound HTTP request envelope
     * `fedify.verify.v1`    — verify an incoming signed HTTP request
+
+  There is no sign endpoint: the delivery worker signs in process with
+  `SukhiShared.HttpSignature`, so a private key never rides NATS.
+
+  In the single-BEAM `combined` release the service is in this very VM, so
+  the release names it (`config :sukhi_delivery, :fedify_service, Mod`) and
+  these calls go to `Mod.call/2` directly: same JSON-shaped answers, no
+  socket hop to ourselves, and no NATS connection of our own
+  (`SukhiDelivery.Application`). Unset (separate delivery node): NATS.
 
   The service is queue-grouped (`fedify-workers`) on the Bun side so
   multiple replicas share load automatically.
@@ -20,10 +29,9 @@ defmodule SukhiDelivery.Delivery.FedifyClient do
     request("fedify.translate.v1", %{object_type: object_type, payload: payload})
   end
 
-  @spec sign(map()) :: {:ok, term()} | {:error, term()}
-  def sign(payload) when is_map(payload) do
-    request("fedify.sign.v1", payload)
-  end
+  @doc "The in-process service module, or nil when this node reaches it over NATS."
+  @spec local_service() :: module() | nil
+  def local_service, do: Application.get_env(:sukhi_delivery, :fedify_service)
 
   @spec verify(map()) :: {:ok, term()} | {:error, term()}
   def verify(payload) when is_map(payload) do
@@ -32,6 +40,10 @@ defmodule SukhiDelivery.Delivery.FedifyClient do
 
   @spec ping() :: :ok | {:ok, binary()} | {:error, term()}
   def ping do
+    if local_service(), do: :ok, else: ping_nats()
+  end
+
+  defp ping_nats do
     case Gnat.request(:gnat_delivery, "fedify.ping.v1", "pong", receive_timeout: @timeout) do
       {:ok, %{body: "pong"}} -> :ok
       {:ok, %{body: other}} -> {:ok, other}
@@ -40,6 +52,13 @@ defmodule SukhiDelivery.Delivery.FedifyClient do
   end
 
   defp request(subject, payload) do
+    case local_service() do
+      nil -> request_nats(subject, payload)
+      service -> service.call(subject, payload)
+    end
+  end
+
+  defp request_nats(subject, payload) do
     body = JSON.encode!(payload)
 
     case Gnat.request(:gnat_delivery, subject, body, receive_timeout: @timeout) do

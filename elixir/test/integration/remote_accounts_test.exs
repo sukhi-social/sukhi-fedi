@@ -11,7 +11,6 @@ defmodule SukhiFedi.Integration.RemoteAccountsTest do
   @moduletag :integration
 
   alias SukhiFedi.Federation.RemoteAccounts
-  alias SukhiFedi.Repo
   alias SukhiFedi.Schema.Account
 
   @uri "https://remote.example/users/bob"
@@ -46,6 +45,31 @@ defmodule SukhiFedi.Integration.RemoteAccountsTest do
     assert refetched.banner_url == "https://remote.example/banner.png"
     assert refetched.inbox_url == "https://remote.example/users/bob/inbox"
     assert refetched.public_key_pem == "PEMDATA"
+  end
+
+  test "a Group actor's joinability and posting rules are mirrored without clobbering" do
+    actor =
+      Map.merge(full_actor(), %{
+        "id" => "https://bonfire.example/pub/group/libs",
+        "preferredUsername" => "libs",
+        "type" => "Group",
+        "openness" => "moderated",
+        "capabilities" => %{"acceptsJoins" => true},
+        "postingRestrictedToMods" => false
+      })
+
+    {:ok, group} = RemoteAccounts.upsert_from_actor_json(actor)
+
+    assert group.actor_type == "Group"
+    assert group.group_openness == "moderated"
+    assert group.group_accepts_joins == true
+    assert group.group_posting_restricted_to_mods == false
+
+    {:ok, sparse} =
+      RemoteAccounts.upsert_from_actor_json(%{"id" => actor["id"], "preferredUsername" => "libs"})
+
+    assert sparse.actor_type == "Group"
+    assert sparse.group_openness == "moderated"
   end
 
   test "a remote bio is sanitized HTML and its emoji tags are mirrored" do
@@ -88,6 +112,20 @@ defmodule SukhiFedi.Integration.RemoteAccountsTest do
 
     {:ok, a} = RemoteAccounts.upsert_from_actor_json(Map.put(full_actor(), "vcard:bday", "nope"))
     assert a.birthday == nil
+  end
+
+  test "a shared inbox the actor stopped declaring is cleared; a degraded doc keeps it" do
+    shared = Map.put(full_actor(), "endpoints", %{"sharedInbox" => "https://remote.example/inbox"})
+
+    {:ok, a} = RemoteAccounts.upsert_from_actor_json(shared)
+    assert a.shared_inbox_url == "https://remote.example/inbox"
+
+    {:ok, a} = RemoteAccounts.upsert_from_actor_json(%{"id" => @uri, "preferredUsername" => "bob"})
+    assert a.shared_inbox_url == "https://remote.example/inbox"
+
+    {:ok, a} = RemoteAccounts.upsert_from_actor_json(full_actor())
+    assert a.shared_inbox_url == nil
+    assert a.inbox_url == "https://remote.example/users/bob/inbox"
   end
 
   test "a refetch still applies a genuinely-changed field" do
@@ -158,6 +196,6 @@ defmodule SukhiFedi.Integration.RemoteAccountsTest do
     # nil (same as the original code's `summary: ... || ""`); the point here is
     # the handle fallback for display_name.
     assert acct.summary in [nil, ""]
-    assert Repo.get(Account, acct.id)
+    assert SukhiFedi.AccountRepo.get(Account, acct.id)
   end
 end

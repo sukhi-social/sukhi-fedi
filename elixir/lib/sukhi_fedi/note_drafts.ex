@@ -20,15 +20,18 @@ defmodule SukhiFedi.NoteDrafts do
       its draft once the note is actually posted.
   """
 
+  import SukhiShared.Uuid, only: [is_uuid: 1]
+
   import Ecto.Query
 
   alias SukhiFedi.Repo
-  alias SukhiFedi.Schema.{Account, NoteDraft}
+  alias SukhiFedi.Schema.Account
+  alias SukhiFedi.Views.Draft
 
   @doc "The account's draft, or `nil`."
-  @spec get(Account.t() | integer()) :: NoteDraft.t() | nil
+  @spec get(Account.t() | integer()) :: Draft.t() | nil
   def get(%Account{id: aid}), do: get(aid)
-  def get(account_id) when is_integer(account_id), do: owned(account_id)
+  def get(account_id) when is_uuid(account_id), do: owned(account_id)
 
   @doc """
   Save the account's draft, replacing the one already there (one draft
@@ -37,12 +40,12 @@ defmodule SukhiFedi.NoteDrafts do
   `{:error, changeset}` if a field doesn't validate.
   """
   @spec upsert(Account.t() | integer(), map()) ::
-          {:ok, NoteDraft.t()} | {:error, Ecto.Changeset.t()}
+          {:ok, Draft.t()} | {:error, Ecto.Changeset.t()}
   def upsert(%Account{id: aid}, attrs), do: upsert(aid, attrs)
 
-  def upsert(account_id, attrs) when is_integer(account_id) do
-    (owned(account_id) || %NoteDraft{})
-    |> NoteDraft.changeset(Map.put(attrs, "account_id", account_id))
+  def upsert(account_id, attrs) when is_uuid(account_id) do
+    (owned(account_id) || %Draft{})
+    |> Draft.changeset(Map.put(attrs, "account_id", account_id))
     |> Repo.insert_or_update()
   end
 
@@ -54,16 +57,16 @@ defmodule SukhiFedi.NoteDrafts do
   @spec delete(Account.t() | integer()) :: :ok
   def delete(%Account{id: aid}), do: delete(aid)
 
-  def delete(account_id) when is_integer(account_id) do
+  def delete(account_id) when is_uuid(account_id) do
     case owned(account_id) do
       nil -> :ok
-      %NoteDraft{} = draft -> with {:ok, _} <- Repo.delete(draft), do: :ok
+      %Draft{} = draft -> with {:ok, _} <- Repo.delete(draft), do: :ok
     end
   end
 
   # The single ownership gate: a draft is only ever fetched scoped to the
   # asking account, so no read or write can touch another author's.
   defp owned(account_id) do
-    Repo.one(from(d in NoteDraft, where: d.account_id == ^account_id))
+    Repo.one(from(d in Draft, where: d.account_id == ^account_id))
   end
 end

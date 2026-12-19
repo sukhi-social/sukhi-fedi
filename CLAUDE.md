@@ -4,6 +4,9 @@ Read first:
 
 - `docs/ARCHITECTURE.md` — canonical; where processes run and why.
 - `docs/CODE_STYLE.md` — the separation style; where concerns live.
+- `docs/README.md` — the table of contents, ordered value → use → host → build.
+  A new doc starts with two lines before any technology: its **intent**, and
+  the **reader's problem** (a hypothesis until someone has told us).
 
 The one rule from CODE_STYLE.md: **every security or performance
 property lives in exactly one place, and structure routes all paths
@@ -18,9 +21,9 @@ Practical notes:
   is the right version — no per-command prefix.
 - Entry points all live in the Makefile — `make` lists them.
   `make dev` runs the whole thing locally with no Docker.
-- Tests: `make test` (unit, every layer), `make test-pglite`
+- Tests: `make test` (unit, every layer), `make test-pgrust`
   (DB integration, no docker).
-- TypeScript in `bun/` (a Node 24+ sidecar, kept under its old name) is checked
-  with `pnpm run check` in that directory (type-only).
+- `scripts/lib/pgrust.sh` fetches and starts the pgrust server (a
+  PostgreSQL-compatible binary) that `make dev` and `make test-pgrust` use.
 - Every source file starts with
   `# SPDX-License-Identifier: AGPL-3.0-or-later`.

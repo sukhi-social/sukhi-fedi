@@ -3,7 +3,7 @@ defmodule SukhiApi.Capabilities.AdminEmojis do
   @moduledoc """
   Bulk custom-emoji import for admins — `/api/admin/emojis`, not
   Mastodon-compatible. Same gates as the rest of `/api/admin/*`: an OAuth
-  bearer with `admin:write` (router) and `is_admin` (`AdminAuth`).
+  bearer with `admin:write` and `is_admin`, both checked by the router.
 
       POST /api/admin/emojis
       {"emojis": [{"shortcode": "blobcat", "image_url": "https://…/blobcat.png",
@@ -23,13 +23,21 @@ defmodule SukhiApi.Capabilities.AdminEmojis do
                    {"index": 1, "shortcode": "x", "status": "error",
                     "error": "invalid_emoji_attributes"}, …]}
 
+  `GET /api/admin/emojis` (`admin:read`) is this server's emoji, for gov's
+  list: `{"items": [...], "categories": [...]}`, each item with
+  `shortcode`, `url`, `static_url`, `category`, `aliases`,
+  `visible_in_picker` and `created_at`, ordered by category and shortcode.
+  Unlike `/api/v1/custom_emojis` it carries no HTTP revalidation headers,
+  so gov sees an import on its next read.
+
   Reading and validating live on the gateway's `SukhiFedi.CustomEmojis`
-  (`import_many/3`); this module only gates, decodes and renders.
+  (`list_local/1`, `list_categories/0`, `import_many/3`); this module only
+  gates, decodes and renders.
   """
 
   use SukhiApi.Capability, addon: :mastodon_api
 
-  alias SukhiApi.{AdminAuth, GatewayRpc}
+  alias SukhiApi.GatewayRpc
 
   # Mirrors SukhiFedi.CustomEmojis @max_import, for the error message only —
   # the gateway is what enforces it.
@@ -37,12 +45,38 @@ defmodule SukhiApi.Capabilities.AdminEmojis do
 
   @impl true
   def routes do
-    [{:post, "/api/admin/emojis", &import_emojis/1, scope: "admin:write"}]
+    [
+      {:get, "/api/admin/emojis", &list_emojis/1, scope: "admin:read"},
+      {:post, "/api/admin/emojis", &import_emojis/1, scope: "admin:write"}
+    ]
+  end
+
+  def list_emojis(_req) do
+    with {:ok, list} when is_list(list) <- GatewayRpc.run(SukhiFedi.CustomEmojis, :list_local, []),
+         {:ok, categories} when is_list(categories) <-
+           GatewayRpc.run(SukhiFedi.CustomEmojis, :list_categories, []) do
+      ok(200, %{items: Enum.map(list, &render_emoji/1), categories: categories})
+    else
+      other -> rpc_error(other)
+    end
+  end
+
+  defp render_emoji(%{} = e) do
+    %{
+      shortcode: e.shortcode,
+      url: e.image_url,
+      static_url: Map.get(e, :static_url) || e.image_url,
+      category: Map.get(e, :category),
+      aliases: Map.get(e, :aliases) || [],
+      visible_in_picker: Map.get(e, :visible_in_picker, true),
+      created_at: SukhiApi.Views.Timestamp.iso8601(Map.get(e, :registered_at))
+    }
   end
 
   def import_emojis(req) do
-    with {:ok, admin} <- AdminAuth.require_admin(req),
-         {:ok, items, dry_run?} <- parse(req) do
+    admin = req.assigns.current_account
+
+    with {:ok, items, dry_run?} <- parse(req) do
       case GatewayRpc.run(SukhiFedi.CustomEmojis, :import_many, [items, admin.id, [dry_run: dry_run?]]) do
         {:ok, summary} -> ok(200, render(summary))
         {:error, :empty} -> ok(400, %{error: "emojis_empty"})
@@ -50,7 +84,6 @@ defmodule SukhiApi.Capabilities.AdminEmojis do
         other -> rpc_error(other)
       end
     else
-      {:error, :forbidden} -> ok(403, %{error: "admin_required"})
       {:error, :emojis_required} -> ok(400, %{error: "emojis_required"})
     end
   end

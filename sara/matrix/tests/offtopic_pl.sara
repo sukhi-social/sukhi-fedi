@@ -1,0 +1,14 @@
+(* 出力: main = (<(("m.room.create" | "") | "CREATE"), (("m.room.join_rules" | "") | "IJR"), (("m.room.member" | "@alice") | "IMA"), (("m.room.member" | "@bob") | "IMB"), (("m.room.member" | "@charlie") | "IMC"), (("m.room.member" | "@zara") | "IMZ"), (("m.room.power_levels" | "") | "PC")> | <>) *)
+(* SPDX-License-Identifier: AGPL-3.0-or-later *)
+(* alice → bob → charlie と力を渡して、charlie が自分の力を 0 に下げた。
+   片方の枝には alice の PA しかないが、鎖の差から PB も入り、PC が残る(Synapse の test_offtopic_pl) *)
+use matrix.event;
+use matrix.auth;
+use matrix.build;
+use matrix.stateres;
+
+pa := 8 -> power "PA" "@alice" <("@alice" | 100), ("@bob" | 50)> <"CREATE", "IMA", "IPOWER">;
+pb := 9 -> power "PB" "@bob" <("@alice" | 100), ("@bob" | 50), ("@charlie" | 50)> <"CREATE", "IMB", "PA">;
+pc := 10 -> power "PC" "@charlie" <("@alice" | 100), ("@bob" | 50), ("@charlie" | 0)> <"CREATE", "IMC", "PB">;
+
+main := <<pc> -> withEvents, <pa> -> withEvents> -> resolve (initialEvents ++ <pa, pb, pc>) tryAuthorize;

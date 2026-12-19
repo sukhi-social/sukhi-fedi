@@ -184,12 +184,12 @@ defmodule SukhiApi.Capabilities.DecoTest do
       assert [%{"id" => 42}] = JSON.decode!(resp.body)
     end
 
-    test "before_id / since_id / limit が opts に乗る" do
+    test "before_id / since_id / limit が opts に乗る(id は UUID の文字列のまま)" do
       stub([
-        {{:list_flow, ["hinata", [since_id: 5, before_id: 9, limit: 20]]}, {:ok, []}}
+        {{:list_flow, ["hinata", [since_id: "01939e80-0000-7000-8000-000000000005", before_id: "01939e80-0000-7000-8000-000000000009", limit: 20]]}, {:ok, []}}
       ])
 
-      {:ok, resp} = get("/api/v1/deco/hinata/flow?limit=20&before_id=9&since_id=5")
+      {:ok, resp} = get("/api/v1/deco/hinata/flow?limit=20&before_id=01939e80-0000-7000-8000-000000000009&since_id=01939e80-0000-7000-8000-000000000005")
       assert resp.status == 200
     end
   end
@@ -264,9 +264,9 @@ defmodule SukhiApi.Capabilities.DecoTest do
       assert [%{"id" => 42}] = JSON.decode!(resp.body)
     end
 
-    test "before_id と limit は、数として渡る（ゴミは落とす）" do
-      stub([{{:list_posts, ["hinata", [before_id: 99, limit: 10]]}, {:ok, []}}])
-      {:ok, resp} = get("/api/v1/deco/hinata/posts?limit=10&before_id=99")
+    test "before_id は文字列のまま、limit は数として渡る（ゴミは落とす）" do
+      stub([{{:list_posts, ["hinata", [before_id: "01939e80-0000-7000-8000-000000000099", limit: 10]]}, {:ok, []}}])
+      {:ok, resp} = get("/api/v1/deco/hinata/posts?limit=10&before_id=01939e80-0000-7000-8000-000000000099")
       assert resp.status == 200
 
       stub([{{:list_posts, ["hinata", []]}, {:ok, []}}])
@@ -276,18 +276,19 @@ defmodule SukhiApi.Capabilities.DecoTest do
 
     test "before_activity_at は日時として渡る（動きのあった順の続き）" do
       stub([
-        {{:list_posts, ["hinata", [before_activity_at: ~U[2026-08-20 12:00:00Z], before_id: 99]]},
+        {{:list_posts,
+          ["hinata", [before_activity_at: ~U[2026-08-20 12:00:00Z], before_id: "01939e80-0000-7000-8000-000000000099"]]},
          {:ok, []}}
       ])
 
       {:ok, resp} =
-        get("/api/v1/deco/hinata/posts?before_id=99&before_activity_at=2026-08-20T12:00:00Z")
+        get("/api/v1/deco/hinata/posts?before_id=01939e80-0000-7000-8000-000000000099&before_activity_at=2026-08-20T12:00:00Z")
 
       assert resp.status == 200
 
       # 壊れた日時は落とす
-      stub([{{:list_posts, ["hinata", [before_id: 99]]}, {:ok, []}}])
-      {:ok, resp} = get("/api/v1/deco/hinata/posts?before_id=99&before_activity_at=not-a-date")
+      stub([{{:list_posts, ["hinata", [before_id: "01939e80-0000-7000-8000-000000000099"]]}, {:ok, []}}])
+      {:ok, resp} = get("/api/v1/deco/hinata/posts?before_id=01939e80-0000-7000-8000-000000000099&before_activity_at=not-a-date")
       assert resp.status == 200
     end
 

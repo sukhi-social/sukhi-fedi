@@ -2,9 +2,11 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
 # Weekly restore-verification for sukhi-fedi backups. An untested backup is
-# theater. This proves the latest restic snapshot is intact AND that the
-# Postgres dump actually pg_restores into a throwaway database with sane row
-# counts — the failure you never want to discover at 3am during a real outage.
+# theater. This proves the latest restic snapshot is intact, holds a copy of the
+# store, AND that the Postgres dump actually pg_restores into a throwaway
+# database with sane row counts — the failure you never want to discover at 3am
+# during a real outage. The store copy is only checked to be there; opening it
+# takes the application (README.md).
 #
 # DORMANT until installed — see infra/backup/README.md.
 set -euo pipefail
@@ -39,6 +41,13 @@ dump_file="$(find "$stage" -name '*.dump' | head -1)"
 [ -n "$dump_file" ] || { log "FAIL: no .dump in latest snapshot"; exit 1; }
 log "restored: $dump_file"
 
+log "restore the store copy"
+restic restore latest --include "ecto_hosi" --include "backup-info.json" --target "$stage"
+events="$(find "$stage" -type d -path '*/datalevin/ecto_hosi/events' | head -1)"
+{ [ -n "$events" ] && [ -f "$events/tail.log" ] && [ -f "${events%/datalevin/ecto_hosi/events}/backup-info.json" ]; } ||
+  { log "FAIL: no store copy in latest snapshot"; exit 1; }
+log "restored: $events"
+
 log "spin throwaway postgres ($PG_IMAGE)"
 docker run -d --rm --name "$scratch" \
   -e POSTGRES_PASSWORD=verify -e POSTGRES_USER="$PG_USER" -e POSTGRES_DB="$PG_DB" \
@@ -58,12 +67,12 @@ count() {
   docker exec -e PGPASSWORD=verify "$scratch" \
     psql -U "$PG_USER" -d "$PG_DB" -tAc "SELECT count(*) FROM $1" 2>/dev/null | tr -d '[:space:]'
 }
-notes="$(count notes)"
-inbound="$(count inbound_events)"
-log "restored counts: notes=${notes:-ERR} inbound_events=${inbound:-ERR}"
+accounts="$(count accounts)"
+audits="$(count admin_audits)"
+log "restored counts: accounts=${accounts:-ERR} admin_audits=${audits:-ERR}"
 
-if ! { [ -n "${notes:-}" ] && [ "${notes}" -ge 0 ] 2>/dev/null; }; then
-  log "FAIL: notes count not readable after restore"
+if ! { [ -n "${accounts:-}" ] && [ "${accounts}" -ge 0 ] 2>/dev/null; }; then
+  log "FAIL: accounts count not readable after restore"
   exit 1
 fi
 

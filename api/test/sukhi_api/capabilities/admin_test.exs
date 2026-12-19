@@ -11,6 +11,8 @@ defmodule SukhiApi.Capabilities.AdminTest do
     def call(SukhiFedi.Addons.Moderation, fun, args, _t), do: lookup(:fake_moderation, fun, args)
     def call(SukhiFedi.Stats, fun, args, _t), do: lookup(:fake_stats, fun, args)
     def call(SukhiFedi.OAuth, fun, args, _t), do: lookup(:fake_oauth, fun, args)
+    def call(SukhiFedi.Announcements, fun, args, _t), do: lookup(:fake_announcements, fun, args)
+    def call(SukhiFedi.BlockImpact, fun, args, _t), do: lookup(:fake_impact, fun, args)
     def call(_, _, _, _), do: {:error, :not_connected}
 
     defp lookup(env_key, fun, args) do
@@ -36,7 +38,9 @@ defmodule SukhiApi.Capabilities.AdminTest do
       accounts: Application.get_env(:sukhi_api, :fake_accounts),
       moderation: Application.get_env(:sukhi_api, :fake_moderation),
       stats: Application.get_env(:sukhi_api, :fake_stats),
-      oauth: Application.get_env(:sukhi_api, :fake_oauth)
+      oauth: Application.get_env(:sukhi_api, :fake_oauth),
+      announcements: Application.get_env(:sukhi_api, :fake_announcements),
+      impact: Application.get_env(:sukhi_api, :fake_impact)
     }
 
     Application.put_env(:sukhi_api, :gateway_rpc_impl, FakeRpc)
@@ -44,6 +48,8 @@ defmodule SukhiApi.Capabilities.AdminTest do
     Application.put_env(:sukhi_api, :fake_accounts, %{})
     Application.put_env(:sukhi_api, :fake_moderation, %{})
     Application.put_env(:sukhi_api, :fake_stats, %{})
+    Application.put_env(:sukhi_api, :fake_announcements, %{})
+    Application.put_env(:sukhi_api, :fake_impact, %{})
 
     on_exit(fn ->
       restore(:gateway_rpc_impl, prev.rpc)
@@ -52,6 +58,8 @@ defmodule SukhiApi.Capabilities.AdminTest do
       restore(:fake_moderation, prev.moderation)
       restore(:fake_stats, prev.stats)
       restore(:fake_oauth, prev.oauth)
+      restore(:fake_announcements, prev.announcements)
+      restore(:fake_impact, prev.impact)
     end)
 
     :ok
@@ -60,9 +68,26 @@ defmodule SukhiApi.Capabilities.AdminTest do
   defp restore(key, nil), do: Application.delete_env(:sukhi_api, key)
   defp restore(key, v), do: Application.put_env(:sukhi_api, key, v)
 
-  defp admin_fixture(id \\ 1) do
+  # the account numbered n, as a UUIDv7 id
+  defp report_fixture do
     %{
-      id: id,
+      id: uuid(1),
+      status: "open",
+      comment: "spam",
+      account: user_fixture(2, "reporter"),
+      target: user_fixture(3, "bad"),
+      note: nil,
+      resolved_at: nil,
+      resolved_by: nil,
+      inserted_at: ~U[2026-04-20 10:00:00Z]
+    }
+  end
+
+  defp uuid(n), do: "019a0000-0000-7000-8000-" <> String.pad_leading(Integer.to_string(n), 12, "0")
+
+  defp admin_fixture(n \\ 1) do
+    %{
+      id: uuid(n),
       username: "root",
       display_name: "Root",
       summary: "",
@@ -77,10 +102,10 @@ defmodule SukhiApi.Capabilities.AdminTest do
     }
   end
 
-  defp user_fixture(id, username, overrides \\ %{}) do
+  defp user_fixture(n, username, overrides \\ %{}) do
     Map.merge(
       %{
-        id: id,
+        id: uuid(n),
         username: username,
         display_name: String.capitalize(username),
         summary: "",
@@ -165,6 +190,18 @@ defmodule SukhiApi.Capabilities.AdminTest do
       assert Enum.at(body["items"], 0)["is_admin"] == false
     end
 
+    test "local=true is passed on as a filter" do
+      args = [%{local: true}, SukhiApi.OffsetPagination.parse("local=true")]
+
+      Application.put_env(:sukhi_api, :fake_accounts, %{
+        {:list_accounts, args} => {:ok, {[], 7}}
+      })
+
+      req = authed("GET", "/api/admin/accounts", admin_fixture(), ["admin:read"], %{query: "local=true"})
+      {:ok, resp} = Router.handle(req)
+      assert JSON.decode!(resp.body)["pagination"]["total"] == 7
+    end
+
     test "clamps per_page > 100 to 100" do
       Application.put_env(:sukhi_api, :fake_accounts, %{list_accounts: {:ok, {[], 0}}})
 
@@ -185,7 +222,7 @@ defmodule SukhiApi.Capabilities.AdminTest do
       suspended =
         user_fixture(10, "alice", %{
           suspended_at: ~U[2026-04-21 12:00:00Z],
-          suspended_by_id: 1,
+          suspended_by_id: uuid(1),
           suspension_reason: "spam"
         })
 
@@ -194,7 +231,7 @@ defmodule SukhiApi.Capabilities.AdminTest do
       })
 
       req =
-        authed("POST", "/api/admin/accounts/10/suspend", admin_fixture(), ["admin:write"], %{
+        authed("POST", "/api/admin/accounts/#{uuid(10)}/suspend", admin_fixture(), ["admin:write"], %{
           body: JSON.encode!(%{"reason" => "spam"})
         })
 
@@ -204,14 +241,14 @@ defmodule SukhiApi.Capabilities.AdminTest do
       body = JSON.decode!(resp.body)
       assert body["suspended"] == true
       assert body["suspension_reason"] == "spam"
-      assert body["suspended_by_id"] == "1"
+      assert body["suspended_by_id"] == uuid(1)
     end
 
     test "404 on missing account" do
       Application.put_env(:sukhi_api, :fake_moderation, %{suspend_account: {:error, :not_found}})
 
       req =
-        authed("POST", "/api/admin/accounts/999/suspend", admin_fixture(), ["admin:write"], %{
+        authed("POST", "/api/admin/accounts/#{uuid(999)}/suspend", admin_fixture(), ["admin:write"], %{
           body: "{}"
         })
 
@@ -226,7 +263,7 @@ defmodule SukhiApi.Capabilities.AdminTest do
 
       Application.put_env(:sukhi_api, :fake_accounts, %{set_admin: {:ok, promoted}})
 
-      req = authed("POST", "/api/admin/accounts/10/promote", admin_fixture(), ["admin:write"])
+      req = authed("POST", "/api/admin/accounts/#{uuid(10)}/promote", admin_fixture(), ["admin:write"])
       {:ok, resp} = Router.handle(req)
       assert resp.status == 200
       assert JSON.decode!(resp.body)["is_admin"] == true
@@ -237,7 +274,7 @@ defmodule SukhiApi.Capabilities.AdminTest do
 
       Application.put_env(:sukhi_api, :fake_accounts, %{set_admin: {:ok, demoted}})
 
-      req = authed("POST", "/api/admin/accounts/10/demote", admin_fixture(), ["admin:write"])
+      req = authed("POST", "/api/admin/accounts/#{uuid(10)}/demote", admin_fixture(), ["admin:write"])
       {:ok, resp} = Router.handle(req)
       assert resp.status == 200
       assert JSON.decode!(resp.body)["is_admin"] == false
@@ -250,7 +287,7 @@ defmodule SukhiApi.Capabilities.AdminTest do
     test "defaults to status=open, paginated" do
       reports = [
         %{
-          id: 1,
+          id: uuid(1),
           status: "open",
           comment: "spam",
           account: user_fixture(2, "reporter"),
@@ -279,10 +316,62 @@ defmodule SukhiApi.Capabilities.AdminTest do
     end
   end
 
+  describe "GET /api/admin/reports/:id" do
+    test "carries the other reports and past actions as context" do
+      Application.put_env(:sukhi_api, :fake_moderation, %{
+        get_report: {:ok, report_fixture()},
+        report_context: %{
+          reports: %{
+            open: 2,
+            total: 3,
+            recent: [
+              %{id: uuid(4), status: "resolved", comment: "again", registered_at: ~U[2026-04-10 09:00:00Z]}
+            ]
+          },
+          actions: [
+            %{
+              action: "account_suspended",
+              reason: "spam",
+              metadata: %{},
+              created_at: ~U[2026-04-11 09:00:00Z],
+              admin_account_id: uuid(1),
+              target_domain: nil
+            }
+          ]
+        }
+      })
+
+      req = authed("GET", "/api/admin/reports/#{uuid(1)}", admin_fixture(), ["admin:read"])
+      {:ok, resp} = Router.handle(req)
+      assert resp.status == 200
+
+      body = JSON.decode!(resp.body)
+      assert body["status"] == "open"
+      assert body["context"]["reports"]["open"] == 2
+      assert body["context"]["reports"]["total"] == 3
+      assert [%{"id" => id, "created_at" => "2026-04-10T09:00:00Z"}] = body["context"]["reports"]["recent"]
+      assert id == uuid(4)
+      assert [%{"action" => "account_suspended", "admin_id" => admin_id}] = body["context"]["actions"]
+      assert admin_id == uuid(1)
+    end
+
+    test "still shows the report when the context can't be read" do
+      Application.put_env(:sukhi_api, :fake_moderation, %{get_report: {:ok, report_fixture()}})
+
+      req = authed("GET", "/api/admin/reports/#{uuid(1)}", admin_fixture(), ["admin:read"])
+      {:ok, resp} = Router.handle(req)
+      assert resp.status == 200
+
+      body = JSON.decode!(resp.body)
+      assert body["status"] == "open"
+      assert body["context"] == nil
+    end
+  end
+
   describe "POST /api/admin/reports/:id/resolve" do
     test "marks report resolved" do
       resolved = %{
-        id: 1,
+        id: uuid(1),
         status: "resolved",
         comment: "spam",
         account: user_fixture(2, "reporter"),
@@ -298,7 +387,7 @@ defmodule SukhiApi.Capabilities.AdminTest do
         get_report: {:ok, resolved}
       })
 
-      req = authed("POST", "/api/admin/reports/1/resolve", admin_fixture(), ["admin:write"])
+      req = authed("POST", "/api/admin/reports/#{uuid(1)}/resolve", admin_fixture(), ["admin:write"])
       {:ok, resp} = Router.handle(req)
       assert resp.status == 200
 
@@ -315,10 +404,10 @@ defmodule SukhiApi.Capabilities.AdminTest do
       block = %{
         id: 5,
         domain: "evil.example",
-        severity: "suspend",
-        reason: "spam",
-        created_by_id: 1,
-        inserted_at: ~U[2026-04-21 12:00:00Z]
+        block_severity: "suspend",
+        block_reason: "spam",
+        decided_by_id: uuid(1),
+        registered_at: ~U[2026-04-21 12:00:00Z]
       }
 
       Application.put_env(:sukhi_api, :fake_moderation, %{block_instance: {:ok, block}})
@@ -388,6 +477,45 @@ defmodule SukhiApi.Capabilities.AdminTest do
     end
   end
 
+  describe "GET /api/admin/domain_blocks/impact" do
+    test "what blocking the domain would cut, for the domain asked, lower-cased" do
+      impact = %{
+        domain: "evil.example",
+        known_accounts: 12,
+        we_follow: %{follows: 5, people: 3},
+        they_follow: %{follows: 7, people: 4},
+        reports: %{open: 2, total: 6},
+        block: nil
+      }
+
+      Application.put_env(:sukhi_api, :fake_impact, %{{:for_domain, ["evil.example"]} => impact})
+
+      req =
+        authed("GET", "/api/admin/domain_blocks/impact", admin_fixture(), ["admin:read"], %{
+          query: "domain=Evil.Example"
+        })
+
+      {:ok, resp} = Router.handle(req)
+      assert resp.status == 200
+
+      assert %{
+               "domain" => "evil.example",
+               "known_accounts" => 12,
+               "we_follow" => %{"follows" => 5, "people" => 3},
+               "they_follow" => %{"follows" => 7, "people" => 4},
+               "reports" => %{"open" => 2, "total" => 6},
+               "block" => nil
+             } = JSON.decode!(resp.body)
+    end
+
+    test "missing domain → 422" do
+      req = authed("GET", "/api/admin/domain_blocks/impact", admin_fixture(), ["admin:read"], %{query: ""})
+
+      {:ok, resp} = Router.handle(req)
+      assert resp.status == 422
+    end
+  end
+
   # ── stats ───────────────────────────────────────────────────────────────
 
   describe "GET /api/admin/stats" do
@@ -410,6 +538,19 @@ defmodule SukhiApi.Capabilities.AdminTest do
       assert body["accounts"]["total"] == 100
       assert body["moderation"]["open_reports"] == 3
       assert body["federation"]["known_domains"] == 15
+    end
+  end
+  describe "announcements carry the admin who changed them" do
+    test "delete hands the admin's id to the gateway, which writes the audit row" do
+      id = uuid(40)
+
+      Application.put_env(:sukhi_api, :fake_announcements, %{
+        {:delete, [id, uuid(1)]} => {:ok, %{id: id}}
+      })
+
+      req = authed("DELETE", "/api/admin/announcements/#{id}", admin_fixture(), ["admin:write"])
+      {:ok, resp} = Router.handle(req)
+      assert resp.status == 200
     end
   end
 end

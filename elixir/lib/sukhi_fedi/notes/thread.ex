@@ -7,9 +7,10 @@ defmodule SukhiFedi.Notes.Thread do
 
   import Ecto.Query
 
-  alias SukhiFedi.Notes.{Ids, Read}
+  alias SukhiFedi.Federation.NoteRefill
+  alias SukhiFedi.Notes.{Ids, Parts, Read}
   alias SukhiFedi.Repo
-  alias SukhiFedi.Schema.Note
+  alias SukhiFedi.Views.Note
 
   @max_depth 60
 
@@ -31,10 +32,10 @@ defmodule SukhiFedi.Notes.Thread do
   Descendants stay local-only — pulling a remote `replies` collection
   is a separate piece.
   """
-  @spec context(integer() | binary(), integer() | nil) ::
+  @spec context(String.t(), String.t() | nil) ::
           {:ok, %{ancestors: [Note.t()], descendants: [Note.t()]}} | {:error, :not_found}
   def context(note_id, viewer_id \\ nil) do
-    case Ids.parse_int(note_id) do
+    case Ids.parse_id(note_id) do
       nil ->
         {:error, :not_found}
 
@@ -45,23 +46,25 @@ defmodule SukhiFedi.Notes.Thread do
 
           note ->
             if Read.visible_to?(note, viewer_id) do
-              note = Repo.preload(note, :account)
+              note = Parts.load(note, [:account])
 
               # Filter every thread node by the viewer's visibility too, so a
               # private ancestor/descendant from another user can't leak via
               # the root note's context.
+              ancestors =
+                note |> ancestors_of() |> Enum.filter(&Read.visible_to?(&1, viewer_id))
+
+              descendants =
+                note |> descendants_of() |> Enum.filter(&Read.visible_to?(&1, viewer_id))
+
+              # Shells in the thread show as links now and are filled in the background, so
+              # the next look at the thread has their bodies.
+              NoteRefill.refill_later(ancestors ++ descendants)
+
               {:ok,
                %{
-                 ancestors:
-                   note
-                   |> ancestors_of()
-                   |> Enum.filter(&Read.visible_to?(&1, viewer_id))
-                   |> Read.with_refs(viewer_id),
-                 descendants:
-                   note
-                   |> descendants_of()
-                   |> Enum.filter(&Read.visible_to?(&1, viewer_id))
-                   |> Read.with_refs(viewer_id)
+                 ancestors: Read.with_refs(ancestors, viewer_id),
+                 descendants: Read.with_refs(descendants, viewer_id)
                }}
             else
               {:error, :not_found}
@@ -90,8 +93,7 @@ defmodule SukhiFedi.Notes.Thread do
         walk_ancestors(note.in_reply_to_ap_id, [note | acc], depth + 1, budget)
 
       nil ->
-        # A local parent (its `ap_id` is NULL) resolves above by id, so a
-        # miss is a remote ancestor we haven't mirrored — pull it from the
+        # A miss is a remote ancestor we haven't mirrored: pull it from the
         # origin. Never federate-fetch one of our own URLs; a miss ends it.
         if budget > 0 and is_nil(Ids.local_note_id_from_uri(ap_id)) do
           case fetch_ancestor(ap_id) do
@@ -112,7 +114,7 @@ defmodule SukhiFedi.Notes.Thread do
   defp fetch_ancestor(ap_id) do
     try do
       case SukhiFedi.Federation.NoteFetcher.fetch_and_mirror(ap_id) do
-        {:ok, %Note{} = n} -> Repo.preload(n, [:account, :media])
+        {:ok, %Note{} = n} -> Parts.load(n)
         _ -> nil
       end
     rescue
@@ -134,12 +136,9 @@ defmodule SukhiFedi.Notes.Thread do
 
   defp walk_descendants(frontier, acc, depth) do
     children =
-      from(n in Note,
-        where: n.in_reply_to_ap_id in ^frontier,
-        order_by: [asc: n.id],
-        preload: [:account, :media]
-      )
+      from(n in Note, where: n.in_reply_to_ap_id in ^frontier, order_by: [asc: n.id])
       |> Repo.all()
+      |> Parts.load()
 
     case children do
       [] ->
@@ -151,16 +150,8 @@ defmodule SukhiFedi.Notes.Thread do
     end
   end
 
-  # Resolve a note by an AP URL that may be one of our own synthesized
-  # local ids (`https://<domain>/users/<u>/notes/<id>`, whose row carries
-  # a NULL `ap_id`) or a real remote `ap_id`.
+  # Every note here keeps its AP id, ours and others' alike.
   defp lookup_note_by_uri(uri) do
-    query =
-      case Ids.local_note_id_from_uri(uri) do
-        nil -> from(n in Note, where: n.ap_id == ^uri)
-        id -> from(n in Note, where: n.id == ^id)
-      end
-
-    Repo.one(from(n in query, preload: [:account, :media]))
+    Repo.one(from(n in Note, where: n.ap_id == ^uri)) |> Parts.load()
   end
 end

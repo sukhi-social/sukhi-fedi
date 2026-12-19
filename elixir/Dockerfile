@@ -1,20 +1,40 @@
 # syntax=docker/dockerfile:1.7
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# Build context is the repo root so this Dockerfile can pull in both
-# `web/` (SPA source) and `elixir/` (gateway source). release.yml
-# passes `context: .` and `file: ./elixir/Dockerfile`.
+# Build context is the repo root, as in combined/Dockerfile. release.yml
+# passes `context: .` and `file: ./elixir/Dockerfile`. The gateway holds no
+# web UI: pages come from a web front (web-next, web-natadeco…) that is
+# built and run on its own.
 
-# ── SPA build ─────────────────────────────────────────────────────────────
-FROM node:24.22.1-alpine AS spa
+# ── libhosi ───────────────────────────────────────────────────────────────
+# `hosi` (the store, through ecto_hosi) compiles a NIF against libhosi, and
+# hosigraph has no prebuilt release for the commit mix.lock pins ("... is not
+# in checksum.txt"), so this stage builds libhosi from that commit, on the
+# Alpine the release runs on. The commit reaches it as a file with nothing but
+# the sha, so the (long) build reruns only when that sha moves, not on every
+# mix.lock change. /opt/libhosi has to be at the same path in the runtime
+# image: the NIF finds libhosi there.
+FROM elixir:1.20-alpine AS libhosi-ref
+COPY elixir/mix.lock /mix.lock
+RUN sed -n 's/^  "hosi": {:git, "[^"]*", "\([0-9a-f]*\)".*/\1/p' /mix.lock > /ref && test -s /ref
 
-WORKDIR /spa
-RUN corepack enable
-COPY web/package.json web/pnpm-lock.yaml ./
-RUN pnpm install --frozen-lockfile
+FROM elixir:1.20-alpine AS libhosi
+COPY --from=libhosi-ref /ref /ref
+COPY elixir/rel/build-libhosi-alpine.sh /build-libhosi-alpine.sh
+RUN apk add --no-cache bash && bash /build-libhosi-alpine.sh /ref /opt/libhosi /opt/khana-rkt
 
-COPY web/ ./
-RUN pnpm run build
+# ── sara rules (the :matrix addon) ─────────────────────────────────────────
+# The Matrix room rules written in sara, compiled from the C sara2c made
+# (sara/matrix/runtime/gen/serve.c, in the repository: no OCaml here). The
+# runtime's own test runs first, on the musl the release runs on, so an image
+# never carries a binary that answers wrong. MATRIX_SARA_BIN (below) points at
+# it; it runs only where the matrix addon is on (config/runtime.exs).
+# (combined/Dockerfile has the same stage.)
+FROM elixir:1.20-alpine AS sara-matrix
+RUN apk add --no-cache build-base
+COPY sara/matrix/runtime /sara/runtime
+RUN sh /sara/runtime/test.sh \
+ && install -D -m 0755 /sara/runtime/_build/matrix-stateres /opt/sukhi/bin/matrix-stateres
 
 # ── Elixir release build ──────────────────────────────────────────────────
 FROM elixir:1.20-alpine AS build
@@ -24,6 +44,10 @@ WORKDIR /app
 # build-base: a few deps (argon2_elixir) compile C with make; cmake is
 # optional and intentionally absent. git: ojak is a github dep.
 RUN apk add --no-cache build-base git
+
+# The NIF of `hosi` is compiled against this libhosi (see the stage above).
+COPY --from=libhosi /opt/libhosi /opt/libhosi
+ENV HOSI_BUILD=source HOSI_LIB_DIR=/opt/libhosi/lib HOSI_INCLUDE_DIR=/opt/libhosi/include
 
 # VERSION lives at the repo root and is read at compile time by
 # elixir/mix.exs and api/mix.exs. The gateway image only needs the
@@ -66,18 +90,6 @@ COPY elixir/lib lib
 COPY elixir/priv priv
 COPY elixir/rel rel
 
-# Drop the prebuilt SPA into priv/static so the release embeds it.
-# Gateway's `serve_spa/1` reads `index.html` from there. Separately
-# copy the raw token CSS files into priv/static/styles/ so the
-# server-rendered pages (OAuth consent / error pages) can reference them
-# at the same paths (the SvelteKit build hashes them under
-# _app/immutable/assets/ which isn't predictable from an EEx template).
-COPY --from=spa /spa/build /spa-build
-COPY web/src/styles /spa-styles
-RUN mkdir -p priv/static priv/static/styles && \
-    cp -r /spa-build/. priv/static/ && \
-    cp /spa-styles/tokens.css /spa-styles/base.css /spa-styles/app.css priv/static/styles/
-
 RUN MIX_ENV=prod mix release
 
 # ── Runtime ───────────────────────────────────────────────────────────────
@@ -92,6 +104,16 @@ WORKDIR /app
 
 RUN apk add --no-cache libstdc++ openssl ncurses-libs
 
+COPY --from=libhosi /opt/libhosi /opt/libhosi
+# khana-rkt: the store's khana runs inside the BEAM's process (libhosi has it), from this
+# Racket bundle. (Without HOSI_RACKET the store would run `dtlv`, which only the combined
+# image has.)
+COPY --from=libhosi /opt/khana-rkt /opt/khana-rkt
+ENV HOSI_RACKET=/opt/khana-rkt
+COPY --from=sara-matrix /opt/sukhi/bin/matrix-stateres /opt/sukhi/bin/matrix-stateres
+# Asked as a shadow of polyjuice_util's rules when the matrix addon is on;
+# MATRIX_SARA_BIN= (empty) turns the shadow off.
+ENV MATRIX_SARA_BIN=/opt/sukhi/bin/matrix-stateres
 COPY --from=build /app/_build/prod/rel/sukhi_fedi ./
 COPY elixir/rel/entrypoint.sh /app/entrypoint.sh
 RUN chmod +x /app/entrypoint.sh

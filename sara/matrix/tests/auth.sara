@@ -1,0 +1,24 @@
+(* 出力: main = (Up "T" | Down "送り手が部屋にいない" | Down "相手より強くない" | Up "BAN" | Up "P2" | Down "@alice の力を動かせない" | Down "招かれていない") *)
+(* SPDX-License-Identifier: AGPL-3.0-or-later *)
+use matrix.event;
+use matrix.build;
+use matrix.auth;
+
+c := 1 -> create "C" "@alice";
+pow := 2 -> power "P" "@alice" <("@alice" | 100), ("@bob" | 50)> <"C">;
+alice := 3 -> member "MA" "@alice" "@alice" "join" <"C">;
+bob := 4 -> member "MB" "@bob" "@bob" "join" <"C">;
+
+st : AuthState;
+st := <(("m.room.create" | "") | c), (("m.room.power_levels" | "") | pow), (("m.room.member" | "@alice") | alice), (("m.room.member" | "@bob") | bob)>;
+
+show : Ev => u'Str +| d'Str;
+show := _ -> tryAuthorize st -> { Up(e) |-> e.1 -> inU ; Down(r) |-> r -> inD };
+
+main := ( 5 -> topic "T" "@bob" <> -> show
+        | 5 -> topic "T" "@carol" <> -> show
+        | 6 -> member "BAN" "@bob" "@alice" "ban" <> -> show
+        | 6 -> member "BAN" "@alice" "@bob" "ban" <> -> show
+        | 7 -> power "P2" "@bob" <("@alice" | 100), ("@bob" | 50), ("@carol" | 50)> <> -> show
+        | 8 -> power "P3" "@bob" <("@alice" | 0), ("@bob" | 50)> <> -> show
+        | 9 -> member "J" "@eve" "@eve" "join" <> -> show );

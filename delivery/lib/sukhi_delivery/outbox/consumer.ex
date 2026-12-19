@@ -11,6 +11,8 @@ defmodule SukhiDelivery.Outbox.Consumer do
       sns.outbox.follow.requested   → Bun `follow` translator → followee inbox
       sns.outbox.quote.requested    → `quote_request` (FEP-044f)→ quoted author inbox
       sns.outbox.follow.undone      → Bun `undo` (Follow)     → followee inbox
+      sns.outbox.join.requested     → `join`  (Join)          → group inbox
+      sns.outbox.join.undone        → `leave` (Leave)         → group inbox
       sns.outbox.like.created       → Bun `like` translator   → note author + relays
       sns.outbox.like.undone        → Bun `undo` (Like)       → note author
       sns.outbox.reaction.created   → Bun `emoji_react`       → note author + relays
@@ -44,10 +46,12 @@ defmodule SukhiDelivery.Outbox.Consumer do
 
   ## Recipient inbox resolution
 
-  Local actor (`actor_uri` host == ours) → `<actor_uri>/inbox`
-  (no network hop). Remote actor → `Federation.ActorFetcher.inbox_for/1`,
-  which prefers `endpoints.sharedInbox` then `inbox` from the
-  remote's actor JSON and falls back to the convention.
+  Local actor (`actor_uri` host == ours) → `<actor_uri>/inbox`. Remote
+  actor → the `shared_inbox_url`, then the `inbox_url`, on its `accounts`
+  row, which the gateway filled from the actor JSON it fetched (through
+  its guarded fetch); the convention when the row has neither
+  (`Recipients.inboxes_for_actor_uris/1`). Delivery fetches no actor
+  document itself.
   """
 
   require Logger
@@ -85,6 +89,8 @@ defmodule SukhiDelivery.Outbox.Consumer do
   def dispatch("sns.outbox.quote.requested", p), do: Notes.quote_requested(p)
   def dispatch("sns.outbox.follow.requested", p), do: Social.follow(p, :create)
   def dispatch("sns.outbox.follow.undone", p), do: Social.follow(p, :undo)
+  def dispatch("sns.outbox.join.requested", p), do: Social.join(p, :create)
+  def dispatch("sns.outbox.join.undone", p), do: Social.join(p, :undo)
   def dispatch("sns.outbox.like.created", p), do: Social.like(p, :create)
   def dispatch("sns.outbox.like.undone", p), do: Social.like(p, :undo)
   def dispatch("sns.outbox.reaction.created", p), do: Social.reaction(p, :create)

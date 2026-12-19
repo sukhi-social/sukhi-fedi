@@ -17,14 +17,14 @@ defmodule SukhiFedi.Notes do
       pin + the viewer's lists
     * `Notes.Counts`       — interaction counts, reaction breakdowns,
       viewer flags
-    * `Notes.Ids`          — note ids ⇄ AP URLs (local notes carry no
-      `ap_id`; it's synthesized on demand)
+    * `Notes.Ids`          — note ids ⇄ AP URLs
+    * `Notes.Parts`        — what a note is read with (author, media, poll, reactions)
   """
 
   import Ecto.Query
 
   alias SukhiFedi.Notes.{Counts, Create, Interactions, Read, Thread, Parents}
-  alias SukhiFedi.Schema.Note
+  alias SukhiFedi.Views.Note
 
   # ── origin ───────────────────────────────────────────────────────────────
 
@@ -45,7 +45,7 @@ defmodule SukhiFedi.Notes do
   # ── create / delete ──────────────────────────────────────────────────────
 
   defdelegate create_note(attrs), to: Create
-  defdelegate create_status(account, params), to: Create
+  defdelegate create_status(account, params, opts \\ []), to: Create
   defdelegate delete_note(account, note_id), to: Create
   defdelegate enqueue_update(note_id), to: Create
 
@@ -79,12 +79,15 @@ defmodule SukhiFedi.Notes do
   # ── counts + viewer flags ────────────────────────────────────────────────
 
   defdelegate counts_for_note(note_id), to: Counts
+
   defdelegate counts_for_notes(note_ids), to: Counts
+
   defdelegate reactions_for_notes(note_ids, viewer_id \\ nil), to: Counts
 
   # 平らに並べる面が返信へ添える、親の一行（`Notes.Parents`）。
   defdelegate parents_for_notes(note_ids), to: Parents, as: :for_note_ids
   defdelegate parents_by_ap_id(ap_ids), to: Parents, as: :by_ap_id
   defdelegate viewer_flags(account_id, note_id), to: Counts
+
   defdelegate viewer_flags_many(account_id, note_ids), to: Counts
 end

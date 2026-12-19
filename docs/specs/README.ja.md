@@ -28,9 +28,11 @@ ActivityPub や HTTP の知識がなくても読めるように書き直した�
 
 ## 一覧
 
-| 番号 | 題 | 一言で |
+sukhi の仕様の本文は、[sukhi-social/spec-sukhi](https://github.com/sukhi-social/spec-sukhi)(`https://spec.sukhi.social` で配信する予定)にあります。ここでは `sukhi-0001` から `sukhi-0004` と呼んでいましたが、あちらでは `sukhi-1` から `sukhi-4` です。
+
+| 名前 | 題 | 一言で |
 | --- | --- | --- |
-| [0001](sukhi-0001-signature-fallback.ja.md) | 署名方式のやりなおし | 相手がどの署名方式を受けるか分からないとき、一度だけ別の方式でやりなおす |
-| [0002](sukhi-0002-follower-sync-guard.ja.md) | フォロワー一覧の安全な突き合わせ | 一覧が空・一部しか見えないときは、何も消さない |
-| [0003](sukhi-0003-legacy-quote-profile.ja.md) | 引用の互換の形 | 引用を三通りの書き方で送り、どれでも読めるようにする |
-| [0004](sukhi-0004-signer-binding.ja.md) | 署名した者と名乗った者の結び付け | 「署名が正しい」だけでは足りない |
+| [sukhi-1](https://github.com/sukhi-social/spec-sukhi/blob/main/specs/sukhi-1-signature-fallback.ja.md) | 署名方式のやりなおし | 相手がどの署名方式を受けるか分からないとき、一度だけ別の方式でやりなおす |
+| [sukhi-2](https://github.com/sukhi-social/spec-sukhi/blob/main/specs/sukhi-2-follower-sync-guard.ja.md) | フォロワー一覧の安全な突き合わせ | 一覧が空・一部しか見えないときは、何も消さない |
+| [sukhi-3](https://github.com/sukhi-social/spec-sukhi/blob/main/specs/sukhi-3-legacy-quote-profile.ja.md) | 引用の互換の形 | 引用を三通りの書き方で送り、どれでも読めるようにする |
+| [sukhi-4](https://github.com/sukhi-social/spec-sukhi/blob/main/specs/sukhi-4-signer-binding.ja.md) | 署名した者と名乗った者の結び付け | 「署名が正しい」だけでは足りない |

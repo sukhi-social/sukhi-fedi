@@ -6,10 +6,10 @@
 > the function that backs it; if a row says we do something, there is
 > code at that `file:line` doing it.
 >
-> The Bun/Fedify worker that [`FEDIFY.md`](FEDIFY.md) documents is
-> **retired in production** (v0.3.0+); it survives only as the dev-stack
-> oracle that mints golden fixtures. This file describes the path that
-> actually runs. Companions: [`ARCHITECTURE.md`](ARCHITECTURE.md) (where
+> The Bun/Fedify worker (`bun/`) was
+> retired in v0.3.0 and has since been removed (git tag `bun-last`); its
+> golden fixtures live on in `elixir/test/support/fixtures`. This file
+> describes the path that actually runs. Companions: [`ARCHITECTURE.md`](ARCHITECTURE.md) (where
 > processes run) and [`CODE_STYLE.md`](CODE_STYLE.md) (where concerns
 > live — every property below sits in one named place, by §0/§3).
 
@@ -18,7 +18,7 @@
 | Aspect | Behaviour | Where |
 | --- | --- | --- |
 | Object/activity model | Mastodon-compatible AS2 + ActivityPub | `fedi/builders.ex` |
-| Activity types emitted | `Create` (Note/vote/dm), `Follow`, `Accept`, `Announce`, `Like`, emoji-react-as-`Like`, `Undo`, `Delete`, `Add`, `Remove` | `builders.ex:56-67` |
+| Activity types emitted | `Create` (Note/vote/dm), `Follow`, `Join`, `Leave`, `Accept`, `Announce`, `Like`, emoji-react-as-`Like`, `Undo`, `Delete`, `Add`, `Remove` | `builders.ex:56-67` |
 | Activity types accepted | `Follow` (special reply shape) + `Announce Create Update Delete Like EmojiReact Undo Accept Reject Move Block Flag Add Remove`; anything else is `ignore`d | `fedi/inbox.ex:31-48` |
 | `@context` (egress) | one shared context: AS2 + `security/v1` + `security/data-integrity/v1` + a small compatibility map (`toot:`, `misskey:`, `sensitive`, `Hashtag`, `Emoji`, `_misskey_content`, `_misskey_quote`, `quoteUrl`) | `builders.ex:32-49` |
 | Transport idempotency | receive: `objects.ap_id` unique + `on_conflict: :nothing`; send: `delivery_receipts(activity_id, inbox_url)` unique, checked before every POST | `delivery/.../worker.ex:43,332-340` |
@@ -277,8 +277,7 @@ Grounded in the code's own TODOs and tradeoffs — not aspirational.
   handler builds an `Accept` unconditionally on any resolvable Follow —
   there is no lockable-account / pending-approval state. Adding lockable
   accounts means setting the actor flag *and* gating the Accept enqueue
-  on a `pending_approval` state (`inbox.ex:56-88`; cf. retired-worker
-  note in `FEDIFY.md` §3.5).
+  on a `pending_approval` state (`inbox.ex:56-88`; cf. the retired worker).
 - **Inbound RsaSignature2017 LD-signatures are not verified for trust.**
   Inbound authentication is HTTP-signature + FEP-8b32 only;
   `LdSignature.verify/2` is test-only (`ld_signature.ex:56-60`, §5).
@@ -303,4 +302,4 @@ the `misskey` namespace (Misskey and forks), a background job
 and stores `avatarDecorations` on the shadow row. It is best effort and silent:
 an origin that is down or closes the endpoint just leaves the icon undecorated.
 Images are served through `/proxy/deco/:id/:n` (no viewer IP to the origin) and
-drawn over the icon by `web/src/lib/components/Avatar.svelte`.
+drawn over the icon by the web client (`web-next`).

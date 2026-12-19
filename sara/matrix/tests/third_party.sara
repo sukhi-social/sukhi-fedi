@@ -1,0 +1,38 @@
+(* 出力: main = (Up "T1" | Down "署名が合わない" | Down "token の third_party_invite がない" | Down "mxid が state_key と合わない" | Down "third_party_invite を出した人と違う" | Down "締め出されている" | Down "力が足りない") *)
+(* SPDX-License-Identifier: AGPL-3.0-or-later *)
+(* 第三者の招き: m.room.third_party_invite の token と公開鍵に合う signed があれば、招ける *)
+use matrix.event;
+use matrix.build;
+use matrix.auth;
+
+room : Ev*;
+room := <
+  1 -> create "C" "@alice",
+  2 -> member "MA" "@alice" "@alice" "join" <"C">,
+  3 -> power "P" "@alice" <("@alice" | 100)> <"C", "MA">,
+  4 -> rules "JR" "@alice" "invite" <"C", "MA", "P">,
+  5 -> member "IB" "@alice" "@bob" "invite" <"C", "JR", "P">,
+  6 -> member "MB" "@bob" "@bob" "join" <"C", "JR", "P">,
+  7 -> pending3p "TPI" "@alice" "tok" <"k1", "k2"> <"C", "MA", "P">
+>;
+
+verdict : AuthState => Ev => u'Str +| d'Str;
+verdict st := _ -> tryAuthorize st -> { Up(e) |-> e.1 -> inU ; Down(r) |-> r -> inD };
+
+st : AuthState;
+st := room -> authOf;
+
+banned : AuthState;
+banned := room ++ <8 -> member "BD" "@alice" "@dan" "ban" <>> -> authOf;
+
+(* 招くのに 50 が要るようにした部屋。bob は 0 なので、third_party_invite も出せない *)
+strict : AuthState;
+strict := room ++ <("P2" | "m.room.power_levels" | "" | "@alice" | 8 | <> | (<("@alice" | 100)> | 0 | <> | 50 | 50 | 50 | 50 | 0 | 50 | <>) -> Body.Power | <>)> -> authOf;
+
+main := ( 9 -> invite3p "T1" "@alice" "@dan" ("@dan" | "tok" | <"k2">) <> -> verdict st
+        | 9 -> invite3p "T2" "@alice" "@dan" ("@dan" | "tok" | <"k9">) <> -> verdict st
+        | 9 -> invite3p "T3" "@alice" "@dan" ("@dan" | "nope" | <"k1">) <> -> verdict st
+        | 9 -> invite3p "T4" "@alice" "@dan" ("@eve" | "tok" | <"k1">) <> -> verdict st
+        | 9 -> invite3p "T5" "@bob" "@dan" ("@dan" | "tok" | <"k1">) <> -> verdict st
+        | 9 -> invite3p "T6" "@alice" "@dan" ("@dan" | "tok" | <"k1">) <> -> verdict banned
+        | 9 -> pending3p "T7" "@bob" "tok2" <"k3"> <> -> verdict strict );

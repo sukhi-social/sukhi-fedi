@@ -25,6 +25,8 @@ defmodule SukhiFedi.Web.StreamingSocket do
   cleans up the subscriptions on its own — no explicit teardown needed.
   """
 
+  import SukhiShared.Uuid, only: [is_uuid: 1]
+
   @behaviour WebSock
 
   alias SukhiFedi.Addons.Streaming.Registry
@@ -100,12 +102,12 @@ defmodule SukhiFedi.Web.StreamingSocket do
 
   # `{registry_stream_type, account_id, mastodon_label}`. The home feed
   # needs an account to key on, so `user` is dropped for app-only tokens.
-  defp stream_spec("user", account_id) when is_integer(account_id),
+  defp stream_spec("user", account_id) when is_uuid(account_id),
     do: {:home, account_id, "user"}
 
   defp stream_spec("public:local", _account_id), do: {:local, nil, "public:local"}
 
-  defp stream_spec("direct", account_id) when is_integer(account_id),
+  defp stream_spec("direct", account_id) when is_uuid(account_id),
     do: {:direct, account_id, "direct"}
 
   defp stream_spec(_other, _account_id), do: :ignore

@@ -17,17 +17,19 @@ defmodule SukhiFedi.Conversations do
   participant of one conversation — the streaming `direct` producer.
   """
 
+  import SukhiShared.Uuid, only: [is_uuid: 1]
+
   import Ecto.Query
 
-  alias SukhiFedi.Notes.Read
-  alias SukhiFedi.Repo
-  alias SukhiFedi.Schema.{Account, ConversationParticipant, Note}
+  alias SukhiFedi.Notes.{Parts, Read}
+  alias SukhiFedi.{Accounts, Repo}
+  alias SukhiFedi.Views.{ConversationParticipant, Note}
 
   @default_limit 20
   @max_limit 40
 
-  @spec list(integer(), keyword() | map()) :: [map()]
-  def list(viewer_id, opts \\ []) when is_integer(viewer_id) do
+  @spec list(String.t(), keyword() | map()) :: [map()]
+  def list(viewer_id, opts \\ []) when is_uuid(viewer_id) do
     opts = normalize(opts)
     limit = clamp(opts[:limit])
 
@@ -64,9 +66,9 @@ defmodule SukhiFedi.Conversations do
   composed outside the thread, a root whose parent is gone) still belong to
   the conversation, so they still come back.
   """
-  @spec statuses(integer(), integer() | String.t(), keyword() | map()) ::
+  @spec statuses(String.t(), String.t(), keyword() | map()) ::
           {:ok, [Note.t()]} | {:error, :not_found}
-  def statuses(viewer_id, conversation_id, opts \\ []) when is_integer(viewer_id) do
+  def statuses(viewer_id, conversation_id, opts \\ []) when is_uuid(viewer_id) do
     opts = normalize(opts)
     limit = clamp(opts[:limit])
 
@@ -83,7 +85,7 @@ defmodule SukhiFedi.Conversations do
           |> order_by([n], desc: n.id)
           |> limit(^limit)
           |> Repo.all()
-          |> Repo.preload([:account, :media, :tags])
+          |> Parts.load()
           |> Read.with_refs(viewer_id)
 
         {:ok, notes}
@@ -96,19 +98,23 @@ defmodule SukhiFedi.Conversations do
   client can't mark someone else's row read. Returns the refreshed entry
   (for the `200` body), or `{:error, :not_found}`.
   """
-  @spec mark_read(integer(), integer() | String.t()) :: {:ok, map()} | {:error, :not_found}
-  def mark_read(viewer_id, conversation_id) when is_integer(viewer_id) do
-    id = to_int(conversation_id)
+  @spec mark_read(String.t(), String.t()) :: {:ok, map()} | {:error, :not_found}
+  def mark_read(viewer_id, conversation_id) when is_uuid(viewer_id) do
+    case SukhiFedi.Views.Ids.held(conversation_id) do
+      nil ->
+        {:error, :not_found}
 
-    {n, _} =
-      from(cp in ConversationParticipant,
-        where: cp.id == ^id and cp.account_id == ^viewer_id
-      )
-      |> Repo.update_all(set: [unread: false])
+      id ->
+        {n, _} =
+          from(cp in ConversationParticipant,
+            where: cp.id == ^id and cp.account_id == ^viewer_id
+          )
+          |> Repo.update_all(set: [unread: false])
 
-    case n do
-      0 -> {:error, :not_found}
-      _ -> {:ok, entry_for_row(viewer_id, id)}
+        case n do
+          0 -> {:error, :not_found}
+          _ -> {:ok, entry_for_row(viewer_id, id)}
+        end
     end
   end
 
@@ -156,11 +162,17 @@ defmodule SukhiFedi.Conversations do
   # The `account_id` clause is the authorization — someone else's row simply
   # doesn't exist from here (CODE_STYLE §5).
   defp viewer_conversation_ap_id(viewer_id, conversation_id) do
-    Repo.one(
-      from cp in ConversationParticipant,
-        where: cp.id == ^to_int(conversation_id) and cp.account_id == ^viewer_id,
-        select: cp.conversation_ap_id
-    )
+    case SukhiFedi.Views.Ids.held(conversation_id) do
+      nil ->
+        nil
+
+      id ->
+        Repo.one(
+          from cp in ConversationParticipant,
+            where: cp.id == ^id and cp.account_id == ^viewer_id,
+            select: cp.conversation_ap_id
+        )
+    end
   end
 
   # The viewer's participant rows keyed by conversation: `%{cid => %{id, unread}}`.
@@ -188,16 +200,22 @@ defmodule SukhiFedi.Conversations do
 
   defp last_note_per_conversation(convo_ids, limit, opts, viewer_id) do
     # Take the newest note per conversation_ap_id, then page by note id.
-    sub =
-      from n in Note,
-        where: n.conversation_ap_id in ^convo_ids,
-        group_by: n.conversation_ap_id,
-        select: %{cid: n.conversation_ap_id, max_id: max(n.id)}
+    #
+    # Two steps, not `Note JOIN subquery`. On the Datalevin store a join to a
+    # subquery cannot narrow the root table, so it reads every row of `notes`
+    # and joins in memory — about 17 s at 5,000 notes, however few DMs the
+    # viewer has — and the API node gave up at 5 s. Fetching the newest ids
+    # first lets the second read be `id IN (…)`, which does narrow.
+    max_ids =
+      Repo.all(
+        from n in Note,
+          where: n.conversation_ap_id in ^convo_ids,
+          group_by: n.conversation_ap_id,
+          select: %{cid: n.conversation_ap_id, max_id: max(n.id)}
+      )
+      |> Enum.map(& &1.max_id)
 
-    base =
-      from n in Note,
-        join: m in subquery(sub),
-        on: m.max_id == n.id
+    base = from n in Note, where: n.id in ^max_ids
 
     base
     |> maybe_max_id(opts[:max_id])
@@ -205,7 +223,7 @@ defmodule SukhiFedi.Conversations do
     |> order_by([n], desc: n.id)
     |> limit(^limit)
     |> Repo.all()
-    |> Repo.preload([:account, :media, :tags])
+    |> Parts.load()
     # `last_status` は Mastodon の契約では完全な Status。`with_refs/2` を
     # 通さないと in_reply_to_id / 引用 / 投票が落ちたまま互換クライアントへ
     # 出ていく(単体の GET /api/v1/statuses/:id は通しているので、同じ note が
@@ -220,36 +238,21 @@ defmodule SukhiFedi.Conversations do
       limit: 1
     )
     |> Repo.one()
-    |> case do
-      nil -> nil
-      note -> Repo.preload(note, [:account, :media, :tags])
-    end
+    |> Parts.load()
   end
 
-  defp other_participants(convo_ids, viewer_id) do
-    rows =
-      Repo.all(
-        from cp in ConversationParticipant,
-          join: a in Account,
-          on: a.id == cp.account_id,
-          where: cp.conversation_ap_id in ^convo_ids and cp.account_id != ^viewer_id,
-          select: %{
-            cid: cp.conversation_ap_id,
-            account: %{
-              id: a.id,
-              username: a.username,
-              display_name: a.display_name,
-              summary: a.summary,
-              domain: a.domain,
-              actor_uri: a.actor_uri,
-              avatar_url: a.avatar_url,
-              banner_url: a.banner_url,
-              avatar_decorations: a.avatar_decorations
-            }
-          }
-      )
+  # What a conversation shows of each participant.
+  @participant_fields ~w(id username display_name summary domain actor_uri avatar_url
+                         banner_url avatar_decorations is_admin roles)a
 
-    Enum.group_by(rows, & &1.cid, & &1.account)
+  defp other_participants(convo_ids, viewer_id) do
+    Repo.all(
+      from cp in ConversationParticipant,
+        where: cp.conversation_ap_id in ^convo_ids and cp.account_id != ^viewer_id,
+        select: %{cid: cp.conversation_ap_id, account_id: cp.account_id}
+    )
+    |> with_participant_accounts()
+    |> Enum.group_by(fn {row, _} -> row.cid end, fn {_, a} -> participant(a) end)
   end
 
   # Every participant of one conversation, with account info and a
@@ -257,34 +260,25 @@ defmodule SukhiFedi.Conversations do
   defp participants_with_accounts(conversation_ap_id) do
     Repo.all(
       from cp in ConversationParticipant,
-        join: a in Account,
-        on: a.id == cp.account_id,
         where: cp.conversation_ap_id == ^conversation_ap_id,
-        select: %{
-          id: cp.id,
-          account_id: cp.account_id,
-          unread: cp.unread,
-          local?: is_nil(a.domain),
-          account: %{
-            id: a.id,
-            username: a.username,
-            display_name: a.display_name,
-            summary: a.summary,
-            domain: a.domain,
-            actor_uri: a.actor_uri,
-            avatar_url: a.avatar_url,
-            banner_url: a.banner_url,
-            avatar_decorations: a.avatar_decorations
-          }
-        }
+        select: %{id: cp.id, account_id: cp.account_id, unread: cp.unread}
     )
+    |> with_participant_accounts()
+    |> Enum.map(fn {row, a} ->
+      Map.merge(row, %{local?: is_nil(a.domain), account: participant(a)})
+    end)
   end
 
-  defp maybe_max_id(q, nil), do: q
-  defp maybe_max_id(q, v), do: where(q, [n], n.id < ^to_int(v))
+  defp with_participant_accounts(rows) do
+    accounts = Accounts.map_by_ids(Enum.map(rows, & &1.account_id))
+    for row <- rows, a <- List.wrap(accounts[row.account_id]), do: {row, a}
+  end
 
-  defp maybe_since_id(q, nil), do: q
-  defp maybe_since_id(q, v), do: where(q, [n], n.id > ^to_int(v))
+  defp participant(account), do: Map.take(account, @participant_fields)
+
+  # A cursor is a note id (a UUIDv7, so id order is time order), read in one place.
+  defp maybe_max_id(q, v), do: SukhiFedi.Views.Ids.after_cursor(q, :lt, v)
+  defp maybe_since_id(q, v), do: SukhiFedi.Views.Ids.after_cursor(q, :gt, v)
 
   # Clips の「全文検索」。件数の小さい単一会話が相手なので、GIN index も
   # 形態素解析も要らない ── ILIKE の部分一致で足りる(サイト全体の全文検索は
@@ -298,8 +292,6 @@ defmodule SukhiFedi.Conversations do
     escaped = term |> String.replace("\\", "\\\\") |> String.replace("%", "\\%") |> String.replace("_", "\\_")
     where(q, [n], ilike(n.content, ^"%#{escaped}%"))
   end
-
-  defp to_int(v), do: SukhiFedi.Coercion.to_int!(v)
 
   defp clamp(n) when is_integer(n) and n > 0 and n <= @max_limit, do: n
   defp clamp(_), do: @default_limit

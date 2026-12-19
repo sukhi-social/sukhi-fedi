@@ -17,7 +17,9 @@ defmodule SukhiFedi.Integration.NoteFederationTest do
 
   alias SukhiFedi.{Config, Conversations, Notes}
   alias SukhiFedi.AP.Instructions
-  alias SukhiFedi.Schema.{Account, ConversationParticipant, Note, Notification, Reaction}
+  alias SukhiFedi.Schema.Account
+  alias SukhiFedi.Views.{Bookmark, Boost, Note, Reaction}
+  alias SukhiFedi.Views.{ConversationParticipant, Notification}
 
   describe "stage-0 smoke" do
     test "mock remote bypass is openable", %{mock_remote: bypass} do
@@ -49,7 +51,7 @@ defmodule SukhiFedi.Integration.NoteFederationTest do
                account_id: author.id,
                from_account_id: reactor.id,
                note_id: note.id,
-               type: "favourite"
+               kind: "favourite"
              )
     end
 
@@ -119,7 +121,7 @@ defmodule SukhiFedi.Integration.NoteFederationTest do
                })
 
       note = Repo.get_by(Note, ap_id: note_uri)
-      assert DateTime.compare(note.created_at, ~U[2021-03-14 09:26:53Z]) == :eq
+      assert DateTime.compare(note.published_at, ~U[2021-03-14 09:26:53Z]) == :eq
     end
 
     test "Create(Note) without published falls back to insert time" do
@@ -144,7 +146,7 @@ defmodule SukhiFedi.Integration.NoteFederationTest do
                })
 
       note = Repo.get_by(Note, ap_id: note_uri)
-      assert DateTime.compare(note.created_at, before) == :gt
+      assert DateTime.compare(note.published_at, before) == :gt
     end
   end
 
@@ -378,7 +380,7 @@ defmodule SukhiFedi.Integration.NoteFederationTest do
                account_id: mentioned.id,
                from_account_id: author.id,
                note_id: note.id,
-               type: "mention"
+               kind: "mention"
              )
     end
   end
@@ -509,6 +511,181 @@ defmodule SukhiFedi.Integration.NoteFederationTest do
       assert [convo] = Conversations.list(bob.id)
       assert convo.last_status.id == reply.id
     end
+
+    test "a remote addressee of a group letter can answer in its conversation" do
+      bob = create_account!("bob_dm_group")
+      alice = create_remote_account!("alice_group", "remote.example")
+      carol = create_remote_account!("carol_group", "third.example")
+
+      root_uri = "https://remote.example/notes/dm_group_root"
+      answer_uri = "https://third.example/notes/dm_group_answer"
+
+      :ok =
+        Instructions.execute(
+          dm(alice.actor_uri, alice.actor_uri, root_uri, [local_uri(bob), carol.actor_uri])
+        )
+
+      # Carol was addressed, so she is in the conversation as well.
+      assert %{unread: false} = participant(root_uri, carol.id)
+
+      :ok =
+        Instructions.execute(%{
+          "action" => "save",
+          "object" => %{
+            "type" => "Create",
+            "actor" => carol.actor_uri,
+            "object" => %{
+              "type" => "Note",
+              "id" => answer_uri,
+              "attributedTo" => carol.actor_uri,
+              "content" => "count me in",
+              "to" => [alice.actor_uri, local_uri(bob)],
+              "inReplyTo" => root_uri
+            }
+          }
+        })
+
+      assert Repo.get_by(Note, ap_id: answer_uri).conversation_ap_id == root_uri
+      assert [_one] = Conversations.list(bob.id)
+    end
+
+    test "a letter naming a conversation its sender is not in starts its own" do
+      bob = create_account!("bob_dm_taken")
+      carol = create_account!("carol_dm_taken")
+      alice = create_remote_account!("alice_taken", "remote.example")
+      mallory = create_remote_account!("mallory_taken", "other.example")
+
+      root_uri = "https://remote.example/notes/dm_taken_root"
+      stray_uri = "https://other.example/notes/dm_taken_stray"
+
+      :ok = Instructions.execute(dm(alice.actor_uri, alice.actor_uri, root_uri, [local_uri(bob)]))
+
+      # Mallory names Alice and Bob's conversation, by `context` and by
+      # replying into it, and writes to Carol.
+      :ok =
+        Instructions.execute(%{
+          "action" => "save",
+          "object" => %{
+            "type" => "Create",
+            "actor" => mallory.actor_uri,
+            "object" => %{
+              "type" => "Note",
+              "id" => stray_uri,
+              "attributedTo" => mallory.actor_uri,
+              "content" => "let me in",
+              "to" => [local_uri(carol)],
+              "inReplyTo" => root_uri,
+              "context" => root_uri
+            }
+          }
+        })
+
+      # The letter still arrives, in a thread of its own.
+      stray = Repo.get_by(Note, ap_id: stray_uri)
+      assert stray.conversation_ap_id == stray_uri
+      assert %{unread: true} = participant(stray_uri, carol.id)
+
+      # Alice and Bob's conversation has only Alice and Bob in it.
+      assert participants(root_uri) |> Enum.map(& &1.account_id) |> Enum.sort() ==
+               Enum.sort([alice.id, bob.id])
+    end
+  end
+
+  describe "inbound DMs that are not believed" do
+    # Nothing — not even a participant row — is written before the letter
+    # is believed. Before, the sender and recipients joined the
+    # conversation first and only the note itself was checked.
+    test "a letter to no local account records no one" do
+      alice = create_remote_account!("alice_nolocal", "remote.example")
+      note_uri = "https://remote.example/notes/dm_nolocal"
+
+      assert :ok = Instructions.execute(dm(alice.actor_uri, alice.actor_uri, note_uri, ["https://elsewhere.example/users/carol"]))
+
+      assert participants(note_uri) == []
+      assert Repo.get_by(Note, ap_id: note_uri) == nil
+    end
+
+    test "a note id on another server than the sender records no one" do
+      bob = create_account!("bob_dm_spoof_id")
+      alice = create_remote_account!("alice_spoof_id", "remote.example")
+      note_uri = "https://elsewhere.example/notes/dm_spoof"
+
+      assert :ok = Instructions.execute(dm(alice.actor_uri, alice.actor_uri, note_uri, [local_uri(bob)]))
+
+      assert participants(note_uri) == []
+      assert Repo.get_by(Note, ap_id: note_uri) == nil
+    end
+
+    test "an author on another server than the sender records no one" do
+      bob = create_account!("bob_dm_spoof_author")
+      alice = create_remote_account!("alice_spoof_author", "remote.example")
+      carol = create_remote_account!("carol_elsewhere", "elsewhere.example")
+      note_uri = "https://remote.example/notes/dm_spoof_author"
+
+      assert :ok = Instructions.execute(dm(alice.actor_uri, carol.actor_uri, note_uri, [local_uri(bob)]))
+
+      assert participants(note_uri) == []
+      assert Repo.get_by(Note, ap_id: note_uri) == nil
+    end
+
+    test "a letter to a local name with no account records no one" do
+      alice = create_remote_account!("alice_noaccount", "remote.example")
+      note_uri = "https://remote.example/notes/dm_noaccount"
+
+      assert :ok =
+               Instructions.execute(
+                 dm(alice.actor_uri, alice.actor_uri, note_uri, [
+                   "https://#{Config.domain!()}/users/nobody_here",
+                   "https://elsewhere.example/users/carol/followers"
+                 ])
+               )
+
+      assert participants(note_uri) == []
+      assert Repo.get_by(Note, ap_id: note_uri) == nil
+    end
+
+    test "another server's followers address does not hide a letter from the DM path" do
+      # Not the author's followers, so the note is direct — and a direct
+      # note to a local account is a DM, stored as one.
+      bob = create_account!("bob_dm_foreign_followers")
+      alice = create_remote_account!("alice_foreign_followers", "remote.example")
+      note_uri = "https://remote.example/notes/dm_foreign_followers"
+
+      assert :ok =
+               Instructions.execute(
+                 dm(alice.actor_uri, alice.actor_uri, note_uri, [
+                   local_uri(bob),
+                   "https://elsewhere.example/users/carol/followers"
+                 ])
+               )
+
+      assert %Note{visibility: "direct"} = Repo.get_by(Note, ap_id: note_uri)
+      assert %{unread: true} = participant(note_uri, bob.id)
+    end
+  end
+
+  defp dm(actor, author, note_uri, to) do
+    %{
+      "action" => "save",
+      "object" => %{
+        "type" => "Create",
+        "actor" => actor,
+        "object" => %{
+          "type" => "Note",
+          "id" => note_uri,
+          "attributedTo" => author,
+          "content" => "psst",
+          "to" => to,
+          "context" => note_uri
+        }
+      }
+    }
+  end
+
+  defp local_uri(account), do: "https://#{Config.domain!()}/users/#{account.username}"
+
+  defp participants(conversation_ap_id) do
+    Repo.all(from(cp in ConversationParticipant, where: cp.conversation_ap_id == ^conversation_ap_id))
   end
 
   defp participant(conversation_ap_id, account_id) do
@@ -632,6 +809,69 @@ defmodule SukhiFedi.Integration.NoteFederationTest do
     end
   end
 
+  describe "what an inbound Delete of a note leaves behind" do
+    # The store does the clean-up: every view that refers to a note says so
+    # (`hosi_ref` / the vocabulary's `ap/object`), and a delete of the note
+    # follows them in the same write. This pins that for the inbound path,
+    # which deletes by `ap_id` with `delete_all`.
+    test "likes, boosts, bookmarks and notifications on the note go with it" do
+      author = create_remote_account!("f13_author", "far.example")
+      reader = create_account!("f13_reader")
+      note_uri = "https://far.example/notes/f13"
+
+      :ok =
+        Instructions.execute(
+          %{
+            "action" => "save",
+            "object" => %{
+              "type" => "Create",
+              "actor" => author.actor_uri,
+              "object" => %{
+                "type" => "Note",
+                "id" => note_uri,
+                "attributedTo" => author.actor_uri,
+                "content" => "soon gone",
+                "to" => ["https://www.w3.org/ns/activitystreams#Public"]
+              }
+            }
+          },
+          "far.example"
+        )
+
+      note = Repo.get_by!(Note, ap_id: note_uri)
+      ids = %{account_id: reader.id, note_id: note.id}
+
+      Repo.insert!(Reaction.changeset(%Reaction{}, Map.put(ids, :emoji, "👍")))
+      Repo.insert!(Boost.changeset(%Boost{}, ids))
+      Repo.insert!(Bookmark.changeset(%Bookmark{}, ids))
+
+      Repo.insert!(
+        Notification.changeset(%Notification{}, %{
+          account_id: reader.id,
+          from_account_id: author.id,
+          note_id: note.id,
+          kind: "status"
+        })
+      )
+
+      :ok =
+        Instructions.execute(
+          %{
+            "action" => "save",
+            "object" => %{"type" => "Delete", "actor" => author.actor_uri, "object" => note_uri}
+          },
+          "far.example"
+        )
+
+      refute Repo.get_by(Note, ap_id: note_uri)
+
+      for view <- [Reaction, Boost, Bookmark, Notification] do
+        assert Repo.all(from(r in view, where: r.note_id == ^note.id)) == [],
+               "#{inspect(view)} rows on the deleted note must go with it"
+      end
+    end
+  end
+
   # A local note carries no `ap_id`; its AP id is synthesized the same
   # way `NoteController` publishes it.
   defp local_note_uri(%Account{username: u}, %{id: id}) do
@@ -640,7 +880,7 @@ defmodule SukhiFedi.Integration.NoteFederationTest do
 
   defp create_account!(username) do
     %Account{username: username, display_name: username, summary: ""}
-    |> Repo.insert!()
+    |> insert_account!()
   end
 
   defp create_remote_account!(username, domain) do
@@ -652,6 +892,6 @@ defmodule SukhiFedi.Integration.NoteFederationTest do
       actor_uri: "https://#{domain}/users/#{username}",
       inbox_url: "https://#{domain}/users/#{username}/inbox"
     }
-    |> Repo.insert!()
+    |> insert_account!()
   end
 end

@@ -3,7 +3,7 @@ defmodule SukhiFedi.AP.PublishedTest do
   use ExUnit.Case, async: true
 
   alias SukhiFedi.AP.Published
-  alias SukhiFedi.Schema.Note
+  alias SukhiFedi.Views.Note
 
   describe "at/1" do
     test "parses an ISO8601 published into a second-precision DateTime" do
@@ -26,14 +26,14 @@ defmodule SukhiFedi.AP.PublishedTest do
   end
 
   describe "stamp/2" do
-    test "puts created_at when published parses" do
+    test "puts published_at when published parses" do
       cs = Published.stamp(Note.changeset(%Note{}, %{}), %{"published" => "2021-03-14T09:26:53Z"})
-      assert Ecto.Changeset.get_change(cs, :created_at) == ~U[2021-03-14 09:26:53Z]
+      assert Ecto.Changeset.get_change(cs, :published_at) == ~U[2021-03-14 09:26:53Z]
     end
 
     test "leaves the changeset untouched without a usable published" do
-      cs = Published.stamp(Note.changeset(%Note{}, %{}), %{})
-      assert Ecto.Changeset.get_change(cs, :created_at) == nil
+      cs = Note.changeset(%Note{}, %{})
+      assert Published.stamp(cs, %{}) == cs
     end
   end
 end

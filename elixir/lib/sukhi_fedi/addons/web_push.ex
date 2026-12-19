@@ -15,11 +15,15 @@ defmodule SukhiFedi.Addons.WebPush do
   Design: `docs/WEBPUSH.md`.
   """
 
+  import SukhiShared.Uuid, only: [is_uuid: 1]
+
   use SukhiFedi.Addon, id: :web_push
 
   import Ecto.Query
-  alias SukhiFedi.Repo
-  alias SukhiFedi.Schema.{Account, Notification, PushSubscription}
+  alias Ecto.Multi
+  alias SukhiFedi.{Accounts, AccountRepo, Repo}
+  alias SukhiFedi.Schema.Account
+  alias SukhiFedi.Views.{Notification, PushSubscription}
 
   require Logger
 
@@ -43,18 +47,48 @@ defmodule SukhiFedi.Addons.WebPush do
 
   # ── Subscriptions ───────────────────────────────────────────────────────
 
+  # A device is one endpoint, held by the account that last subscribed it: its keys are replaced
+  # in place, and a device that moved to another account leaves the old one.
   def subscribe(account_id, endpoint, p256dh_key, auth_key, alerts \\ %{}) do
-    %PushSubscription{
+    attrs = %{
       account_id: account_id,
       endpoint: endpoint,
       p256dh_key: p256dh_key,
       auth_key: auth_key,
       alerts: alerts
     }
-    |> Repo.insert(
-      on_conflict: {:replace, [:account_id, :p256dh_key, :auth_key, :alerts, :updated_at]},
-      conflict_target: :endpoint
+
+    save(mine(attrs), attrs)
+  end
+
+  defp mine(%{endpoint: endpoint, account_id: account_id}),
+    do: Repo.get_by(PushSubscription, endpoint: endpoint, account_id: account_id)
+
+  @doc false
+  # `mine` is what was looked up before. A request that wrote meanwhile makes it stale, and the
+  # endpoint's uniqueness then refuses the insert: look again, once, and update what is there.
+  def save(mine, attrs, retried? \\ false) do
+    Multi.new()
+    |> Multi.delete_all(
+      :moved,
+      from(p in PushSubscription,
+        where: p.endpoint == ^attrs.endpoint and p.account_id != ^attrs.account_id
+      )
     )
+    |> Multi.insert_or_update(:sub, PushSubscription.changeset(mine || %PushSubscription{}, attrs))
+    |> Repo.transaction()
+    |> case do
+      {:ok, %{sub: sub}} ->
+        {:ok, sub}
+
+      {:error, _step, %Ecto.Changeset{errors: errors} = reason, _done} ->
+        if not retried? and Keyword.has_key?(errors, :endpoint),
+          do: save(mine(attrs), attrs, true),
+          else: {:error, reason}
+
+      {:error, _step, reason, _done} ->
+        {:error, reason}
+    end
   end
 
   def unsubscribe(endpoint) do
@@ -72,7 +106,7 @@ defmodule SukhiFedi.Addons.WebPush do
   browser hands them a new endpoint, so "newest" is a reasonable
   proxy.
   """
-  def get_subscription_for(account_id) when is_integer(account_id) do
+  def get_subscription_for(account_id) when is_uuid(account_id) do
     Repo.one(
       from p in PushSubscription,
         where: p.account_id == ^account_id,
@@ -135,7 +169,7 @@ defmodule SukhiFedi.Addons.WebPush do
   """
   @spec notify(Notification.t()) :: :ok
   def notify(%Notification{} = notif) do
-    if configured?() and interruptible_tier?(notif.type) do
+    if configured?() and interruptible_tier?(notif.kind) do
       do_notify(notif)
     end
 
@@ -161,28 +195,33 @@ defmodule SukhiFedi.Addons.WebPush do
   defp do_notify(notif) do
     now = DateTime.utc_now()
 
-    # One query, not one per subscription: the subscriptions and the
-    # recipient's quiet-state come back together.
+    # Two reads however many subscriptions there are: the subscriptions, then
+    # the recipient's quiet-state if there is anyone to tell.
     rows =
       Repo.all(
         from p in PushSubscription,
-          join: a in Account,
-          on: a.id == p.account_id,
           where: p.account_id == ^notif.account_id,
           select: %{
             id: p.id,
             endpoint: p.endpoint,
             p256dh_key: p.p256dh_key,
             auth_key: p.auth_key,
-            alerts: p.alerts,
-            quiet_until: a.quiet_until
+            alerts: p.alerts
           }
       )
+
+    rows =
+      with [_ | _] <- rows,
+           %Account{quiet_until: until} <- Accounts.get(notif.account_id) do
+        Enum.map(rows, &Map.put(&1, :quiet_until, until))
+      else
+        _ -> []
+      end
 
     payload = payload_for(notif)
 
     for row <- rows,
-        deliverable?(notif.type, row.alerts || %{}, %{quiet_until: row.quiet_until, now: now}) do
+        deliverable?(notif.kind, row.alerts || %{}, %{quiet_until: row.quiet_until, now: now}) do
       enqueue(row, payload, topic_for(row, notif))
     end
   end
@@ -211,7 +250,7 @@ defmodule SukhiFedi.Addons.WebPush do
   def topic_for(row, %Notification{} = notif) do
     # Collapse per (sender, kind): a burst from one person folds into one
     # knock, while a follow request from someone else still gets its own.
-    key = "#{notif.type}:#{notif.from_account_id}"
+    key = "#{notif.kind}:#{notif.from_account_id}"
 
     :hmac
     |> :crypto.mac(:sha256, row.auth_key || "", key)
@@ -236,7 +275,7 @@ defmodule SukhiFedi.Addons.WebPush do
   def payload_for(%Notification{} = notif) do
     %{
       notification_id: notif.id,
-      notification_type: notif.type,
+      notification_type: notif.kind,
       # Who, by handle — no display name, no avatar, no body.
       from: from_acct(notif.from_account_id),
       note_id: notif.note_id
@@ -246,7 +285,7 @@ defmodule SukhiFedi.Addons.WebPush do
   defp from_acct(nil), do: nil
 
   defp from_acct(account_id) do
-    Repo.one(from a in Account, where: a.id == ^account_id, select: a.username)
+    AccountRepo.one(from a in Account, where: a.id == ^account_id, select: a.username)
   end
 
   # The delivery node owns outbound HTTP, so the job names a module that

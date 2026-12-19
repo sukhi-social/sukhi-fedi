@@ -29,8 +29,7 @@ defmodule SukhiFedi.Web.Admin.ReportsController do
   end
 
   def resolve(conn, id) do
-    with {n, ""} <- Integer.parse(to_string(id)),
-         {:ok, report} <- Moderation.resolve_report(n, conn.assigns.admin.id) do
+    with {:ok, report} <- Moderation.resolve_report(id, conn.assigns.admin.id) do
       Render.send_fragment(conn, "reports/_row.html.eex", report: report)
     else
       _ -> send_resp(conn, 404, "")

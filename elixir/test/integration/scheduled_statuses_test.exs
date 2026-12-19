@@ -6,7 +6,7 @@ defmodule SukhiFedi.Integration.ScheduledStatusesTest do
   `PublishWorker` later replays those params through the real
   `create_status` path (Note insert + transactional outbox).
 
-      make test-pglite ARGS="test/integration/scheduled_statuses_test.exs"
+      make test-pgrust ARGS="test/integration/scheduled_statuses_test.exs"
 
   The test env runs Oban `testing: :inline`, which executes a job
   synchronously the moment it's inserted — that can't model "schedule
@@ -24,7 +24,9 @@ defmodule SukhiFedi.Integration.ScheduledStatusesTest do
 
   alias SukhiFedi.ScheduledStatuses
   alias SukhiFedi.ScheduledStatuses.PublishWorker
-  alias SukhiFedi.Schema.{Account, Note, OutboxEvent, ScheduledStatus}
+  alias SukhiFedi.Schema.{Account, OutboxEvent}
+  alias SukhiFedi.Views.Note
+  alias SukhiFedi.Views.Scheduled, as: ScheduledStatus
 
   describe "create/3 then publish" do
     test "schedules a status and the worker publishes it via the real create path" do
@@ -63,7 +65,7 @@ defmodule SukhiFedi.Integration.ScheduledStatusesTest do
       assert note.content == "later"
 
       ev =
-        Repo.one!(
+        SukhiFedi.AccountRepo.one!(
           from(e in OutboxEvent,
             where:
               e.subject == "sns.outbox.note.created" and e.aggregate_id == ^to_string(note.id)
@@ -74,6 +76,59 @@ defmodule SukhiFedi.Integration.ScheduledStatusesTest do
 
       # A published schedule is gone from the author's list.
       assert is_nil(Repo.get(ScheduledStatus, scheduled.id))
+    end
+
+    test "a try that runs again after the note was made posts nothing more" do
+      a = create_account!("frank_sched")
+      at = DateTime.add(DateTime.utc_now(), 3600, :second)
+      params = %{"status" => "once", "visibility" => "public"}
+
+      scheduled =
+        Oban.Testing.with_testing_mode(:manual, fn ->
+          {:ok, scheduled} = ScheduledStatuses.create(a, params, at)
+          scheduled
+        end)
+
+      # The first try fixed the note's id, made the note and stopped before
+      # the row went (the node stopped, the delete raised).
+      note_id = SukhiFedi.Notes.Ids.new_id()
+
+      scheduled
+      |> ScheduledStatus.changeset(%{note_id: note_id})
+      |> Repo.update!()
+
+      assert {:ok, _} = SukhiFedi.Notes.create_status(a.id, params, note_id: note_id)
+
+      # Oban runs the job again.
+      assert :ok = PublishWorker.perform(%Oban.Job{args: %{"scheduled_status_id" => scheduled.id}})
+
+      assert [%Note{id: ^note_id}] = published_notes(a.id)
+      assert is_nil(Repo.get(ScheduledStatus, scheduled.id))
+    end
+
+    test "params the note refuses are not tried again, and the author still sees the schedule" do
+      a = create_account!("gina_sched")
+      at = DateTime.add(DateTime.utc_now(), 3600, :second)
+      # a group that does not exist: the note's own check refuses it, every time
+      params = %{"status" => "to a group", "visibility" => "public", "group_id" => Ecto.UUID.generate()}
+
+      scheduled =
+        Oban.Testing.with_testing_mode(:manual, fn ->
+          {:ok, scheduled} = ScheduledStatuses.create(a, params, at)
+          scheduled
+        end)
+
+      job = %Oban.Job{args: %{"scheduled_status_id" => scheduled.id}}
+
+      assert {:cancel, :group_not_found} = PublishWorker.perform(job)
+      assert [] == published_notes(a.id)
+
+      assert %ScheduledStatus{failed: "group_not_found"} = Repo.get(ScheduledStatus, scheduled.id)
+      assert [%ScheduledStatus{failed: "group_not_found"}] = ScheduledStatuses.list(a)
+
+      # Run again (by hand, or an old job): still nothing is posted.
+      assert :ok = PublishWorker.perform(job)
+      assert [] == published_notes(a.id)
     end
 
     test "rejects a time less than 5 minutes ahead" do
@@ -125,6 +180,6 @@ defmodule SukhiFedi.Integration.ScheduledStatusesTest do
 
   defp create_account!(username) do
     %Account{username: username, display_name: username, summary: ""}
-    |> Repo.insert!()
+    |> insert_account!()
   end
 end

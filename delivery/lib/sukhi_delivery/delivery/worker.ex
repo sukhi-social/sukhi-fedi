@@ -15,18 +15,21 @@ defmodule SukhiDelivery.Delivery.Worker do
   `(activity_id, inbox_url)` tuple has already been delivered. On success
   a receipt is recorded.
 
-  Signing is delegated to `SukhiDelivery.Delivery.FedifyClient.sign/1`
-  (NATS Micro → Bun/Fedify). If signing is unavailable (no key, service
-  down) the POST goes out unsigned and remote servers will 401/403 —
-  Oban retries with exponential backoff (max_attempts: 10).
+  Signing happens here, in process: the actor's private key is read from the
+  database and handed to `SukhiShared.HttpSignature` (the one place that
+  builds a signature base); the key never rides a message bus. If there is
+  no key the POST goes out unsigned and remote servers will 401/403 — Oban
+  retries with exponential backoff (max_attempts: 10).
   """
 
   use Oban.Worker, queue: :delivery, max_attempts: 10
   import Ecto.Query
 
-  alias SukhiDelivery.{Repo, Delivery.FedifyClient, Delivery.SigSpec}
-  alias SukhiDelivery.Schema.{Object, Account, DeliveryReceipt}
+  alias SukhiDelivery.{QueueRepo, Delivery.SigSpec}
+  alias SukhiDelivery.Schema.DeliveryReceipt
   alias SukhiDelivery.Delivery.FollowersSync
+  alias SukhiShared.DeliverySuspension.{Cache, Gate, Hint, Policy}
+  alias SukhiShared.{HttpSignature, JWK}
 
   # Outbound archive runs on the gateway (it owns the S3/zstd deps). We hand
   # it the bytes we actually sent by inserting a job on the shared oban_jobs
@@ -35,17 +38,121 @@ defmodule SukhiDelivery.Delivery.Worker do
   @archive_worker "SukhiFedi.Federation.OutboundArchive"
   @archive_queue "outbound_archive"
 
+  # FEP-f799 hint: a response may point at a resting notice (`Hint`). The
+  # gateway fetches and judges it; this node only passes the address on.
+  @hint_worker "SukhiFedi.Fedi.DeliverySuspension.Hint"
+  @hint_queue "suspension_hint"
+  @hint_unique_seconds 600
+
   @impl Oban.Worker
   def perform(%Oban.Job{args: args} = job) do
     inbox_url = args["inbox_url"]
     activity_id = args["activity_id"]
 
     if already_delivered?(activity_id, inbox_url) do
+      # Delivered some other way while it was held: give its place back.
+      Cache.release({activity_id, inbox_url})
       :ok
     else
-      do_deliver(job, args, activity_id, inbox_url)
+      case suspension_hold(args, inbox_url, DateTime.utc_now()) do
+        {:snooze, seconds} -> {:snooze, seconds}
+        :go -> do_deliver(job, args, activity_id, inbox_url)
+      end
     end
   end
+
+  @doc """
+  FEP-f799: is this inbox resting, and if so for how many seconds? (docs/DELIVERY_SUSPENSION.md)
+
+  `{:snooze, seconds}` while a notice is in effect for `inbox_url`: Oban puts
+  the job back without counting an attempt (the Lite engine takes the
+  attempt back off, `Oban.Engines.Lite.snooze_job/3`), so the backoff and the
+  `max_attempts` ceiling are exactly where they were. The wait is the notice's
+  effective end plus 0..`resume_jitter` seconds, so a crowd that was held
+  together does not wake together. Every wake asks again, so a cancellation
+  in the meantime lets the job go.
+
+  `Create` / `Update` / `Undo` of a `DeliverySuspension` are never held:
+  judged by what the activity contains (`Gate.exempt?/1`), not its type. The
+  activity is read only when something is in effect, so the common case is one
+  ETS lookup that finds nothing.
+
+  The cache is empty when the gateway is not in this VM, and then nothing is
+  held: when in doubt, deliver. A shared inbox and a personal inbox are not
+  swapped for one another to get around a rest; the job goes where it was
+  addressed.
+  """
+  @spec suspension_hold(map(), term(), DateTime.t(), Policy.t()) ::
+          :go | {:snooze, pos_integer()}
+  def suspension_hold(args, inbox_url, now, policy \\ Policy.default()) do
+    case decide(args, inbox_url, now, policy) do
+      {:snooze, _seconds} = held -> held
+      :go -> settle(args, inbox_url)
+    end
+  end
+
+  defp decide(args, inbox_url, now, policy) do
+    case Cache.candidates(inbox_url) do
+      [] ->
+        :go
+
+      notices ->
+        case Gate.resting(inbox_url, now, notices, policy) do
+          nil -> :go
+          {resume, notice} -> hold(resume, notice, args, inbox_url, now, policy)
+        end
+    end
+  end
+
+  # A delivery that goes out gives back the place it held, if it held one
+  # (and that, a delivery coming back from a rest, is what "resumed" counts).
+  defp settle(args, inbox_url) do
+    if Cache.release({args["activity_id"], inbox_url}) do
+      :telemetry.execute([:sukhi_delivery, :suspension, :resumed], %{count: 1}, %{
+        host: host(inbox_url)
+      })
+    end
+
+    :go
+  end
+
+  defp hold(%DateTime{} = resume, notice, args, inbox_url, now, policy) do
+    cond do
+      Gate.exempt?(activity_json(args)) ->
+        :go
+
+      # A controller may not make us keep more than its share: when in doubt,
+      # deliver. The place is counted the first time (the key is the delivery).
+      Cache.reserve(notice.controller, {args["activity_id"], inbox_url}, policy.max_held_per_controller) ==
+          :full ->
+        :telemetry.execute([:sukhi_delivery, :suspension, :over_budget], %{count: 1}, %{
+          host: host(inbox_url),
+          controller: notice.controller
+        })
+
+        :go
+
+      true ->
+        wait = div(max(DateTime.diff(resume, now, :millisecond), 0) + 999, 1000)
+        seconds = max(wait, 1) + :rand.uniform(policy.resume_jitter + 1) - 1
+
+        :telemetry.execute(
+          [:sukhi_delivery, :suspension, :held],
+          %{count: 1, seconds: seconds},
+          %{host: host(inbox_url)}
+        )
+
+        {:snooze, seconds}
+    end
+  end
+
+  defp host(inbox_url), do: URI.parse(inbox_url).host
+
+  # The activity as JSON, when the job carries it (every job the gateway
+  # enqueues does). One we cannot read is not exempt; the delivery itself
+  # will read it again.
+  defp activity_json(%{"raw_json" => %{} = json}), do: json
+  defp activity_json(_args), do: nil
 
   defp do_deliver(job, args, activity_id, inbox_url) do
     if SukhiShared.UrlGuard.safe?(inbox_url) do
@@ -94,7 +201,53 @@ defmodule SukhiDelivery.Delivery.Worker do
 
     inbox_url
     |> deliver_with_knock(actor_uri, body, static_headers, host, spec)
+    |> tap(&pass_on_suspension_hint(&1, inbox_url))
     |> handle_result(job, body, activity_id, inbox_url, actor_uri)
+  end
+
+  @doc """
+  FEP-f799: if the response to a delivery points at a suspension notice
+  (`Link: <…>; rel="https://w3id.org/fep/f799#deliverySuspension"`), hand the
+  address to the gateway, which fetches it and judges it like any notice.
+
+  Any response can carry it, whatever its status. It is only a pointer: it
+  changes nothing here, and the delivery that is happening carries on as it
+  would have. Jobs are unique by address for ten minutes, so a server that
+  says it on every answer is fetched once, not once per delivery. Returns
+  `:ok` or `:none`; it never raises.
+  """
+  @spec pass_on_suspension_hint(term(), String.t()) :: :ok | :none
+  def pass_on_suspension_hint({:ok, %{headers: headers}}, inbox_url) do
+    case Hint.notice_url(headers, inbox_url) do
+      {:ok, url} -> enqueue_hint(url, inbox_url)
+      :none -> :none
+    end
+  end
+
+  def pass_on_suspension_hint(_result, _inbox_url), do: :none
+
+  defp enqueue_hint(url, inbox_url) do
+    Oban.insert(
+      SukhiDelivery.Queue.gateway_oban(),
+      Oban.Job.new(%{url: url, inbox_url: inbox_url},
+        worker: @hint_worker,
+        queue: @hint_queue,
+        max_attempts: 3,
+        unique: [period: @hint_unique_seconds, fields: [:worker, :args], keys: [:url]]
+      )
+    )
+
+    :telemetry.execute([:sukhi_delivery, :suspension, :hint], %{count: 1}, %{
+      host: URI.parse(inbox_url).host
+    })
+
+    :ok
+  rescue
+    # A pointer we could not pass on is a pointer lost; the delivery is not.
+    error ->
+      require Logger
+      Logger.warning("suspension hint enqueue failed: #{inspect(error)}")
+      :none
   end
 
   # Double-knock: POST with the spec we expect this host to want; if it
@@ -262,11 +415,6 @@ defmodule SukhiDelivery.Delivery.Worker do
   defp maybe_archive_failure(_job, _body, _activity_id, _inbox_url, _actor_uri, _response_status),
     do: :ok
 
-  defp resolve_body_and_actor(%{"object_id" => id}) do
-    object = Repo.get!(Object, id)
-    {JSON.encode!(object.raw_json), object.actor_id}
-  end
-
   defp resolve_body_and_actor(%{"raw_json" => raw_json, "actor_uri" => actor_uri}) do
     {JSON.encode!(raw_json), actor_uri}
   end
@@ -293,74 +441,25 @@ defmodule SukhiDelivery.Delivery.Worker do
   defp sign_request(nil, _inbox, _body, _spec), do: :skip
 
   defp sign_request(actor_uri, inbox_url, body, spec) do
-    case get_private_key_jwk(actor_uri) do
+    case SukhiDelivery.Keys.http_private_jwk(actor_uri) do
       nil ->
         :skip
 
       jwk ->
-        key_id = "#{actor_uri}#main-key"
+        key_id = SukhiShared.Keys.main_key_id(actor_uri)
 
-        payload =
-          %{
-            actorUri: actor_uri,
-            inbox: inbox_url,
-            body: body,
-            privateKeyJwk: jwk,
-            keyId: key_id
-          }
-          |> put_algorithm(spec)
-
-        case FedifyClient.sign(payload) do
-          {:ok, %{"headers" => sig_headers}} -> {:ok, sig_headers}
+        with {:ok, private_key} <- JWK.private_key(jwk) do
+          {:ok, HttpSignature.sign_post(inbox_url, body, private_key, key_id, spec: spec)}
+        else
           _ -> :skip
         end
     end
   end
 
-  # The spec is chosen per host by `SigSpec` (learned via double-knock).
-  # cavage carries no algorithm tag; rfc9421 sets it so the fedify
-  # service signs RFC 9421 instead. [[fedify-401-diagnostic]]
-  defp put_algorithm(payload, :rfc9421), do: Map.put(payload, :algorithm, "rfc9421")
-  defp put_algorithm(payload, :cavage), do: payload
-
-  defp get_private_key_jwk(actor_uri) when is_binary(actor_uri) do
-    username =
-      actor_uri
-      |> URI.parse()
-      |> Map.get(:path, "")
-      |> String.split("/")
-      |> List.last()
-
-    case SukhiDelivery.Accounts.by_local_username(username) do
-      %Account{private_key_jwk: jwk} when not is_nil(jwk) -> jwk
-      # `{slug}-deco` は板の actor。鍵は accounts ではなく decos が
-      # 自分で持っている ── 板の Announce は板自身が署名する。
-      _ -> deco_private_key_jwk(username)
-    end
-  end
-
-  defp get_private_key_jwk(_), do: nil
-
-  @deco_suffix "-deco"
-
-  defp deco_private_key_jwk(username) do
-    if String.ends_with?(username, @deco_suffix) do
-      slug = String.trim_trailing(username, @deco_suffix)
-
-      case SukhiDelivery.Repo.get_by(SukhiDelivery.Schema.Deco, slug: slug) do
-        %{private_key_jwk: jwk} when not is_nil(jwk) -> jwk
-        _ -> nil
-      end
-    end
-  rescue
-    # deco addon の無い鯖には decos 表が無い。
-    _ -> nil
-  end
-
   defp already_delivered?(nil, _inbox_url), do: false
 
   defp already_delivered?(activity_id, inbox_url) do
-    Repo.exists?(
+    QueueRepo.exists?(
       from(r in DeliveryReceipt,
         where:
           r.activity_id == ^activity_id and r.inbox_url == ^inbox_url and
@@ -379,7 +478,7 @@ defmodule SukhiDelivery.Delivery.Worker do
       status: status,
       delivered_at: DateTime.utc_now()
     })
-    |> Repo.insert(on_conflict: :nothing)
+    |> QueueRepo.insert(on_conflict: :nothing)
 
     :ok
   end

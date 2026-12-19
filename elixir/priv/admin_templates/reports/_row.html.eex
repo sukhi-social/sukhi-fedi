@@ -2,7 +2,7 @@
   <td>@<%= h(report.account && report.account.username) %></td>
   <td>@<%= h(report.target && report.target.username) %><%= if report.target && report.target.domain, do: "@" <> h(report.target.domain) %></td>
   <td style="max-width: 360px;"><%= h(String.slice(report.comment || "", 0, 140)) %></td>
-  <td class="muted"><%= h(NaiveDateTime.to_iso8601(report.inserted_at || NaiveDateTime.utc_now())) %></td>
+  <td class="muted"><%= h(DateTime.to_iso8601(report.registered_at)) %></td>
   <td>
 <%= if report.status == "open" do %>
     <button hx-post="/admin/reports/<%= report.id %>/resolve"

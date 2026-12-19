@@ -13,9 +13,10 @@ import { timeWords } from '../time.ts';
 import { layout } from '../views/layout.ts';
 import { avatar, icon } from '../views/parts.ts';
 import { statusCard } from '../views/status.ts';
-import { accountRow, followButton, nameHtml, nameOf } from '../views/account.ts';
+import { accountRow, nameHtml, nameOf, noteBlock, profileActions } from '../views/account.ts';
 import { spreadWithinMoments } from '../shuffle.ts';
 import { maybeMe, replyAcctsFor, statusList } from './shared.ts';
+import { announcementCard } from './announcements.ts';
 
 const KINDS: TimelineKind[] = ['home', 'public', 'bubble', 'tag'];
 
@@ -90,7 +91,7 @@ export async function timeline(ctx: Ctx, tagParam: string | null) {
       const page = await gwPage<Status>(ctx, path, { query, auth: kind === 'home' ? true : 'optional' });
       // 時間のことばが同じ投稿は、順序が言えない。その中で、同じ人が続かないように並べなおす。
       newestId = page.items[0]?.id;
-      items = spreadWithinMoments(page.items, ctx.locale, ctx.session?.id ?? 'anon');
+      items = spreadWithinMoments(page.items, ctx.locale, ctx.session?.id ?? 'anon', new Date(), ctx.tz);
       nextMaxId = page.nextMaxId;
     } catch (e) {
       if (e instanceof GatewayError || e instanceof TypeError) {
@@ -143,6 +144,9 @@ export async function timeline(ctx: Ctx, tagParam: string | null) {
         </div>`
       : '';
 
+  // 管理者のおしらせ。ホームの先頭の頁にだけ、まだ読んでいない新しい一枚を、そっと。
+  const notice = me && kind === 'home' && !maxId ? await announcementCard(ctx) : '';
+
   const body = html`<h1 class="visually-hidden">${kind === 'tag' && tag ? `#${tag}` : t(kind === 'home' ? 'timeline.tabHome' : kind === 'bubble' ? 'timeline.tabBubble' : 'timeline.tabPublic')}</h1>
     <nav class="tabs timeline" aria-label="${t('timeline.tabsLabel')}">
       ${me ? tab('home', t('timeline.tabHome')) : ''}${tab('public', t('timeline.tabPublic'))}${tab('bubble', t('timeline.tabBubble'))}${tab('tag', t('timeline.tabTag'))}
@@ -172,6 +176,7 @@ export async function timeline(ctx: Ctx, tagParam: string | null) {
           </label>
         </form>`
       : ''}
+    ${notice}
     <section class="timeline">
       ${freshBar}
       ${problem ? html`<p class="error">${problem}</p>` : ''}
@@ -275,7 +280,7 @@ route('GET', '/@:acct/:id', async (ctx) => {
     ${thread.descendants.map((s) => card(s))}
     <p class="prose-small" style="margin-top: var(--space-6);"><a href="/timeline">${ctx.t('common.backToTimeline')}</a></p>
   </section>`;
-  return ok(layout(ctx, { title: nameOf(status.account), me, entrance: !me, legal: !me, body }));
+  return ok(layout(ctx, { title: status.title?.trim() || nameOf(status.account), me, entrance: !me, legal: !me, body }));
 });
 
 // ── プロフィール ────────────────────────────────────────────────
@@ -329,17 +334,19 @@ route('GET', '/@:acct', async (ctx) => {
         <div class="stack-tight fill">
           <p class="display-name text-lg">${nameHtml(account)}</p>
           <p class="muted">@${account.acct}</p>
+          ${rel ? noteBlock(ctx, account.id, rel) : ''}
         </div>
-        ${rel ? followButton(ctx, account.id, rel) : ''}
+        ${rel ? profileActions(ctx, account, rel) : ''}
         ${isSelf ? html`<a class="chip" href="/settings">${t('profile.edit')}</a>` : ''}
       </div>
+      ${account.group ? html`<p class="profile-group-note"><span class="role-badge">${t('group.badge')}</span> ${account.group_posting_restricted_to_mods ? t('group.postingRestricted') : t('group.followNote')} ${rel?.group?.member ? html`<a class="chip" href="/compose?group=${account.id}">${t('group.write')}</a>` : ''}</p>` : ''}
       ${account.roles?.length ? html`<p class="profile-roles">${account.roles.map((r) => html`<span class="role-badge">${r.name}</span>`)}</p>` : ''}
       ${account.note ? html`<div class="profile-note">${raw(renderEmojis(account.note, account.emojis))}</div>` : ''}
       ${account.location || account.birthday || account.created_at
         ? html`<dl class="profile-fields">
             ${account.location ? html`<div class="profile-field"><dt>${t('profile.location')}</dt><dd>${account.location}</dd></div>` : ''}
             ${account.birthday ? html`<div class="profile-field"><dt>${t('profile.birthday')}</dt><dd>${account.birthday}</dd></div>` : ''}
-            ${account.created_at ? html`<div class="profile-field"><dt>${t('profile.joined')}</dt><dd>${timeWords(account.created_at, ctx.locale)}</dd></div>` : ''}
+            ${account.created_at ? html`<div class="profile-field"><dt>${t('profile.joined')}</dt><dd>${timeWords(account.created_at, ctx.locale, new Date(), ctx.tz)}</dd></div>` : ''}
           </dl>`
         : ''}
       <p class="profile-links">

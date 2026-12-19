@@ -52,7 +52,7 @@
 <% end %>
       </td>
       <td class="muted"><%= h(r.follow_actor_uri) %></td>
-      <td class="muted"><%= h(DateTime.to_iso8601(r.inserted_at)) %></td>
+      <td class="muted"><%= h(DateTime.to_iso8601(r.registered_at)) %></td>
       <td>
         <form method="post" action="/admin/relays/<%= r.id %>/remove" style="display: inline;">
           <button type="submit" class="danger">Leave</button>

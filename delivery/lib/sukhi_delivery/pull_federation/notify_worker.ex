@@ -32,11 +32,13 @@ defmodule SukhiDelivery.PullFederation.NotifyWorker do
     max_attempts: 6,
     unique: [period: 30, keys: [:host], states: [:available, :scheduled]]
 
+  alias SukhiDelivery.Schema.PullPeer
   import Ecto.Query
 
+  alias SukhiDelivery.Accounts
   alias SukhiDelivery.Delivery.Worker
   alias SukhiDelivery.PullFederation.{Fallback, Peers}
-  alias SukhiDelivery.Repo
+  alias SukhiDelivery.QueueRepo
   alias SukhiShared.{PeerCapabilities, PullStats}
 
   @max_snooze 300
@@ -120,35 +122,38 @@ defmodule SukhiDelivery.PullFederation.NotifyWorker do
   defp endpoint(host) do
     case Application.get_env(:sukhi_delivery, :pull_notify_endpoint) do
       fun when is_function(fun, 1) -> fun.(host)
-      _ -> with %{notify: url} <- PeerCapabilities.endpoints(Repo, host), do: url
+      _ -> with %{notify: url} <- PeerCapabilities.endpoints(QueueRepo, host), do: url
     end
   end
 
   # The newest log row per followed local actor that this host has not been
-  # told about: `{actor_uri, seq, max_id}`.
+  # told about: `{actor_uri, seq, max_id}`. Three reads: the new rows, who on
+  # the host follows those actors, and the names of the ones that are followed.
   defp heads(host, through) do
     domain = SukhiDelivery.Config.domain!()
-    host = String.downcase(host)
 
-    from(l in "pull_log",
-      join: a in "accounts",
-      on: a.id == l.account_id,
-      where: l.id > ^through,
-      where:
-        fragment(
-          "EXISTS (SELECT 1 FROM follows f WHERE f.followee_id = ? AND f.state = 'accepted' AND lower(split_part(f.follower_uri, '/', 3)) = ?)",
-          l.account_id,
-          ^host
-        ),
-      group_by: a.username,
-      select: %{username: a.username, seq: max(l.seq), max_id: max(l.id)}
-    )
-    |> Repo.all()
-    |> Enum.map(&Map.put(&1, :actor_uri, "https://#{domain}/users/#{&1.username}"))
+    newest = SukhiDelivery.Store.pull_heads_after(through)
+
+    followed = followed_from(String.downcase(host), Enum.map(newest, & &1.account_id))
+    usernames = Accounts.usernames(MapSet.to_list(followed))
+
+    for head <- newest, username <- List.wrap(usernames[head.account_id]) do
+      Map.put(head, :actor_uri, "https://#{domain}/users/#{username}")
+    end
+  end
+
+  # Which of these accounts someone on `host` follows.
+  defp followed_from(_host, []), do: MapSet.new()
+
+  defp followed_from(host, account_ids) do
+    account_ids
+    |> SukhiDelivery.Store.followers()
+    |> Enum.filter(&(PeerCapabilities.host_of(&1.actor_uri) == host))
+    |> MapSet.new(& &1.account_id)
   end
 
   defp notified_through(host) do
-    Repo.one(from(p in "pull_peers", where: p.host == ^host, select: p.notified_through)) || 0
+    QueueRepo.one(from(p in PullPeer, where: p.host == ^host, select: p.notified_through))
   end
 
   defp mark_ok(host, through), do: Peers.ok(host, through)

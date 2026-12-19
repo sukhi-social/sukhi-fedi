@@ -13,6 +13,16 @@ defmodule SukhiApi.Capabilities.MastodonInstance do
   # Same VERSION file as :sukhi_fedi reads. Runtime lookup (not a
   # compile-time module attribute) because :sukhi_api isn't loaded
   # during its own compile, so the attribute would freeze in as nil.
+  # Whether this server has a translator of its own (`LIBRETRANSLATE_URL` on the
+  # gateway). Mastodon clients show "Translate" only when this is true; a gateway
+  # that cannot be asked counts as "no" rather than failing the whole document.
+  defp translation_enabled? do
+    case SukhiApi.GatewayRpc.run(SukhiFedi.Translate, :enabled?, []) do
+      {:ok, true} -> true
+      _ -> false
+    end
+  end
+
   defp sukhi_version do
     case Application.spec(:sukhi_api, :vsn) do
       nil -> "0.0.0"
@@ -35,7 +45,7 @@ defmodule SukhiApi.Capabilities.MastodonInstance do
     body = %{
       uri: domain,
       title: title,
-      thumbnail: logo_url(),
+      thumbnail: logo_url(domain),
       short_description: "ActivityPub server (sukhi-fedi)",
       description: "ActivityPub server (sukhi-fedi)",
       email: "",
@@ -49,7 +59,7 @@ defmodule SukhiApi.Capabilities.MastodonInstance do
       approval_required: invite_required?(),
       invites_enabled: true,
       stats: %{user_count: 0, status_count: 0, domain_count: 0},
-      contact_account: nil,
+      contact_account: contact_account(),
       rules: []
     }
 
@@ -62,8 +72,7 @@ defmodule SukhiApi.Capabilities.MastodonInstance do
   def instance_v2(_req) do
     domain = SukhiApi.Config.domain!()
     title = Application.get_env(:sukhi_api, :title, "sukhi-fedi")
-
-    logo = logo_url()
+    logo = logo_url(domain)
 
     body = %{
       domain: domain,
@@ -74,7 +83,7 @@ defmodule SukhiApi.Capabilities.MastodonInstance do
       usage: %{users: %{active_month: 0}},
       thumbnail: %{url: logo},
       # Mastodon 4.3+: the site icon, in the sizes clients ask for. One
-      # image serves every size (the browser scales it).
+      # image serves every size (the client scales it).
       icon: for(size <- ["64x64", "192x192", "512x512"], do: %{src: logo, size: size}),
       languages: ["en", "ja"],
       configuration: %{
@@ -99,7 +108,7 @@ defmodule SukhiApi.Capabilities.MastodonInstance do
           min_expiration: 300,
           max_expiration: 2_629_746
         },
-        translation: %{enabled: false},
+        translation: %{enabled: translation_enabled?()},
         # Mastodon 4.3's shape. A client needs this *before* it has a
         # subscription: `GET /push/subscription` 404s until there is one,
         # so asking there can't tell "push is off on this server" from
@@ -118,21 +127,16 @@ defmodule SukhiApi.Capabilities.MastodonInstance do
         approval_required: invite_required?(),
         message: nil
       },
-      contact: %{email: "", account: nil},
+      contact: %{email: "", account: contact_account()},
       rules: []
     }
 
     json(200, body)
   end
 
-  # The logo the gateway resolved from `INSTANCE_LOGO_URL`. Unreachable
-  # gateway → the bundled favicon, which always exists.
-  defp logo_url do
-    case SukhiApi.GatewayRpc.run(SukhiFedi.Config, :logo_url, []) do
-      {:ok, url} when is_binary(url) -> url
-      _ -> "https://#{SukhiApi.Config.domain!()}/favicon.png"
-    end
-  end
+  # `site_logo` may be a `/…` path; other servers need the whole URL.
+  defp logo_url(domain),
+    do: SukhiShared.InstanceLogo.url(domain, Application.get_env(:sukhi_api, :site_logo))
 
   # Whether a newcomer needs an invite code. Mastodon has no field for
   # "invite-only", and `approval_required` is the nearest one clients
@@ -155,6 +159,21 @@ defmodule SukhiApi.Capabilities.MastodonInstance do
     case SukhiApi.GatewayRpc.run(SukhiFedi.Addons.WebPush, :server_key, []) do
       {:ok, key} when is_binary(key) and key != "" -> key
       _ -> nil
+    end
+  end
+
+  # The person the server names as its contact (Mastodon's contact_account):
+  # who runs the place, so anyone — on this server or another — can see who
+  # to ask. The gateway decides who it is (`Accounts.site_contact/0`); here it
+  # is only rendered. Nobody to name, or a gateway that cannot be asked,
+  # is `nil`, which is what the document said before.
+  defp contact_account do
+    case SukhiApi.GatewayRpc.run(SukhiFedi.Accounts, :site_contact, []) do
+      {:ok, %{account: account, counts: counts}} ->
+        SukhiApi.Views.MastodonAccount.render(account, counts)
+
+      _ ->
+        nil
     end
   end
 

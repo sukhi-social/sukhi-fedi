@@ -15,34 +15,83 @@ defmodule SukhiFedi.Federation.NoteFetcher do
   origin server.
   """
 
+  alias SukhiFedi.Accounts
   alias SukhiFedi.AP.{Emojis, MediaIngest, Published}
   alias SukhiFedi.AP.Instructions.Extract
   alias SukhiFedi.{Polls, Repo}
-  alias SukhiFedi.Schema.{Account, Note}
-  alias SukhiFedi.Federation.{ActorFetcher, FedifyClient, RemoteAccounts}
+  alias SukhiFedi.Schema.Account
+  alias SukhiFedi.Views.Note
+  alias SukhiFedi.Federation.{ActorFetcher, FedifyClient, NoteRefill, RemoteAccounts}
 
-  @public_ns "https://www.w3.org/ns/activitystreams#Public"
+  @doc """
+  The note at `uri`, from the mirror or fetched from its origin.
 
-  @spec fetch_and_mirror(String.t()) :: {:ok, Note.t()} | {:error, term()}
-  def fetch_and_mirror(uri) when is_binary(uri) do
+  `visibility:` — a list of visibilities the caller will take (default:
+  any). A note outside it is refused with `{:error, :not_visible}`, the
+  one we already hold and the one the origin serves alike, and a refused
+  fetch writes nothing. A relay uses it: the relay's word that a post is
+  public is not the post's, so only what the origin itself serves as
+  public may come in that way.
+  """
+  @spec fetch_and_mirror(String.t(), keyword()) :: {:ok, Note.t()} | {:error, term()}
+  def fetch_and_mirror(uri, opts \\ []) when is_binary(uri) do
+    allowed = Keyword.get(opts, :visibility)
+
     case Repo.get_by(Note, ap_id: uri) do
       %Note{} = n ->
-        {:ok, n}
+        with {:ok, n} <- admit({:ok, n}, allowed) do
+          # Someone points at a shell again (a boost, a reply, a quote): fill it for later. Only
+          # a note this caller may take, and only for a caller that takes any visibility: a
+          # refill writes what the origin serves now, which a restricted caller (a relay) did not
+          # ask for. A refused one is left as it is.
+          if allowed == nil, do: NoteRefill.refill_later([n])
+          {:ok, n}
+        end
 
       nil ->
         with {:ok, note_json} <- fetch_object(uri),
+             :ok <- audience_gate(note_json, allowed),
              {:ok, %Account{id: account_id}} <- resolve_attributed_to(note_json) do
-          insert_note(note_json, account_id, uri)
+          note_json |> insert_note(account_id, uri) |> admit(allowed)
         end
     end
   end
 
+  # Every note this hands back passes `allowed`: the one held, the one written, and the one
+  # another writer stored first while this fetch was on its way.
+  defp admit({:ok, %Note{} = n}, allowed),
+    do: if(visible?(n.visibility, allowed), do: {:ok, n}, else: {:error, :not_visible})
+
+  defp admit(other, _allowed), do: other
+
+  defp visible?(_visibility, nil), do: true
+  defp visible?(visibility, allowed), do: visibility in allowed
+
+  # Read the audience before anything is written — the author's shadow
+  # account included — so a refused note leaves no trace.
+  defp audience_gate(_note_json, nil), do: :ok
+
+  defp audience_gate(note_json, allowed) do
+    if visible?(Extract.visibility_from(note_json), allowed), do: :ok, else: {:error, :not_visible}
+  end
+
   # Fetch via the Bun `fedify.fetch.v1` endpoint so the GET is
   # HTTP-signed for Mastodon Secure Mode / Misskey auth-fetch-required
-  # peers. The `notes` table is the cache — `fetch_and_mirror/1` checks
+  # peers. The `notes` table is the cache — `fetch_and_mirror/2` checks
   # it first — so the Bun hop only happens on a genuine miss.
+  #
+  # An id can name an *activity*: a group's FEP-1b12 `Announce{Create}` points
+  # at the Create, not the note. An activity is not a note, and mirroring it
+  # would store an empty row under the activity's id — refuse it here, where
+  # the document first arrives.
+  @activity_types ~w(Create Update Delete Announce Like EmojiReact Undo Follow
+                     Accept Reject Add Remove Move Block Flag Join Leave)
+
   defp fetch_object(uri) do
     case FedifyClient.fetch(uri, SukhiFedi.Accounts.signing_identity()) do
+      {:ok, %{"document" => %{"type" => type}}} when type in @activity_types ->
+        {:error, {:not_a_note, type}}
+
       {:ok, %{"document" => doc}} when is_map(doc) -> {:ok, doc}
       {:ok, other} -> {:error, {:unexpected_fetch_result, other}}
       {:error, _} = err -> err
@@ -55,9 +104,10 @@ defmodule SukhiFedi.Federation.NoteFetcher do
         {:error, :no_actor}
 
       uri ->
-        case Repo.get_by(Account, actor_uri: uri) do
+        case Accounts.by_actor_uri(uri) do
           %Account{} = a ->
-            {:ok, a}
+            # its name record may be missing (`Names.ensure/1` failed after the row was written)
+            with {:ok, _} <- SukhiFedi.Names.ensure(a), do: {:ok, a}
 
           nil ->
             with {:ok, actor_json} <- ActorFetcher.fetch(uri),
@@ -141,7 +191,7 @@ defmodule SukhiFedi.Federation.NoteFetcher do
       "content" => Extract.content_with_title(note_json),
       "title" => Extract.article_title(note_json),
       "ap_id" => uri,
-      "visibility" => visibility_from(note_json),
+      "visibility" => Extract.visibility_from(note_json),
       "cw" => content_warning(note_json),
       "sensitive" => note_json["sensitive"] == true,
       "emojis" => Emojis.from_tag(note_json["tag"]),
@@ -153,41 +203,23 @@ defmodule SukhiFedi.Federation.NoteFetcher do
     %Note{}
     |> Note.changeset(attrs)
     |> Published.stamp(note_json)
-    |> Repo.insert(on_conflict: :nothing, conflict_target: :ap_id)
+    |> Repo.insert()
     |> case do
-      {:ok, %Note{id: nil}} ->
-        # on_conflict :nothing on a hit returns the struct without an id;
-        # re-fetch.
-        {:ok, Repo.get_by(Note, ap_id: uri)}
-
       {:ok, %Note{} = n} ->
         MediaIngest.attach(n.id, account_id, note_json["attachment"])
         Polls.ingest_remote_poll(n.id, note_json)
-        {:ok, n}
+        # The note as it is now: attaching media wrote its `media_ids` after this struct was made.
+        {:ok, Repo.get(Note, n.id) || n}
 
+      # Someone else mirrored it since we looked: the `ap_id` unique
+      # constraint refused this one, so hand back the note we hold.
       {:error, _} = err ->
-        err
+        case Repo.get_by(Note, ap_id: uri) do
+          %Note{} = n -> {:ok, n}
+          nil -> err
+        end
     end
   end
-
-  defp visibility_from(note) do
-    to = list(note["to"])
-    cc = list(note["cc"])
-
-    cond do
-      Enum.any?(to, &public?/1) -> "public"
-      Enum.any?(cc, &public?/1) -> "unlisted"
-      Enum.any?(to ++ cc, &String.ends_with?(&1 || "", "/followers")) -> "followers"
-      true -> "direct"
-    end
-  end
-
-  defp list(v) when is_list(v), do: v
-  defp list(v) when is_binary(v), do: [v]
-  defp list(_), do: []
-
-  defp public?(v) when is_binary(v), do: v == @public_ns or v == "Public"
-  defp public?(_), do: false
 
   # True when two AP id/uri values (string or inlined `%{"id" => …}`) share
   # the same host. Case-insensitive; false if either host is missing.

@@ -16,10 +16,12 @@ defmodule SukhiApi.Pagination do
   @default_limit 20
   @max_limit 40
 
+  # A cursor is an API ID as the client sent it (a UUID, or its `s1k` form). The gateway reads it,
+  # once (`SukhiFedi.Views.Ids.cursor/1`).
   @type opts :: %{
-          optional(:max_id) => integer() | nil,
-          optional(:since_id) => integer() | nil,
-          optional(:min_id) => integer() | nil,
+          optional(:max_id) => String.t() | nil,
+          optional(:since_id) => String.t() | nil,
+          optional(:min_id) => String.t() | nil,
           optional(:limit) => pos_integer()
         }
 
@@ -36,9 +38,9 @@ defmodule SukhiApi.Pagination do
     q = URI.decode_query(query_string)
 
     %{
-      max_id: parse_int(q["max_id"]),
-      since_id: parse_int(q["since_id"]),
-      min_id: parse_int(q["min_id"]),
+      max_id: cursor(q["max_id"]),
+      since_id: cursor(q["since_id"]),
+      min_id: cursor(q["min_id"]),
       limit: clamp_limit(parse_int(q["limit"]))
     }
   end
@@ -54,7 +56,7 @@ defmodule SukhiApi.Pagination do
   be appended to a response's `headers` list. Returns `nil` when the
   page is empty (no link header to set).
   """
-  @spec link_header(String.t(), [term()], (term() -> integer()), opts()) ::
+  @spec link_header(String.t(), [term()], (term() -> String.t()), opts()) ::
           {String.t(), String.t()} | nil
   def link_header(base_url, items, id_fn \\ & &1.id, opts \\ %{})
   def link_header(_base_url, [], _id_fn, _opts), do: nil
@@ -73,6 +75,15 @@ defmodule SukhiApi.Pagination do
     prev_url = "#{base}?#{URI.encode_query(%{"min_id" => first_id, "limit" => limit})}"
 
     {"link", ~s(<#{next_url}>; rel="next", <#{prev_url}>; rel="prev")}
+  end
+
+  defp cursor(nil), do: nil
+
+  defp cursor(s) when is_binary(s) do
+    case String.trim(s) do
+      "" -> nil
+      s -> s
+    end
   end
 
   defp parse_int(nil), do: nil

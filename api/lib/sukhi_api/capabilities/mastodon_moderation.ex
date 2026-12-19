@@ -22,7 +22,7 @@ defmodule SukhiApi.Capabilities.MastodonModeration do
   use SukhiApi.Capability, addon: :moderation
 
   alias SukhiApi.GatewayRpc
-  alias SukhiApi.Views.{Id, MastodonAccount, MastodonRelationship}
+  alias SukhiApi.Views.{Id, MastodonAccount, MastodonRelationship, Timestamp}
 
   @impl true
   def routes do
@@ -47,7 +47,7 @@ defmodule SukhiApi.Capabilities.MastodonModeration do
 
   defp rel_action(req, op) do
     with_viewer(req, fn v ->
-      id = parse_id(req[:path_params]["id"])
+      id = parse_uuid(req[:path_params]["id"])
 
       if is_nil(id) do
         ok(404, %{error: "not_found"})
@@ -104,94 +104,109 @@ defmodule SukhiApi.Capabilities.MastodonModeration do
   def create_report(req) do
     with_viewer(req, fn v ->
       body = decode_body(req)
-      target_id = parse_id(body["account_id"])
-      note_id = parse_id(body["status_ids"] && List.wrap(body["status_ids"]) |> List.first())
-      comment = body["comment"] || ""
+      first_status = body["status_ids"] |> List.wrap() |> List.first()
 
-      if is_nil(target_id) do
-        ok(422, %{error: "missing_account_id"})
-      else
-        attrs = %{
-          account_id: v.id,
-          target_id: target_id,
-          note_id: note_id,
-          comment: comment
-        }
-
-        case GatewayRpc.run(SukhiFedi.Addons.Moderation, :create_report, [attrs]) do
-          {:ok, report} ->
-            ok(200, %{
-              id: Id.encode(report.id),
-              action_taken: false,
-              comment: report.comment || "",
-              created_at: format_dt(Map.get(report, :inserted_at))
-            })
-
-          {:error, _} ->
-            ok(422, %{error: "validation_failed"})
-
-          e ->
-            rpc_error(e)
-        end
+      case body_ids([{body["account_id"], :account}, {first_status, :note}]) do
+        {:ok, [target_id, note_id]} -> file_report(v, target_id, note_id, body["comment"] || "")
+        e -> rpc_error(e)
       end
     end)
   end
 
-  def list_domain_blocks(req) do
-    with_viewer(req, fn _v ->
-      case GatewayRpc.run(SukhiFedi.Addons.Moderation, :list_instance_blocks, [
-             %{offset: 0, limit: 200}
-           ]) do
-        {:ok, {rows, _total}} ->
-          ok(200, Enum.map(rows, fn r -> r.domain end))
+  defp file_report(_viewer, nil, _note_id, _comment), do: ok(422, %{error: "missing_account_id"})
 
-        e ->
-          rpc_error(e)
+  defp file_report(viewer, target_id, note_id, comment) do
+    attrs = %{account_id: viewer.id, target_id: target_id, note_id: note_id, comment: comment}
+
+    case GatewayRpc.run(SukhiFedi.Addons.Moderation, :create_report, [attrs]) do
+      {:ok, report} ->
+        ok(200, %{
+          id: Id.encode(report.id),
+          action_taken: false,
+          comment: report.comment || "",
+          created_at: Timestamp.iso8601(Map.get(report, :registered_at))
+        })
+
+      {:error, _} ->
+        ok(422, %{error: "validation_failed"})
+
+      e ->
+        rpc_error(e)
+    end
+  end
+
+  # The router makes the IDs of a path and a cursor UUIDs (`SukhiApi.ApiIds`), not those of a
+  # body: a client may still name an account or a status by the number the server gave before
+  # UUIDv7. The gateway is asked only when one of them is not a UUID already.
+  defp body_ids(named) do
+    named = Enum.map(named, fn {v, kind} -> {if(is_binary(v), do: v), kind} end)
+
+    if Enum.all?(named, fn {v, _} -> is_nil(v) or parse_uuid(v) end) do
+      {:ok, Enum.map(named, fn {v, _} -> v && parse_uuid(v) end)}
+    else
+      GatewayRpc.run(SukhiFedi.Views.Ids, :to_uuids, [named])
+    end
+  end
+
+  # Mastodon's domain blocks are the viewer's own: they hide a host from
+  # this one account. They never reach the server-wide instance blocks,
+  # which only an admin sets (`SukhiApi.Capabilities.Admin`).
+
+  def list_domain_blocks(req) do
+    with_viewer(req, fn v ->
+      case GatewayRpc.run(SukhiFedi.Addons.Moderation, :list_domain_blocks, [v.id]) do
+        {:ok, domains} when is_list(domains) -> ok(200, domains)
+        e -> rpc_error(e)
       end
     end)
   end
 
   def block_domain(req) do
     with_viewer(req, fn v ->
-      body = decode_body(req)
+      case domain_param(req) do
+        nil ->
+          ok(422, %{error: "missing_domain"})
 
-      case body["domain"] do
-        d when is_binary(d) and d != "" ->
-          case GatewayRpc.run(SukhiFedi.Addons.Moderation, :block_instance, [
-                 d,
-                 "silence",
-                 "",
-                 v.id
-               ]) do
-            {:ok, _block} -> ok(200, %{})
+        d ->
+          case GatewayRpc.run(SukhiFedi.Addons.Moderation, :block_domain, [v.id, d]) do
+            {:ok, _} -> ok(200, %{})
             {:error, _} -> ok(422, %{error: "block_failed"})
             e -> rpc_error(e)
           end
-
-        _ ->
-          ok(422, %{error: "missing_domain"})
       end
     end)
   end
 
   def unblock_domain(req) do
     with_viewer(req, fn v ->
-      body = decode_body(req)
+      case domain_param(req) do
+        nil ->
+          ok(422, %{error: "missing_domain"})
 
-      case body["domain"] do
-        d when is_binary(d) and d != "" ->
-          case GatewayRpc.run(SukhiFedi.Addons.Moderation, :unblock_instance, [d, v.id]) do
+        d ->
+          case GatewayRpc.run(SukhiFedi.Addons.Moderation, :unblock_domain, [v.id, d]) do
             {:ok, _} -> ok(200, %{})
-            # Deleting a block that isn't there is idempotent.
-            {:error, :not_found} -> ok(200, %{})
             {:error, _} -> ok(422, %{error: "unblock_failed"})
             e -> rpc_error(e)
           end
-
-        _ ->
-          ok(422, %{error: "missing_domain"})
       end
     end)
+  end
+
+  # Mastodon clients send `domain` in the body or, for DELETE, the query.
+  defp domain_param(req) do
+    from_body = decode_body(req)["domain"]
+
+    from_query =
+      case req[:query] do
+        q when is_binary(q) and q != "" -> URI.decode_query(q)["domain"]
+        _ -> nil
+      end
+
+    case from_body || from_query do
+      d when is_binary(d) and d != "" -> d
+      _ -> nil
+    end
   end
 
   # ── helpers ────────────────────────────────────────────────────────────
@@ -218,21 +233,14 @@ defmodule SukhiApi.Capabilities.MastodonModeration do
     end
   end
 
-  defp parse_id(nil), do: nil
-  defp parse_id(id) when is_integer(id), do: id
-
-  defp parse_id(id) when is_binary(id) do
-    case Integer.parse(id) do
-      {n, ""} -> n
-      _ -> nil
+  # an account's or a note's id (a note id that is none: the report goes without it)
+  defp parse_uuid(id) do
+    case SukhiShared.Uuid.cast(id) do
+      {:ok, id} -> id
+      :error -> nil
     end
   end
 
-  defp parse_id(_), do: nil
-
-  defp format_dt(%DateTime{} = dt), do: DateTime.to_iso8601(dt)
-  defp format_dt(%NaiveDateTime{} = dt), do: NaiveDateTime.to_iso8601(dt)
-  defp format_dt(_), do: nil
 
   defp rpc_error({:unavailable, why}), do: ok(503, GatewayRpc.unavailable_body(why))
 

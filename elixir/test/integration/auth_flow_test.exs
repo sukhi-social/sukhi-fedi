@@ -153,7 +153,7 @@ defmodule SukhiFedi.Integration.AuthFlowTest do
 
     {1, _} =
       from(a in SukhiFedi.Schema.Account, where: a.id == ^account.id)
-      |> Repo.update_all(set: [totp_last_used_step: current_step() - 5])
+      |> SukhiFedi.AccountRepo.update_all(set: [totp_last_used_step: current_step() - 5])
 
     conn = post_json("/login", %{username: u, password: p})
     %{"pending" => pending} = body!(conn)
@@ -204,6 +204,19 @@ defmodule SukhiFedi.Integration.AuthFlowTest do
     assert conn.status == 200
     %{subject: subject, body: body} = Mailer.Capture.last_to(email)
     assert subject =~ "認証コード"
+    refute body =~ "짚이는"
+  end
+
+  test "email login mail reads in English when English is picked", %{password: p, email: email, username: u} do
+    cookie = login!(u, p)
+    verify_email!(cookie, email)
+
+    conn = post_json("/login/email/request", %{email: email, lang: "en"})
+    assert conn.status == 200
+    %{subject: subject, body: body} = Mailer.Capture.last_to(email)
+    assert subject =~ "Your code"
+    refute subject =~ "認証コード"
+    refute body =~ "心当たり"
     refute body =~ "짚이는"
   end
 
@@ -375,6 +388,41 @@ defmodule SukhiFedi.Integration.AuthFlowTest do
 
     conn = post_json("/settings/totp/setup", %{}, cookie)
     assert conn.status == 200
+  end
+
+  test "signup/session with mode add keeps the browser's current sign-in primary" do
+    email = "pwadd_#{System.unique_integer([:positive])}@example.test"
+
+    conn = post_json("/signup/email/request", %{email: email})
+    assert conn.status == 200
+    %{body: mail} = Mailer.Capture.last_to(email)
+    [_, code] = Regex.run(~r/\n\s+(\d{6})\n/, mail)
+
+    conn = post_json("/signup/email/confirm", %{email: email, code: code})
+    %{"email_proof" => proof} = body!(conn)
+
+    {:ok, issuer} =
+      LocalAccounts.create_admin("flowadd_#{System.unique_integer([:positive])}", "long-enough-pass")
+
+    {:ok, invite} = SukhiFedi.InviteCodes.issue(issuer.id)
+
+    {:ok, _account} =
+      LocalAccounts.create(%{
+        "username" => "pwadd_#{System.unique_integer([:positive])}",
+        "email_proof" => proof,
+        "invite_code" => invite.code
+      })
+
+    {:ok, held} = LocalAccounts.create_session(issuer)
+
+    conn = post_json("/signup/session", %{email_proof: proof, mode: "add"}, held)
+    assert conn.status == 200
+
+    set = Plug.Conn.get_resp_header(conn, "set-cookie")
+    # The held primary is not re-set (so not replaced); the new sign-in joins the side list.
+    refute Enum.any?(set, &(String.starts_with?(&1, "session_token=") and not String.starts_with?(&1, "session_token=;")))
+
+    assert Enum.any?(set, &String.starts_with?(&1, "session_tokens="))
   end
 
   test "signup/session refuses a bad proof" do

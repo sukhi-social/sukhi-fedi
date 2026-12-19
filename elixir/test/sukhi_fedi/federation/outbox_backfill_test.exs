@@ -63,4 +63,41 @@ defmodule SukhiFedi.Federation.OutboxBackfillTest do
     refute OutboxBackfill.mirrorable?(%{"type" => "Delete"})
     refute OutboxBackfill.mirrorable?(nil)
   end
+
+  defp acct(name, state, extra \\ []) do
+    struct(
+      %SukhiFedi.Schema.Account{
+        username: name,
+        domain: "example.org",
+        actor_uri: "https://example.org/users/#{name}"
+      },
+      [backfill_state: state] ++ extra
+    )
+  end
+
+  describe "progress_of/2(gov の「様子」が読む形)" do
+    test "取り終えた相手は数だけ。残りは並びのまま、普通の map で" do
+      at = ~U[2026-12-15 10:00:00Z]
+      counts = %{done: 1, running: 0, pending: 0, failed: 1, untouched: 1}
+
+      p =
+        OutboxBackfill.progress_of(
+          [
+            acct("hana", "failed", backfill_error: "outbox_unreachable", backfill_attempted_at: at),
+            acct("mori", nil),
+            acct("sora", "done", backfill_mirrored: 20)
+          ],
+          counts
+        )
+
+      assert p.counts == counts
+
+      assert [
+               %{username: "hana", state: "failed", mirrored: 0, attempted_at: ^at, error: "outbox_unreachable"},
+               %{username: "mori", state: "untouched", attempted_at: nil, error: nil}
+             ] = p.unfinished
+
+      refute Enum.any?(p.unfinished, &is_struct/1)
+    end
+  end
 end

@@ -1,0 +1,13 @@
+(* 出力: main = (<(("m.room.create" | "") | "CREATE"), (("m.room.join_rules" | "") | "JR"), (("m.room.member" | "@alice") | "IMA"), (("m.room.member" | "@bob") | "IMB"), (("m.room.member" | "@charlie") | "IMC"), (("m.room.member" | "@zara") | "IMZ"), (("m.room.power_levels" | "") | "IPOWER")> | <("ME" | "招かれていない")>) *)
+(* SPDX-License-Identifier: AGPL-3.0-or-later *)
+(* alice が部屋を閉じたのと同じころ、evelyn が入ろうとした。閉じたほうが先に効くので、evelyn は入れない
+   (Synapse の test_join_rule_evasion) *)
+use matrix.event;
+use matrix.auth;
+use matrix.build;
+use matrix.stateres;
+
+jr := 8 -> rules "JR" "@alice" "private" <"CREATE", "IMA", "IPOWER">;
+me := 9 -> member "ME" "@evelyn" "@evelyn" "join" <"CREATE", "IJR", "IPOWER">;
+
+main := <<jr> -> withEvents, <me> -> withEvents> -> resolve (initialEvents ++ <jr, me>) tryAuthorize;

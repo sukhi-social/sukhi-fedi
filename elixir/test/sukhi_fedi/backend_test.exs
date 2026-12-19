@@ -38,6 +38,7 @@ defmodule SukhiFedi.BackendTest do
     assert Backend.impl(:linkify_scanner) == SukhiFedi.Linkify.Scanner.Elixir
     assert Backend.impl(:preview_meta) == SukhiFedi.PreviewCards.Meta.Elixir
     assert Backend.impl(:markdown) == SukhiFedi.Markdown.Renderer.Elixir
+    assert Backend.impl(:matrix_rules) == SukhiFedi.Matrix.Rules.Polyjuice
     assert Backend.implementations(:html_sanitizer) == [SukhiFedi.HTML.Sanitizer.Elixir]
   end
 

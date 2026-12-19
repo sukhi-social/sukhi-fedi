@@ -12,16 +12,17 @@
 // (サーバは、その部品に options を渡し、できあがりを gateway に渡すだけ)。
 
 import { renderSVG } from 'uqr';
-import { endSession, gwCookie, type CookieReply } from '../gateway.ts';
+import { alignBrowser, endSession, gwCookie, type CookieReply } from '../gateway.ts';
 import { html, raw, type SafeHtml } from '../html.ts';
-import { ok, redirect, route, type Ctx, type Reply } from '../http.ts';
+import { asQuery, ok, redirect, route, type Ctx, type Reply } from '../http.ts';
 import type { TranslationKey } from '../i18n.ts';
+import type { Account } from '../types.ts';
 import { deviceLabel, placeLabel } from '../device.ts';
 import { timeWords } from '../time.ts';
 import { layout } from '../views/layout.ts';
-import { needMe } from './shared.ts';
+import { json, needMe, readJson } from './shared.ts';
 
-type Auth = {
+export type Auth = {
   manageable: boolean;
   acct: string;
   email: string | null;
@@ -54,10 +55,11 @@ const ERRORS: Record<string, TranslationKey> = {
   rate_limited: 'login.rateLimited',
   too_many_attempts: 'login.rateLimited',
   send_failed: 'security.sendFailed',
-  already_registered: 'security.passkeyDup'
+  already_registered: 'security.passkeyDup',
+  account_mismatch: 'accounts.changedElsewhere'
 };
 
-function explain(ctx: Ctx, code: string | undefined, hasPassword: boolean): string {
+export function explain(ctx: Ctx, code: string | undefined, hasPassword: boolean): string {
   const t = ctx.t;
   if (code === 'reauth') return hasPassword ? t('security.wrongPassword') : t('security.reauthFailed');
   return t(ERRORS[code ?? ''] ?? 'common.deliverFailed');
@@ -70,7 +72,7 @@ const OPEN = /^[a-z0-9-]{1,32}$/;
 const openOf = (v: string) => (OPEN.test(v) ? v : '');
 
 // 本人確認の中身。フォームにあるものだけ送る(gateway が、あいことばの有無で、どちらを見るか決める)。
-function reauthOf(f: FormData): { password?: string; reauth_code?: string } {
+export function reauthOf(f: FormData): { password?: string; reauth_code?: string } {
   const out: { password?: string; reauth_code?: string } = {};
   const password = str(f, 'password');
   const code = str(f, 'reauth_code').trim();
@@ -79,28 +81,15 @@ function reauthOf(f: FormData): { password?: string; reauth_code?: string } {
   return out;
 }
 
-async function readJson(ctx: Ctx): Promise<Record<string, unknown>> {
-  const chunks: Buffer[] = [];
-  let size = 0;
-  for await (const c of ctx.req) {
-    size += (c as Buffer).length;
-    if (size > 64 * 1024) return {};
-    chunks.push(c as Buffer);
-  }
-  try {
-    const v = JSON.parse(Buffer.concat(chunks).toString('utf8'));
-    return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
-  } catch {
-    return {};
-  }
-}
-
-const json = (body: unknown, status = 200): Reply =>
-  ok(JSON.stringify(body), status, { 'content-type': 'application/json; charset=utf-8' });
-
 // ── 本人確認の欄 ──────────────────────────────────────────────
 // 外す操作の形(<form>)の中に置く。`open` は、コードを送って戻ったとき、同じ折りたたみを開いておくための印。
-function reauthField(ctx: Ctx, a: Auth, open: string): SafeHtml {
+// 確かめのコードを送るのも、見ている人のため(切り替えたあとの古い頁から、別の人に送らない)。
+function shownAs(ctx: Ctx): string {
+  const me = ctx.session?.token ? ctx.session.me : undefined;
+  return me ? asQuery(me) : '';
+}
+
+export function reauthField(ctx: Ctx, a: Auth, open: string, sendAction = '/settings/security/reauth'): SafeHtml {
   const t = ctx.t;
   if (a.has_password) {
     return html`<input type="hidden" name="open" value="${open}" />
@@ -114,7 +103,7 @@ function reauthField(ctx: Ctx, a: Auth, open: string): SafeHtml {
       <span>${t('security.reauthLabel')}</span>
       <p class="muted text-sm">${t('security.reauthHelp')}</p>
       <input type="text" name="reauth_code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" placeholder="${t('login.code')}" required />
-      <div><button type="submit" class="chip" formaction="/settings/security/reauth" formnovalidate>${t('security.reauthSend')}</button></div>
+      <div><button type="submit" class="chip" formaction="${sendAction}${shownAs(ctx)}" formnovalidate>${t('security.reauthSend')}</button></div>
     </div>`;
 }
 
@@ -134,6 +123,7 @@ type Opts = {
 async function securityPage(ctx: Ctx, o: Opts = {}): Promise<Reply> {
   const t = ctx.t;
   const me = await needMe(ctx);
+  const shownAs = asQuery(me);
   const state = await gwCookie<Auth>(ctx, 'GET', '/auth/state');
   const a = state.status === 200 ? (state.body as Auth) : null;
   const head = html`<header class="timeline page-head"><h1>${t('security.title')}</h1></header>`;
@@ -148,6 +138,8 @@ async function securityPage(ctx: Ctx, o: Opts = {}): Promise<Reply> {
   }
   // 入れ替えて使っているとき: cookie の持ち主と、いま見せているアカウントが違うと、変えたいほうと別の設定が変わってしまう。
   if (a.acct !== me.username) {
+    const healed = await alignAgain(ctx, me, '/settings/security');
+    if (healed) return healed;
     return wrap(
       html`<section class="stack"><p>${t('security.accountMismatch', { acct: a.acct })}</p><p><a class="chip" href="/login?next=/settings/security">${t('security.reloginLink')}</a></p></section>${back}`
     );
@@ -156,17 +148,19 @@ async function securityPage(ctx: Ctx, o: Opts = {}): Promise<Reply> {
   const sessions = await gwCookie<{ sessions: DeviceSession[] }>(ctx, 'GET', '/settings/sessions');
   const devices = sessions.status === 200 ? (sessions.body.sessions ?? []) : [];
   const sessionsFailed = sessions.status !== 200;
+  // Matrix のアプリの端末は、別の頁(routes/matrix.ts)。アドオンが止まっていると、gateway は 404。
+  const matrixOn = (await gwCookie(ctx, 'GET', '/settings/matrix/state')).status === 200;
 
   const open = o.open ?? '';
   const err = (where: Where) =>
     o.error?.where === where ? html`<p class="error" role="alert">${explain(ctx, o.error.code, a.has_password)}</p>` : '';
   const fold = (key: string, label: string, form: SafeHtml) =>
     html`<details ${open === key ? 'open' : ''}><summary class="chip">${label}</summary>${form}</details>`;
-  const when = (iso: string | null) => (iso ? timeWords(iso, ctx.locale) : '—');
+  const when = (iso: string | null) => (iso ? timeWords(iso, ctx.locale, new Date(), ctx.tz) : '—');
 
   // ── メール ──
   const emailLabel = a.email ? (a.email_verified ? t('security.emailChange') : t('security.emailVerify')) : t('security.emailSet');
-  const emailForm = html`<form class="stack" method="post" action="/settings/security/email">
+  const emailForm = html`<form class="stack" method="post" action="/settings/security/email${shownAs}">
     <label class="stack-tight">
       <span>${t('security.emailTitle')}</span>
       <input type="email" name="email" value="${o.emailTo ?? a.email ?? ''}" autocomplete="email" required />
@@ -174,7 +168,7 @@ async function securityPage(ctx: Ctx, o: Opts = {}): Promise<Reply> {
     ${a.email_verified ? reauthField(ctx, a, 'email') : ''}
     <div><button type="submit" class="btn px-6 py-2">${t('login.sendCode')}</button></div>
   </form>`;
-  const emailCodeForm = html`<form class="stack" method="post" action="/settings/security/email/confirm">
+  const emailCodeForm = html`<form class="stack" method="post" action="/settings/security/email/confirm${shownAs}">
     <p class="muted text-sm">${t('security.codeSent')}</p>
     <label class="stack-tight">
       <span>${t('login.code')}</span>
@@ -201,7 +195,7 @@ async function securityPage(ctx: Ctx, o: Opts = {}): Promise<Reply> {
       ${fold(
         'totp',
         t('security.totpDisable'),
-        html`<form class="stack" method="post" action="/settings/security/totp/disable">
+        html`<form class="stack" method="post" action="/settings/security/totp/disable${shownAs}">
           ${reauthField(ctx, a, 'totp')}
           <div><button type="submit" class="btn px-6 py-2">${t('security.totpDisable')}</button></div>
         </form>`
@@ -210,7 +204,7 @@ async function securityPage(ctx: Ctx, o: Opts = {}): Promise<Reply> {
     totpBody = html`<p class="prose-small">${t('security.totpScan')}</p>
       <div class="qr" role="img" aria-label="QR">${raw(renderSVG(o.totp.otpauth))}</div>
       <p class="prose-small">${t('security.totpSecret')}: <code>${o.totp.secret}</code></p>
-      <form class="stack" method="post" action="/settings/security/totp/enable">
+      <form class="stack" method="post" action="/settings/security/totp/enable${shownAs}">
         <input type="hidden" name="secret" value="${o.totp.secret}" />
         <input type="hidden" name="otpauth" value="${o.totp.otpauth}" />
         <label class="stack-tight">
@@ -221,7 +215,7 @@ async function securityPage(ctx: Ctx, o: Opts = {}): Promise<Reply> {
       </form>`;
   } else {
     totpBody = html`<p class="muted">${t('security.totpOff')}</p>
-      <form method="post" action="/settings/security/totp/setup"><button type="submit" class="chip">${t('security.totpStart')}</button></form>`;
+      <form method="post" action="/settings/security/totp/setup${shownAs}"><button type="submit" class="chip">${t('security.totpStart')}</button></form>`;
   }
   const totpSection = html`<section class="stack"><h2 class="text-base">${t('security.totpTitle')}</h2>${totpBody}${err('totp')}</section>`;
 
@@ -238,7 +232,7 @@ async function securityPage(ctx: Ctx, o: Opts = {}): Promise<Reply> {
               ${fold(
                 `pk-${pk.id}`,
                 t('security.passkeyDelete'),
-                html`<form class="stack" method="post" action="/settings/security/passkeys/${pk.id}/delete">
+                html`<form class="stack" method="post" action="/settings/security/passkeys/${pk.id}/delete${shownAs}">
                   ${reauthField(ctx, a, `pk-${pk.id}`)}
                   <div><button type="submit" class="btn px-6 py-2">${t('security.passkeyDelete')}</button></div>
                 </form>`
@@ -246,7 +240,7 @@ async function securityPage(ctx: Ctx, o: Opts = {}): Promise<Reply> {
             </li>`
           )}
         </ul>`}
-    <form class="stack" data-passkey-add hidden up-submit="false" method="post" action="/settings/security">
+    <form class="stack" data-passkey-add hidden up-submit="false" method="post" action="/settings/security${shownAs}">
       <label class="stack-tight">
         <span>${t('security.passkeyNickname')}</span>
         <input type="text" name="nickname" maxlength="50" />
@@ -281,7 +275,7 @@ async function securityPage(ctx: Ctx, o: Opts = {}): Promise<Reply> {
                   : fold(
                       `sess-${s.id}`,
                       t('security.sessionRevoke'),
-                      html`<form class="stack" method="post" action="/settings/security/sessions/${s.id}/revoke">
+                      html`<form class="stack" method="post" action="/settings/security/sessions/${s.id}/revoke${shownAs}">
                         ${reauthField(ctx, a, `sess-${s.id}`)}
                         <div><button type="submit" class="btn px-6 py-2">${t('security.sessionRevoke')}</button></div>
                       </form>`
@@ -290,6 +284,7 @@ async function securityPage(ctx: Ctx, o: Opts = {}): Promise<Reply> {
             })}
           </ul>`}
     ${err('session')}
+    ${matrixOn ? html`<p><a class="chip" href="/settings/matrix">${t('matrix.link')}</a></p>` : ''}
   </section>`;
 
   // ── あいことば(レガシー) ──
@@ -304,7 +299,7 @@ async function securityPage(ctx: Ctx, o: Opts = {}): Promise<Reply> {
             ? fold(
             'pw-remove',
             t('security.passwordRemove'),
-            html`<form class="stack" method="post" action="/settings/security/password/remove">
+            html`<form class="stack" method="post" action="/settings/security/password/remove${shownAs}">
               <p class="prose-small">${t('security.passwordRemoveHelp')}</p>
               <input type="hidden" name="open" value="pw-remove" />
               <label class="stack-tight">
@@ -472,8 +467,25 @@ const PASSWORD_ERRORS: Record<string, TranslationKey> = {
   current: 'password.errCurrent',
   mismatch: 'password.errMismatch',
   short: 'password.errShort',
-  unauthorized: 'password.errAuth'
+  unauthorized: 'password.errAuth',
+  account_mismatch: 'accounts.changedElsewhere'
 };
+
+// cookie(gateway のログイン)の持ち主が、いま見せているアカウントと別の人なら、その名前。同じか、読めなければ null。
+function otherCookieOwner(state: { status: number; body: unknown }, me: Account): string | null {
+  if (state.status !== 200) return null;
+  const a = state.body as Auth;
+  return a.acct && a.acct !== me.username ? a.acct : null;
+}
+
+// cookie の先頭が別の人のときは、見ている人に一度だけ並べなおして、同じ頁を開きなおす(?aligned=1)。
+// 切り替えの答えが前後して届くと、先頭が前の人に戻ることがある ── そのときも、ここで直る。開くだけの GET でだけ。
+// 並べなおせない(このブラウザに、その人のログインが無い)か、二度目なら null(呼び元が、食い違いを知らせる)。
+async function alignAgain(ctx: Ctx, me: Account, path: string): Promise<Reply | null> {
+  if (ctx.method !== 'GET' || ctx.url.searchParams.has('aligned')) return null;
+  if (!(await alignBrowser(ctx, { primary: me.username }))) return null;
+  return redirect(`${path}?aligned=1`);
+}
 
 async function passwordPage(ctx: Ctx, error?: string, status = 200): Promise<Reply> {
   const t = ctx.t;
@@ -481,6 +493,14 @@ async function passwordPage(ctx: Ctx, error?: string, status = 200): Promise<Rep
   const state = await gwCookie<Auth>(ctx, 'GET', '/auth/state');
   // 読めなくても進められる(正しい側の判定は gateway が持っている)。変えるほうの形のまま。
   const hasPassword = state.status === 200 ? (state.body as Auth).has_password : true;
+  // 入れ替えて使っているとき: cookie の持ち主が別の人なら、その人の合言葉を変えてしまうので、欄を出さない(ログインと安全の頁と同じ)。
+  const other = otherCookieOwner(state, me);
+  if (other) {
+    const healed = await alignAgain(ctx, me, '/settings/password');
+    if (healed) return healed;
+    const body = html`<section class="stack"><p>${t('security.accountMismatch', { acct: other })}</p><p><a class="chip" href="/settings/security">${t('security.backToSettings')}</a></p></section>`;
+    return ok(layout(ctx, { title: t('password.title'), me, body }), 409);
+  }
   const body = html`<section class="hero">
       <h1>${hasPassword ? t('password.title') : t('password.setTitle')}</h1>
       <p class="tagline">${t('password.tagline', { username: me.username })}</p>
@@ -488,7 +508,7 @@ async function passwordPage(ctx: Ctx, error?: string, status = 200): Promise<Rep
     <div class="timeline stack">
       ${hasPassword ? '' : html`<p class="prose-small">${t('password.setHelp')}</p>`}
       ${error ? html`<p class="error" role="alert">${error}</p>` : ''}
-      <form class="settings-form" method="post" action="/settings/password">
+      <form class="settings-form" method="post" action="/settings/password${asQuery(me)}">
         ${hasPassword
           ? html`<label class="stack-tight">
               <span>${t('password.current')}</span>
@@ -514,7 +534,8 @@ route('GET', '/settings/password', (ctx) => passwordPage(ctx));
 
 route('POST', '/settings/password', async (ctx) => {
   const t = ctx.t;
-  await needMe(ctx);
+  const me = await needMe(ctx);
+  if (otherCookieOwner(await gwCookie<Auth>(ctx, 'GET', '/auth/state'), me)) return passwordPage(ctx);
   const f = await ctx.form();
   const next = str(f, 'new_password');
   const confirm = str(f, 'confirm_password');

@@ -21,10 +21,15 @@ defmodule SukhiApi.Views.MastodonAccount do
   # いい。avatar は @default_avatar_path(やさしいシルエット)を使う。
   @default_image "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII="
 
-  # 画像が無い人の avatar の既定。web はこの URL を「画像なし」の印に
-  # して頭文字 + 淡い色に描き替える ─ web/src/lib/avatar.ts と末尾を
+  # 画像が無い人の avatar の既定。web-next はこの URL を「画像なし」の印に
+  # して頭文字 + 淡い色に描き替える ─ web-next/server/avatar.ts と末尾を
   # 揃えること。他クライアントにはこのシルエットがそのまま見える。
   @default_avatar_path "/static/avatar-default.svg"
+
+  # The badge a server admin wears. Mastodon's own owner/admin roles are named
+  # "Owner" / "Admin" with no colour of their own; `id` is not a number here so
+  # it can never collide with the index ids of the badges an admin hands out.
+  @admin_badge %{id: "admin", name: "Admin", color: ""}
 
   @doc """
   Render a single account.
@@ -96,7 +101,13 @@ defmodule SukhiApi.Views.MastodonAccount do
       bot: Map.get(account, :is_bot, false) || false,
       discoverable: Map.get(account, :discoverable, false) || false,
       indexable: Map.get(account, :indexable, false) || false,
-      group: false,
+      group: Map.get(account, :actor_type) == "Group",
+      # Sukhi extensions for a Group actor (Bonfire/FEP-1b12): how joins are
+      # opened, whether joins are accepted at all, and whether only moderators
+      # may post. Clients that don't know groups ignore them.
+      group_openness: Map.get(account, :group_openness),
+      group_accepts_joins: Map.get(account, :group_accepts_joins),
+      group_posting_restricted_to_mods: Map.get(account, :group_posting_restricted_to_mods),
       created_at: Timestamp.iso8601(Map.get(account, :created_at)),
       note: Map.get(account, :summary) || "",
       url: profile_url,
@@ -187,18 +198,32 @@ defmodule SukhiApi.Views.MastodonAccount do
 
   # Public badges (Mastodon `roles`: id / name / color). Names are stored
   # escaped, so a client may set them as HTML-safe text.
+  #
+  # A server admin always carries the "Admin" badge, in front of the ones the
+  # admin handed out: Mastodon shows its highlighted staff roles the same way,
+  # so people can see who runs the place. It is derived here, from `is_admin`,
+  # and never stored — so it cannot drift from the flag, and nobody can hand
+  # it out or take it away by editing badges. Only a local account can have
+  # it: `is_admin` is never read from a remote actor.
   defp roles(account) do
-    case Map.get(account, :roles) do
-      rows when is_list(rows) ->
-        rows
-        |> Enum.with_index()
-        |> Enum.map(fn {row, n} ->
-          %{id: "#{n}", name: Map.get(row, "name", ""), color: Map.get(row, "color", "")}
-        end)
+    given =
+      case Map.get(account, :roles) do
+        rows when is_list(rows) ->
+          rows
+          |> Enum.with_index()
+          |> Enum.map(fn {row, n} ->
+            %{id: "#{n}", name: Map.get(row, "name", ""), color: Map.get(row, "color", "")}
+          end)
 
-      _ ->
-        []
-    end
+        _ ->
+          []
+      end
+
+    if admin?(account), do: [@admin_badge | given], else: given
+  end
+
+  defp admin?(account) do
+    Map.get(account, :is_admin, false) == true and Map.get(account, :domain) in [nil, ""]
   end
 
   # `source.fields`: the value as typed (Markdown) when we have it, so the edit
@@ -235,6 +260,9 @@ defmodule SukhiApi.Views.MastodonAccount do
 
   defp plain(other), do: other
 
+  defp lang_list(csv) when is_binary(csv), do: String.split(csv, ",", trim: true)
+  defp lang_list(_), do: []
+
   defp proxy_image(true, kind, id, url) when is_binary(url) do
     SukhiApi.Views.ProxyUrl.profile_image(kind, id, url)
   end
@@ -265,13 +293,25 @@ defmodule SukhiApi.Views.MastodonAccount do
         # sukhi's own: the home timeline's starting filter ("" = none) and
         # whether a boost row hides whose post it is.
         home_filter: Map.get(account, :home_filter) || "",
-        boost_hide_name: Map.get(account, :boost_hide_name, false) || false
+        boost_hide_name: Map.get(account, :boost_hide_name, false) || false,
+        # sukhi's own: how this person likes posts translated. The lists are the
+        # languages they read / are learning; the engine is "libre" (this server's
+        # translator) or "deepl" (their own key). The key itself is write-only: only
+        # its last four characters come back, so a form can say "a key is set".
+        translate_reads: lang_list(Map.get(account, :translate_reads)),
+        translate_learns: lang_list(Map.get(account, :translate_learns)),
+        translate_engine: Map.get(account, :translate_engine) || "libre",
+        # sukhi's own: the page may translate posts by itself as they stay on screen.
+        translate_auto: Map.get(account, :translate_auto, false) || false,
+        translate_deepl_key_hint: Map.get(account, :translate_deepl_key_hint)
       },
+      # Mastodon's seeded ids and names: other sites read them to tell who
+      # runs the server. "1" there is the administrator bit.
       role:
         if Map.get(account, :is_admin, false) do
-          %{id: "1", name: "admin", permissions: "1", color: "", highlighted: true}
+          %{id: "3", name: "Owner", permissions: "1", color: "", highlighted: true}
         else
-          %{id: "0", name: "user", permissions: "0", color: "", highlighted: false}
+          %{id: "-99", name: "", permissions: "0", color: "", highlighted: false}
         end,
       scopes: scopes
     })

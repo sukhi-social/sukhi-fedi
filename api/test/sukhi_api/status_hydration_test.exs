@@ -26,6 +26,28 @@ defmodule SukhiApi.StatusHydrationTest do
        end)}
     end
 
+    # The groups a note's `audience` names. Tells the test it was asked.
+    def call(SukhiFedi.Accounts, :map_by_actor_uris, [uris], _t) do
+      send(self(), {:group_lookup, uris})
+
+      {:ok,
+       Map.take(
+         %{
+           "https://bonfire.test/pub/group/libs" => %{
+             id: 50,
+             username: "libs",
+             domain: "bonfire.test",
+             display_name: "Libs",
+             summary: "",
+             is_bot: false,
+             actor_type: "Group",
+             actor_uri: "https://bonfire.test/pub/group/libs"
+           }
+         },
+         uris
+       )}
+    end
+
     def call(_, _, _, _), do: {:error, :not_connected}
   end
 
@@ -80,6 +102,31 @@ defmodule SukhiApi.StatusHydrationTest do
   test "one/2 attaches reactions to a single note" do
     rendered = StatusHydration.one(note(9), %{id: 1})
     assert [%{name: "🦊"}] = rendered.reactions
+  end
+
+  test "a post that names a known group carries that group, in one lookup per list" do
+    named = Map.put(note(7), :audience, "https://bonfire.test/pub/group/libs")
+    also = Map.put(note(8), :audience, "https://bonfire.test/pub/group/libs")
+
+    assert [a, b, c] = StatusHydration.many([named, also, note(9)], %{id: 1})
+    assert %{group: true, username: "libs"} = a.group
+    assert a.group.acct == "libs@bonfire.test"
+    assert b.group.id == a.group.id
+    assert c.group == nil
+
+    assert_received {:group_lookup, ["https://bonfire.test/pub/group/libs"]}
+    refute_received {:group_lookup, _}
+  end
+
+  test "a group this node has no account for leaves the post without one" do
+    named = Map.put(note(7), :audience, "https://elsewhere.test/groups/unknown")
+    assert [rendered] = StatusHydration.many([named], %{id: 1})
+    assert rendered.group == nil
+  end
+
+  test "no post naming a group → no group lookup at all" do
+    assert [_, _] = StatusHydration.many([note(7), note(8)], %{id: 1})
+    refute_received {:group_lookup, _}
   end
 
   test "one/2 returns nil for a nil note" do

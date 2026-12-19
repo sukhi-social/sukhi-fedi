@@ -11,9 +11,11 @@ defmodule SukhiFedi.Integration.PullFederationTest do
 
   import Ecto.Query
 
+  alias SukhiFedi.AccountRepo
   alias SukhiFedi.PullFederation.{Notify, Pull, Puller, Serve}
   alias SukhiFedi.PullTables
-  alias SukhiFedi.Schema.{Account, Follow, Note}
+  alias SukhiFedi.Schema.Account
+  alias SukhiFedi.Views.{Follow, Note}
 
   @peer "peer.example"
 
@@ -30,10 +32,10 @@ defmodule SukhiFedi.Integration.PullFederationTest do
     :ok
   end
 
-  defp local!(name), do: Repo.insert!(%Account{username: name, display_name: name, summary: ""})
+  defp local!(name), do: insert_account!(%Account{username: name, display_name: name, summary: ""})
 
   defp remote!(name, domain) do
-    Repo.insert!(%Account{
+    insert_account!(%Account{
       username: name,
       display_name: name,
       summary: "",
@@ -44,7 +46,7 @@ defmodule SukhiFedi.Integration.PullFederationTest do
   end
 
   defp follow!(follower_uri, followee, state \\ "accepted"),
-    do: Repo.insert!(%Follow{follower_uri: follower_uri, followee_id: followee.id, state: state})
+    do: insert_view!(%Follow{follower_uri: follower_uri, followee_id: followee.id, state: state})
 
   defp log!(account, seq, body \\ %{"type" => "Create"}) do
     PullTables.put_head(account.id, seq)
@@ -112,9 +114,12 @@ defmodule SukhiFedi.Integration.PullFederationTest do
       bob = remote!("bob", "flood.example")
       follow!("https://local.example/users/#{reader.username}", bob)
 
-      results = for n <- 1..8, do: Notify.accept("flood.example", [{bob.actor_uri, n}])
-      assert {:dropped, :rate_floor} in results
-      assert {:ok, 1} = hd(results)
+      # Use up the origin's bucket the way fast notifications would. Sending eight real ones
+      # depends on how quickly the store answers: on a slow machine they do not arrive within
+      # the window, and the floor is not what is being tested.
+      assert {:ok, 1} = Notify.accept("flood.example", [{bob.actor_uri, 1}])
+      for _ <- 1..5, do: Hammer.check_rate("pull_notify:flood.example", 1_000, 5)
+      assert {:dropped, :rate_floor} = Notify.accept("flood.example", [{bob.actor_uri, 2}])
     end
   end
 
@@ -327,7 +332,7 @@ defmodule SukhiFedi.Integration.PullFederationTest do
       Puller.record(@peer, outcome)
 
       assert [{1, next_pull_at}] =
-               Repo.all(
+               SukhiFedi.AccountRepo.all(
                  from(h in "pull_hosts",
                    where: h.host == ^@peer,
                    select: {h.failures, type(h.next_pull_at, :naive_datetime_usec)}
@@ -337,7 +342,8 @@ defmodule SukhiFedi.Integration.PullFederationTest do
       assert NaiveDateTime.compare(next_pull_at, NaiveDateTime.utc_now()) == :gt
 
       Puller.record(@peer, {:ok, %{applied: 0, more: false}})
-      assert [0] = Repo.all(from(h in "pull_hosts", where: h.host == ^@peer, select: h.failures))
+      failures = from(h in "pull_hosts", where: h.host == ^@peer, select: h.failures)
+      assert [0] = SukhiFedi.AccountRepo.all(failures)
     end
 
     test "a malformed page is a failure, not a crash", %{mock_remote: bypass} do
@@ -352,7 +358,7 @@ defmodule SukhiFedi.Integration.PullFederationTest do
     end
 
     test "nothing pending is idle and makes no request" do
-      Repo.delete_all("pull_pending")
+      AccountRepo.delete_all("pull_pending")
       assert :idle = Pull.run(@peer)
     end
   end

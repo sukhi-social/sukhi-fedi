@@ -113,7 +113,7 @@ defmodule SukhiFedi.Web.WebfingerController do
       {:error, :not_found} ->
         {:error, :not_found}
 
-      {:ok, deco} ->
+      {:ok, deco, _actor} ->
         actor_url = SukhiFedi.AP.GroupJson.actor_uri(deco)
         profile_url = SukhiFedi.AP.GroupJson.profile_uri(deco)
 

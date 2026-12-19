@@ -10,9 +10,17 @@ defmodule SukhiFedi.AP.Ingest do
     * a pull (`PullFederation.Puller`) — the activity came over TLS from the
       host we asked, which is the signer host.
 
-  Past the door the order is fixed (CODE_STYLE §2): instance policy first
-  (a suspended host never gets to make us fetch its key document), then the
-  FEP-8b32 Object Integrity Proof, then classify (`fedify.inbox.v1`), then
+  The inbox door has already checked the HTTP signature, so a key document
+  may have been fetched before this runs. What keeps a suspended host from
+  making us fetch its key is at that door: `Web.SignedRequest.verify/3`
+  turns away a request whose `keyId` names a suspended host before any
+  fetch.
+
+  Past the door the order is fixed (CODE_STYLE §2): instance policy first,
+  on both the activity's actor host and the signer host (a suspended host
+  cannot get in by signing for an actor elsewhere, nor by having its actor
+  forwarded by another host), then the FEP-8b32 Object Integrity Proof (which
+  may fetch the author's key), then classify (`fedify.inbox.v1`), then
   execute with the signer host so `Instructions.trusted_inline_origin?/2`
   can bind the claimed actor to the sender.
 
@@ -23,6 +31,7 @@ defmodule SukhiFedi.AP.Ingest do
   require Logger
 
   alias SukhiFedi.AP.Instructions
+  alias SukhiFedi.AP.Instructions.Extract
   alias SukhiFedi.Federation.FedifyClient
 
   @type result :: :accepted | :suppressed | {:error, :proof_failed} | {:error, {:parse, term()}}
@@ -41,7 +50,7 @@ defmodule SukhiFedi.AP.Ingest do
   """
   @spec run(map(), String.t() | nil, keyword()) :: result()
   def run(raw_json, signer_host, opts \\ []) when is_map(raw_json) do
-    if policy(raw_json) == :reject do
+    if policy(raw_json) == :reject or host_policy(signer_host) == :reject do
       # Accept-and-drop so the blocked peer cannot tell it is being filtered:
       # no handlers, no archive. A `:silence`d host falls through and is kept
       # off the home/public surfaces downstream.
@@ -54,9 +63,36 @@ defmodule SukhiFedi.AP.Ingest do
           {:error, :proof_failed}
 
         verdict ->
-          if f = opts[:before_parse], do: f.()
-          parse_and_execute(raw_json, signer_host, verdict == :author_signed, opts)
+          case suspension(raw_json, signer_host, opts) do
+            :pass ->
+              if f = opts[:before_parse], do: f.()
+              parse_and_execute(raw_json, signer_host, verdict == :author_signed, opts)
+
+            result ->
+              result
+          end
       end
+    end
+  end
+
+  # FEP-f799 control activities (a `DeliverySuspension` notice and its Undo)
+  # are taken here, not classified: the fedify parse does not know them, and
+  # whether one is believed is `DeliverySuspension.Receiver`'s decision. When
+  # FEP-f799 is switched off the activity goes the ordinary way. A rejection
+  # is answered with a plain 400 - the reason goes to telemetry, not to the
+  # sender.
+  defp suspension(raw_json, signer_host, opts) do
+    if SukhiFedi.Fedi.DeliverySuspension.enabled?() do
+      case SukhiFedi.Fedi.DeliverySuspension.Receiver.handle(raw_json,
+             signer_host: signer_host,
+             raw_body: opts[:raw_body]
+           ) do
+        :pass -> :pass
+        {:ok, _outcome} -> :suppressed
+        {:error, _reason} -> {:error, {:parse, :delivery_suspension_rejected}}
+      end
+    else
+      :pass
     end
   end
 
@@ -72,25 +108,11 @@ defmodule SukhiFedi.AP.Ingest do
     case FedifyClient.inbox(payload) do
       {:ok, instruction} ->
         Instructions.execute(instruction, signer_host, author_signed?)
-        mirror(raw_json, author_signed?, opts)
         :accepted
 
       {:error, reason} ->
         {:error, {:parse, reason}}
     end
-  end
-
-  # A side copy into the graph store (SUKHI_GRAPH=1). Queued, ordered, and
-  # never able to change the answer given to the sender.
-  defp mirror(raw_json, author_signed?, opts) do
-    if SukhiFedi.Graph.enabled?() do
-      SukhiFedi.Graph.Mirror.admit(raw_json,
-        author_signed?: author_signed?,
-        raw_body: opts[:raw_body]
-      )
-    end
-
-    :ok
   end
 
   # FEP-8b32 verdict, and the one place it is read:
@@ -131,18 +153,20 @@ defmodule SukhiFedi.AP.Ingest do
 
   # The instance policy for the activity's actor host (the one place that
   # decision lives is `Moderation.instance_policy/1`). `:reject` is the only
-  # value acted on here; `:silence`/`:pass` materialize.
+  # value acted on here; `:silence`/`:pass` materialize. The actor is read
+  # by `Extract.extract_uri/1`, the same reader the executor uses
+  # (`Extract.with_actor_id/1`), so the host judged here is the actor the
+  # handlers act for, whether it came bare, as `id`, or as `@id`.
   @spec policy(map()) :: :reject | :silence | :pass
   def policy(raw_json) when is_map(raw_json) do
-    case raw_json |> Map.get("actor") |> actor_uri() |> uri_host() do
-      host when is_binary(host) -> SukhiFedi.Addons.Moderation.instance_policy(host)
-      _ -> :pass
-    end
+    raw_json |> Map.get("actor") |> Extract.extract_uri() |> uri_host() |> host_policy()
   end
 
-  defp actor_uri(uri) when is_binary(uri), do: uri
-  defp actor_uri(%{"id" => id}) when is_binary(id), do: id
-  defp actor_uri(_), do: nil
+  # The same decision for a host already known (the signer's).
+  defp host_policy(host) when is_binary(host),
+    do: SukhiFedi.Addons.Moderation.instance_policy(String.downcase(host))
+
+  defp host_policy(_), do: :pass
 
   defp uri_host(uri) when is_binary(uri) do
     case URI.parse(uri) do

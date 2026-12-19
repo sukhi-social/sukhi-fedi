@@ -1,0 +1,40 @@
+(* 出力: main = (2007 | 1000) *)
+(* SPDX-License-Identifier: AGPL-3.0-or-later *)
+(* 大きな部屋: 2000 人が入り、1000 人について枝が食い違う。片方では alice が締め出し、もう片方では本人が入りなおした。
+   締め出し(力のイベント)1000 個を力の順に並べて照らし、入りなおし 1000 個を mainline で並べて照らすと、
+   入りなおしはみな落ちる。解いた状態は 2007 行、落ちたのは 1000 個。
+   木の表と山で、PR 239 のはじめの形(リストの表)より、ずっと速い(README に測った値) *)
+use matrix.event;
+use matrix.auth;
+use matrix.build;
+use matrix.stateres;
+use std.str;
+
+n : Int;
+n := 1000;
+
+ids : Int => Int* => Int*;
+rec ids k := _ -> acc |-> { (k < 1)? -> acc ; else -> (k | acc) -> (:) -> ids (k - 1) };
+
+who : Int => Str;
+who := _ -> k |-> <"@u", k -> showInt> -> concat;
+
+mid : Str => Int => Str;
+mid p := _ -> k |-> <p, k -> showInt> -> concat;
+
+joins : Ev*;
+joins := <> -> ids (n * 2) -> map (fn [ k |-> 100 + k -> member (k -> mid "J") (k -> who) (k -> who) "join" <"CREATE", "IJR", "IPOWER"> ]);
+
+odds : Int*;
+odds := <> -> ids n -> map (fn [ k |-> (k * 2) - 1 ]);
+
+bans : Ev*;
+bans := odds -> map (fn [ k |-> 100000 + k -> member (k -> mid "B") "@alice" (k -> who) "ban" <"CREATE", "IMA", "IPOWER", k -> mid "J"> ]);
+
+rejoins : Ev*;
+rejoins := odds -> map (fn [ k |-> 200000 + k -> member (k -> mid "R") (k -> who) (k -> who) "join" <"CREATE", "IJR", "IPOWER", k -> mid "J"> ]);
+
+store : Ev*;
+store := initialEvents ++ joins ++ bans ++ rejoins;
+
+main := <joins ++ bans -> withEvents, joins ++ rejoins -> withEvents> -> resolve store tryAuthorize -> o |-> (o.1 -> length | o.2 -> length);

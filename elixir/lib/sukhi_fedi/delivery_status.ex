@@ -37,8 +37,12 @@ defmodule SukhiFedi.DeliveryStatus do
   it is read from are pruned and an old post has nothing to say.
   """
 
+  import SukhiShared.Uuid, only: [is_uuid: 1]
+
+  alias SukhiFedi.Views.Note
   import Ecto.Query
 
+  alias SukhiFedi.AccountRepo
   alias SukhiFedi.Repo
 
   @type state :: :delivering | :delivered | :delayed
@@ -66,19 +70,19 @@ defmodule SukhiFedi.DeliveryStatus do
   older than the window are left out, so the result can be handed straight
   to a renderer: a missing key means "show nothing".
   """
-  @spec for_own_notes(integer() | nil, [integer()], DateTime.t()) :: %{integer() => map()}
+  @spec for_own_notes(String.t() | nil, [String.t()], DateTime.t()) :: %{String.t() => map()}
   def for_own_notes(account_id, note_ids, now \\ DateTime.utc_now())
   def for_own_notes(nil, _note_ids, _now), do: %{}
   def for_own_notes(_account_id, [], _now), do: %{}
 
-  def for_own_notes(account_id, note_ids, now) when is_integer(account_id) do
+  def for_own_notes(account_id, note_ids, now) when is_uuid(account_id) do
     since = DateTime.add(now, -@window_days * 86_400, :second)
 
     notes =
-      from(n in "notes",
+      from(n in Note,
         where:
           n.id in ^note_ids and n.account_id == ^account_id and not is_nil(n.ap_id) and
-            n.created_at > ^since,
+            n.registered_at > ^since,
         select: {n.id, n.ap_id}
       )
       |> Repo.all()
@@ -95,7 +99,7 @@ defmodule SukhiFedi.DeliveryStatus do
   for notes the caller has just deleted for their owner; it does not check
   ownership, which `Notes.delete_note/2` already did.
   """
-  @spec for_deleted_notes([integer()]) :: %{integer() => map()}
+  @spec for_deleted_notes([String.t()]) :: %{String.t() => map()}
   def for_deleted_notes([]), do: %{}
 
   def for_deleted_notes(note_ids) do
@@ -106,8 +110,8 @@ defmodule SukhiFedi.DeliveryStatus do
             o.aggregate_id in ^Enum.map(note_ids, &to_string/1),
         select: {o.aggregate_id, fragment("?->>'ap_id'", o.payload)}
       )
-      |> Repo.all()
-      |> Map.new(fn {aggregate_id, ap_id} -> {String.to_integer(aggregate_id), ap_id} end)
+      |> AccountRepo.all()
+      |> Map.new()
 
     activity_ids =
       for {id, ap_id} <- ap_ids, is_binary(ap_id), into: %{}, do: {id, ap_id <> "#delete"}
@@ -209,12 +213,10 @@ defmodule SukhiFedi.DeliveryStatus do
         o.subject == ^Map.fetch!(@subjects, kind) and o.aggregate_type == "note" and
           o.aggregate_id in ^Enum.map(ids, &to_string/1),
       order_by: [asc: o.id],
-      select: {o.aggregate_id, o.id, o.status}
+      select: {o.aggregate_id, type(o.id, Ecto.UUID), o.status}
     )
-    |> Repo.all()
-    |> Map.new(fn {aggregate_id, id, status} ->
-      {String.to_integer(aggregate_id), {id, status}}
-    end)
+    |> AccountRepo.all()
+    |> Map.new(fn {aggregate_id, id, status} -> {aggregate_id, {id, status}} end)
   end
 
   # outbox row id => %{oban_state => jobs} for its dispatch job.
@@ -224,11 +226,11 @@ defmodule SukhiFedi.DeliveryStatus do
     from(j in "oban_jobs",
       where:
         j.worker == ^@dispatch_worker and
-          fragment("CAST(?->>'outbox_id' AS TEXT)", j.args) in ^Enum.map(outbox_ids, &to_string/1),
+          fragment("CAST(?->>'outbox_id' AS TEXT)", j.args) in ^outbox_ids,
       group_by: [fragment("CAST(?->>'outbox_id' AS TEXT)", j.args), j.state],
       select: {fragment("CAST(?->>'outbox_id' AS TEXT)", j.args), j.state, count(j.id)}
     )
-    |> counts_by_key(&String.to_integer/1)
+    |> counts_by_key(& &1)
   end
 
   # activity id => %{oban_state => jobs}, over every inbox. Which inbox a
@@ -247,9 +249,8 @@ defmodule SukhiFedi.DeliveryStatus do
     |> counts_by_key(& &1)
   end
 
-  # Jobs live in Postgres, plus any extra queue store configured under
-  # `:extra_job_repos` (the SQLite delivery queue in a combined release).
-  # Counts for the same state are added across stores.
+  # Jobs live in the queue database (`Queue.job_repos/0`). Counts for the
+  # same state are added across the repos it names.
   defp counts_by_key(query, key_fun) do
     SukhiFedi.Queue.job_repos()
     |> Enum.flat_map(& &1.all(query))

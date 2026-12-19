@@ -31,11 +31,11 @@ subjects); the Bun worker that used to own that slice is retired
  ╔══════════════════════════════════╗     ╔══════════════════════════════════╗
  ║      elixir — 案内人 (gateway)    ║     ║      delivery — 配達員            ║
  ║  Bandit/Plug  / WS streaming     ║     ║  Outbox.Relay                     ║
- ║  OAuth / WebAuthn / session      ║     ║  (LISTEN/NOTIFY → Oban)           ║
+ ║  OAuth / WebAuthn / session      ║     ║  (polls every 2 s → Oban)         ║
  ║  inbox POST receive + dispatch   ║     ║  Oban :delivery / :federation     ║
  ║  Outbox *write side* (Ecto.Multi)║     ║  HTTP POST + retries              ║
  ║  WebFinger / NodeInfo            ║     ║  Collection-Synchronization       ║
- ║  Routes /api/v1 + /api/admin →api║     ║  signs via fedify.sign.v1         ║
+ ║  Routes /api/v1 + /api/admin →api║     ║  signs in process (SukhiShared)   ║
  ╚═════════════════════════════╤════╝     ╚═════════════════════════════╤════╝
                                │                                        │
                                ▼                                        │
@@ -46,7 +46,7 @@ subjects); the Bun worker that used to own that slice is retired
                                │
                                ▼
                 NATS (plain core — no JetStream, nothing durable)
-                ├─ fedify.*.v1  request/reply — translate / sign / verify
+                ├─ fedify.*.v1  request/reply — translate / verify
                 └─ stream.*     pub/sub       — streaming fan-out
                                │
                 ┌──────────────┼────────────────┐
@@ -55,7 +55,7 @@ subjects); the Bun worker that used to own that slice is retired
  ║  SukhiFedi.Fedi 翻訳家+印鑑職人  ║  ║  api — REST plugin node     ║
  ║  NATS Micro service "fedify"     ║  ║  (:sukhi_api, BEAM node)    ║
  ║    fedify.translate.v1           ║  ║  :rpc-invoked from gateway  ║
- ║    fedify.sign.v1                ║  ║  Mastodon / Misskey APIs    ║
+ ║                                  ║  ║  Mastodon / Misskey APIs    ║
  ║    fedify.verify.v1              ║  ║  capabilities auto-register ║
  ║    fedify.inbox.v1               ║  ║                             ║
  ║    fedify.ping.v1                ║  ║                             ║
@@ -71,7 +71,7 @@ queue group, so the topology above is unchanged — only the responder moved fro
 a sidecar into the BEAM. The worker under `bun/` is retired — and it never
 ran on Bun: it is Node.js 24+ under the old directory name. It is kept as a
 rollback path and as the build-time oracle that mints the golden fixtures the
-native port is checked against (see `bun/README.md`). Read "Bun" below as "the `fedify` service", now native.
+native port is checked against (the code was removed; see git tag `bun-last`). Read "Bun" below as "the `fedify` service", now native.
 
 Rules enforced by this split:
 
@@ -111,227 +111,73 @@ apps into a single-BEAM release for small single-box deployments
 (`docker-compose.combined.yml`). Rules 1–6 hold unchanged in either
 topology; only the process count differs.
 
-## 3. Repository layout
+**Web fronts.** The pages people read (web-next, web-board, web-room…) are
+separate processes. The gateway has no UI of its own beyond the legal pages,
+the public preview a crawler gets for a profile or a note, `/map`, the setup
+page, `/admin` (closing: the admin screens are now web-gov, a separate
+front at `gov.<domain>` that reads and writes through `/api/admin/*`) and
+the nodeinfo monitor: sign-in, the OAuth account picker and
+consent page (`/oauth/authorize`, which asks `GET /api/v1/sukhi/oauth/authorize`
+what to show) are the front's. Either the front sits in front of the gateway
+(production), or the gateway sits in front and forwards GETs to the fronts
+behind it on a private network; in the second shape the consent page, which
+needs the front to see the browser's own cookies, cannot work. The browser
+reaches only the outermost one, so rule 1 holds.
+Each front serves a static `/.sukhi/web.json` listing the paths it can
+answer; the operator lists the fronts' URLs and, where two could answer,
+who wins in the required `/etc/sukhi/instance.json` (`routes`, first match
+wins). Each route must explicitly select `relay`, `web-next`, `web-simple`,
+`web-board`, or `web-room`. `web-room` is a reserved name for the day the room (`/room`) is
+split out; until then the room is built inside `web-next` (`web-next/server/room/`). Paths with a
+dot-led segment (`/.well-known/…`, `/.sukhi/…`) are the gateway's alone and
+are never forwarded. Everything the gateway itself routes (`/api`,
+`/oauth`, federation, media) is matched first and is not claimable. The one
+place this is decided is `SukhiFedi.Web.Upstreams`; the one place a request
+crosses is `SukhiFedi.Web.Proxy`. Each front is its own image: `sukhi-fedi-web-next` (`web-next/`) and
+`sukhi-fedi-web-board` (`web-natadeco/`, the natadeco SvelteKit server; also
+still pushed as `sukhi-fedi-natadeco-ssr`). The old `web/` SPA is gone and no
+image is built for it (`web-simple` stays an accepted front name so an
+existing config still loads). Each answers `/.sukhi/web.json` itself, generated
+from its own route table. Design notes and the migration order:
+`gateway-web-split/DESIGN.md` (project files).
+
+### 2.1 Where the data lives
+
+Accounts and how they sign in, the audit trail and the outbox are in
+PostgreSQL (`SukhiFedi.AccountRepo`), with the job queues and the raw bodies.
+The rest of the business data (notes, follows, …) is in hosigraph, which the
+application code reaches as if it were Ecto (`docs/STORE.md`).
 
 ```
-sukhi-fedi/
-├── elixir/                                # 案内人 (gateway only)
-│   ├── lib/sukhi_fedi/
-│   │   ├── application.ex                 # supervision tree
-│   │   ├── addon.ex / addon/registry.ex   # addon ABI + discovery
-│   │   ├── repo.ex
-│   │   ├── pull_federation/               # Pull Federation, follower + serving side
-│   │   │                                    (notify, serve, gate, puller, stats);
-│   │   │                                    see docs/PULL_FEDERATION.md
-│   │   ├── ap/ingest.ex                   # the one admission path: inbox and
-│   │   │                                    pulled items both end here
-│   │   ├── outbox.ex                      # Outbox.enqueue / enqueue_multi
-│   │   │                                    (write side only; delivery
-│   │   │                                    node owns the Relay / read side)
-│   │   ├── oauth.ex                       # OAuth 2.0 server: register_app,
-│   │   │                                    {authorization_code, refresh,
-│   │   │                                    client_credentials} grants,
-│   │   │                                    verify_bearer, revoke
-│   │   ├── accounts.ex                    # Mastodon-shaped account ops
-│   │   │                                    (lookup, update_credentials,
-│   │   │                                    counts_for, list_statuses)
-│   │   ├── notes.ex                       # create_status / get / delete /
-│   │   │                                    context + favourite/reblog/
-│   │   │                                    bookmark/pin + counts/viewer
-│   │   ├── timelines.ex                   # home / public / tag timelines
-│   │   ├── tags.ex                        # hashtag extraction + upsert
-│   │   ├── lists.ex                       # user lists CRUD + list timeline
-│   │   ├── polls.ex                       # poll reads + vote writes
-│   │   ├── notifications.ex               # Mastodon notifications context
-│   │   ├── conversations.ex               # DM thread index
-│   │   ├── social.ex                      # follow / unfollow / relationships
-│   │   ├── relays.ex                      # relay subscriptions: Follow of
-│   │   │                                    as:Public, the accepted set
-│   │   ├── auth/                          # login factors: TOTP (RFC 6238),
-│   │   │                                    email codes (verify + login),
-│   │   │                                    passkeys (Wax/WebAuthn), and the
-│   │   │                                    2FA pending-token bridge
-│   │   ├── mailer.ex                      # transactional mail; SMTP (OCI
-│   │   │                                    Email Delivery) or log transport
-│   │   ├── federation/
-│   │   │   ├── actor_fetcher.ex           # remote actor GET + ETS cache
-│   │   │   ├── note_fetcher.ex            # remote note GET + mirror into notes
-│   │   │   ├── webfinger.ex               # acct:user@host → self URL
-│   │   │   ├── remote_accounts.ex         # upsert shadow Account from JSON
-│   │   │   └── fedify_client.ex           # NATS Micro client → Bun (admin)
-│   │   ├── schema/                        # Ecto schemas (note, account,
-│   │   │   │                                follow, boost, reaction,
-│   │   │   │                                oauth_app/code/token, …)
-│   │   │   └── outbox_event.ex            # `outbox` table
-│   │   ├── cache/ets.ex                   # ETS TTL cache
-│   │   ├── ap/                            # ActivityPub helpers
-│   │   │   ├── instructions.ex            # inbox activity dispatcher
-│   │   │   └── instructions/relayed.ex    # relay-forwarded activity
-│   │   ├── addons/                        # first-party addons
-│   │   │   ├── nodeinfo_monitor.ex + nodeinfo_monitor/
-│   │   │   ├── streaming.ex + streaming/
-│   │   │   ├── media.ex
-│   │   │   ├── moderation.ex / pinned_notes.ex / web_push.ex
-│   │   └── web/                           # controllers + plugs
-│   │       ├── router.ex                  # + /oauth/*_ → PluginPlug,
-│   │       │                                /uploads/*path → static serve
-│   │       ├── auth/                      # /login (+/totp,/email,/passkey),
-│   │       │                                /settings factor management
-│   │       │                                (session-cookie gated), /auth/state
-│   │       ├── rate_limit_plug.ex
-│   │       ├── plugin_plug.ex             # :rpc to api plugin node
-│   │       ├── inbox_controller.ex
-│   │       ├── webfinger_controller.ex
-│   │       ├── nodeinfo_controller.ex
-│   │       ├── collection_controller.ex   # followers / following collections
-│   │       ├── actor_controller.ex
-│   │       └── featured_controller.ex
-│   ├── priv/repo/migrations/
-│   │   ├── core/                          # core schema (notes, follows, outbox, …)
-│   │   └── addons/<id>/                   # per-addon migrations
-│   ├── test/
-│   │   ├── support/integration_case.ex
-│   │   ├── integration/                   # E2E (docker-compose.test.yml)
-│   │   ├── web/                           # unit tests
-│   │   └── test_helper.exs                # excludes :integration
-│   ├── config/{config,dev,prod,runtime,test}.exs
-│   ├── mix.exs / mix.lock
-│   └── Dockerfile
-│
-├── delivery/                              # 配達員 (separate BEAM node)
-│   ├── lib/sukhi_delivery/
-│   │   ├── application.ex                 # supervision tree
-│   │   ├── repo.ex
-│   │   ├── outbox/
-│   │   │   ├── relay.ex                   # LISTEN/NOTIFY → Oban dispatch job
-│   │   │   └── consumer.ex                # Gnat.sub on sns.outbox.>
-│   │   │                                    routes 11 subjects to Bun
-│   │   │                                    translators + Worker fan-out;
-│   │   │                                    actor.updated built inline via
-│   │   │                                    AP.ActorJson (no Bun hop)
-│   │   ├── ap/actor_json.ex               # Update(Person) builder (local actor)
-│   │   ├── federation/actor_fetcher.ex    # remote actor JSON + ETS cache
-│   │   │                                    (resolves sharedInbox/inbox URL)
-│   │   ├── cache/ets.ex                   # ETS TTL sweep (actor_remote)
-│   │   ├── delivery/
-│   │   │   ├── worker.ex                  # Oban :delivery queue
-│   │   │   ├── fan_out.ex                 # legacy precompute helper
-│   │   │   ├── fedify_client.ex           # NATS Micro client → Bun
-│   │   │   ├── followers_sync.ex          # FEP-8fcf
-│   │   │   └── follower_sync_worker.ex    # Oban :federation queue
-│   │   ├── push/
-│   │   │   └── worker.ex                  # Oban :push queue (RFC 8291)
-│   │   ├── schema/                        # read-only projection of the
-│   │   │                                    gateway's core schema
-│   │   │   ├── outbox_event.ex / delivery_receipt.ex
-│   │   │   └── account.ex / follow.ex / object.ex / relay.ex
-│   │   ├── relays.ex                      # get_active_inbox_urls/0
-│   │   ├── prom_ex.ex                     # metrics on :4001
-│   │   └── release.ex                     # stub (gateway owns migrations)
-│   ├── config/{config,dev,prod,runtime,test}.exs
-│   ├── test/delivery/worker_test.exs
-│   ├── mix.exs
-│   └── Dockerfile
-│
-├── bun/                                   # Node.js 24+ (NOT Bun; old dir name).
-│   │                                         翻訳家 + 印鑑職人, RETIRED v0.3.0:
-│   │                                         served natively by SukhiFedi.Fedi.
-│   │                                         kept for rollback + golden fixtures
-│   │                                         (build/test-time verifier; README.md)
-│   ├── services/fedify_service.ts         # ★ NATS Micro service (only entrypoint)
-│   ├── handlers/
-│   │   ├── build/{note,follow,accept,announce,actor,dm,collection_op,
-│   │   │           like,undo,delete}.ts   # one translator per type
-│   │   ├── verify.ts                      # HTTP Signature verify
-│   │   ├── sign_delivery.ts               # HTTP Signature sign
-│   │   ├── inbox.ts                       # incoming activity → instruction
-│   │   └── inbox_test.ts
-│   ├── fedify/
-│   │   ├── context.ts                     # cachedDocumentLoader
-│   │   ├── keys.ts                        # local-actor key store (actor creation)
-│   │   ├── key_cache.ts                   # imported CryptoKey cache (sign path)
-│   │   └── utils.ts                       # signAndSerialize, injectDefined, …
-│   ├── addons/
-│   │   ├── loader.ts                      # ABI check + enabled/disabled filter
-│   │   ├── types.ts                       # BunAddon + TranslateHandler
-│   │   ├── mastodon_api/manifest.ts
-│   │   └── misskey_api/manifest.ts
-│   ├── package.json                       # TS 6.0.3, @fedify/fedify 2.x,
-│   │                                        @js-temporal/polyfill, @nats-io/*
-│   ├── tsconfig.json
-│   └── Dockerfile                         # node:24-alpine
-│
-├── api/                                   # ★ Mastodon/Misskey REST plugin node
-│   ├── mix.exs                            # independent :sukhi_api app
-│   ├── lib/sukhi_api/
-│   │   ├── application.ex                 # start-up; prints registered routes
-│   │   ├── capability.ex                  # @behaviour + `use` macro
-│   │   │                                    routes can be 3-tuple (public)
-│   │   │                                    or 4-tuple {…, scope: "…"}
-│   │   ├── registry.ex                    # runtime discovery of capability modules
-│   │   ├── router.ex                      # :rpc entry — handle(req) → {:ok, resp}
-│   │   │                                    + Bearer token auth plug for
-│   │   │                                    routes with scope: opt
-│   │   ├── gateway_rpc.ex                 # calls back to gateway contexts
-│   │   │                                    test impl injection via
-│   │   │                                    :gateway_rpc_impl env
-│   │   ├── pagination.ex                  # max_id/since_id/min_id/limit +
-│   │   │                                    Mastodon Link header builder
-│   │   ├── multipart.ex                   # plug-less multipart parser
-│   │   ├── views/                         # JSON renderers (Mastodon shape)
-│   │   │   ├── id.ex                      # snowflake-ready id encoder
-│   │   │   ├── mastodon_account.ex        # Account + CredentialAccount
-│   │   │   ├── mastodon_relationship.ex
-│   │   │   ├── mastodon_status.ex         # counts + viewer flags via ctx
-│   │   │   ├── mastodon_media.ex
-│   │   │   ├── mastodon_notification.ex
-│   │   │   ├── mastodon_list.ex
-│   │   │   └── mastodon_poll.ex
-│   │   ├── token_cache.ex                 # 60s positive cache for verify_bearer
-│   │   ├── token_rate_limit.ex            # 300 req / 5min per token
-│   │   └── capabilities/                  # ← DROP FILES HERE TO ADD ENDPOINTS
-│   │       ├── mastodon_instance.ex
-│   │       ├── nodeinfo_monitor.ex
-│   │       ├── oauth_apps.ex              # /api/v1/apps + verify_credentials
-│   │       ├── oauth.ex                   # /oauth/authorize, /token, /revoke
-│   │       ├── mastodon_accounts.ex       # accounts/* read + update
-│   │       ├── mastodon_follows.ex        # accounts/:id/{follow,unfollow}
-│   │       ├── mastodon_statuses.ex       # statuses CRUD + context
-│   │       ├── mastodon_interactions.ex   # favourite/reblog/bookmark/pin
-│   │       ├── mastodon_timelines.ex      # home / public / tag
-│   │       ├── mastodon_notifications.ex  # index/show/clear/dismiss
-│   │       ├── mastodon_lists.ex          # lists CRUD + list timeline
-│   │       ├── mastodon_polls.ex          # poll read + vote
-│   │       ├── mastodon_moderation.ex     # block/mute/report/domain_blocks
-│   │       ├── mastodon_conversations.ex  # /api/v1/conversations
-│   │       ├── mastodon_push.ex           # /api/v1/push/subscription
-│   │       └── mastodon_media.ex          # POST /media + GET/PUT
-│   ├── config/{config,dev,prod,runtime,test}.exs
-│   └── Dockerfile                         # distributed Erlang release
-│
-├── combined/                              # gateway + delivery in ONE BEAM
-│   ├── mix.exs                            # release shell: path deps on
-│   │                                        elixir/ + delivery/, no code
-│   ├── config/                            # imports/reads both projects'
-│   │                                        own configs (single source)
-│   ├── rel/entrypoint.sh                  # migrate (gateway-owned) + start
-│   └── Dockerfile                         # small single-box image
-│
-├── infra/
-│   ├── cloud-init.yaml.tmpl               # shared VM bootstrap template
-│   └── terraform/ · terraform-x64-freetier/ # infra-as-code (OCI ARM + x64)
-│
-├── docker-compose.yml                     # dev + prod stack (pinned GHCR images)
-├── docker-compose.combined.yml            # 1-BEAM override (≈1 core / 2 GB box)
-├── docker-compose.test.yml                # hermetic test stack
-├── TODO.md                                # punch list of deferred work
-└── docs/
-    ├── ARCHITECTURE.md                    # ← this file (canonical)
-    ├── ARCHITECTURE.ja.md                 # Japanese mirror; trail the EN
-    └── ADDONS.md                          # addon ABI contract
+                         SukhiFedi.Repo  (looks like Ecto)
+                                │
+                  Ecto.Adapters.Hosi (ecto_hosi)
+                  Ecto queries compiled to Datalog;
+                  hosigraph, its khana (khana-rkt) in this process;
+                  one database, one writer.
+                  Not crash-atomic. docs/STORE.md
+
+   Accounts, audit, outbox ── PostgreSQL (`DB_*`, `SukhiFedi.AccountRepo`);
+        the delivery node reads them through `SukhiDelivery.QueueRepo`, and
+        its relay turns an outbox row into a job in one transaction.
+
+   Job queues (Oban) ── PostgreSQL (`DB_*`): one `oban_jobs` table for the
+        gateway's and the delivery node's queues. Jobs are not in the same
+        store as the business rows, so "enqueue in the same transaction"
+        does not hold for them: the row is written first, the job after, and a
+        job that runs twice must be harmless (`delivery_receipts`). The outbox
+        relay polls the outbox every 2 seconds; there is no LISTEN/NOTIFY.
+
+   Raw bodies ── the `raw_blobs` table of the same PostgreSQL (or S3,
+        `SUKHI_RAW_BACKEND=s3`).
 ```
 
-## 4. NATS topology
+Delivery and the gateway share the one Datalevin writer, so the delivery node
+runs inside the `combined` release.
+
+Sections below that speak of SQL migrations for business tables describe the
+earlier PostgreSQL store and are being rewritten. The outbox sections (§4.1,
+§5, §6.1, §12) describe it as it is now.
 
 ### 4.1 Nothing durable rides on NATS
 
@@ -339,12 +185,15 @@ There is no JetStream. NATS carries request/reply (`fedify.*`) and
 best-effort pub/sub (`stream.*`) — both fine to lose, both retried or
 simply skipped by the caller.
 
-Durability is Postgres's job end to end: `SukhiFedi.Outbox.enqueue_multi/6`
-writes an `outbox` row in the same transaction as the thing it describes,
-`SukhiDelivery.Outbox.Relay` turns that row into an Oban job in *another*
-single transaction, and `oban_jobs` carries it from there. A broker in the
-middle could only add a dual write — a window where one side has the event
-and the other doesn't — which is what an outbox pattern exists to close.
+Durability is Postgres's job from the outbox on: `SukhiFedi.Outbox.enqueue_multi/6`
+writes an `outbox` row as the last step of the write it describes,
+`SukhiDelivery.Outbox.Relay` turns that row into an Oban job in one
+PostgreSQL transaction, and `oban_jobs` carries it from there. A broker in
+the middle could only add a dual write — a window where one side has the
+event and the other doesn't — which is what an outbox pattern exists to close.
+
+The first hop is not one transaction: the thing the event describes is in
+hosigraph, the `outbox` row in PostgreSQL (§5.2).
 
 The `sns.outbox.*` names below survive as the *subject* column of the
 `outbox` table: still the routing key `Outbox.Consumer` dispatches on,
@@ -362,6 +211,8 @@ sns.<context>.<aggregate>.<op>[.<variant>]
 | `sns.outbox.note.deleted`          | pub       | `Notes.delete_note/2`                       | `Outbox.Consumer` → fan-out  |
 | `sns.outbox.follow.requested`      | pub       | `Social.request_follow/2`                   | `Outbox.Consumer` → fan-out  |
 | `sns.outbox.follow.undone`         | pub       | `Social.unfollow/2`                         | `Outbox.Consumer` → fan-out  |
+| `sns.outbox.join.requested`        | pub       | `Social.join_group/2`                       | `Outbox.Consumer` → `Join` to the group |
+| `sns.outbox.join.undone`           | pub       | `Social.leave_group/2`                      | `Outbox.Consumer` → `Leave` to the group |
 | `sns.outbox.actor.updated`         | pub       | `Accounts.update_credentials/2`             | `Outbox.Consumer` → Update(Person) (inline; no Bun) |
 | `sns.outbox.like.created`          | pub       | `Notes.favourite/2`                         | `Outbox.Consumer` → fan-out  |
 | `sns.outbox.like.undone`           | pub       | `Notes.unfavourite/2`                       | `Outbox.Consumer` → fan-out  |
@@ -380,13 +231,14 @@ same queue group for rollback.
 
 The gateway itself no longer goes over NATS for these: `Federation.FedifyClient`
 calls `Fedi.Service.call/2` in-process (same dispatch, same JSON-shaped result).
-The wire form is for the delivery node (`translate`, `sign`) and for rollback.
+The wire form is for the delivery node (`translate`) and for rollback. There is
+no `sign` endpoint: the delivery worker signs in process with
+`SukhiShared.HttpSignature`, so an actor's private key never rides NATS.
 
 | Endpoint              | Request                                                       | Response                                 |
 | --------------------- | ------------------------------------------------------------- | ---------------------------------------- |
 | `fedify.ping.v1`      | raw bytes                                                     | echoes request (health check)            |
 | `fedify.translate.v1` | `{object_type, payload}`                                      | `{ok:true, data:{…}}`                    |
-| `fedify.sign.v1`      | `{actorUri, inbox, body, privateKeyJwk, keyId, algorithm?}`   | `{ok:true, data:{headers:{…}}}`          |
 | `fedify.verify.v1`    | `{method, url, headers, body}`                                | `{ok:true, data:{ok:bool, …}}`           |
 | `fedify.inbox.v1`     | `{raw}` (incoming AP activity as parsed JSON)                 | `{ok:true, data:{action, …}}` instruction|
 
@@ -407,11 +259,12 @@ events.
 
 ### 5.1 Schema
 
-Migration `core/20260420000001_create_outbox.exs`:
+Migration `priv/account_repo/migrations/20261120000002_create_outbox_and_audits.exs`
+(ids made UUIDv7 by `20261203000001_uuidv7_ids.exs`):
 
 ```
 outbox(
-  id bigserial PRIMARY KEY,
+  id uuid PRIMARY KEY,             -- UUIDv7, made by the application (monotonic)
   aggregate_type text NOT NULL,    -- "note", "follow", …
   aggregate_id   text NOT NULL,
   subject        text NOT NULL,    -- e.g. "sns.outbox.note.created"
@@ -426,17 +279,9 @@ outbox(
 -- partial index — keeps hot set tiny once published rows dominate
 create index(:outbox, [:id], where: "status = 'pending'")
 create index(:outbox, [:aggregate_type, :aggregate_id])
-
--- Statement-level trigger (not per-row): one NOTIFY per INSERT
--- statement, regardless of how many rows got inserted in bulk.
-AFTER INSERT ON outbox FOR EACH STATEMENT EXECUTE FUNCTION outbox_notify();
 ```
 
-Core migration `core/20260420000005_add_hot_path_indexes.exs` performs
-the partial-index swap and the `FOR EACH STATEMENT` trigger upgrade.
-Same migration adds `notes(visibility, created_at)` for the public
-timeline and `follows(followee_id, state)` + `follows(follower_uri,
-state)` for the FEP-8fcf and "who follows X" paths.
+There is no trigger and no `NOTIFY`: the relay polls (§5.3).
 
 Plus `delivery_receipts` (migration `core/20260420000002`):
 
@@ -455,8 +300,8 @@ unique_index(delivery_receipts, [activity_id, inbox_url])
 ### 5.2 Write path (producer)
 
 All domain writes that need federation use
-`SukhiFedi.Outbox.enqueue_multi/6` inside a single `Ecto.Multi` with
-the domain insert:
+`SukhiFedi.Outbox.enqueue_multi/6` as the last step of the `Ecto.Multi`
+that makes the domain write:
 
 ```elixir
 Ecto.Multi.new()
@@ -468,7 +313,23 @@ Ecto.Multi.new()
 |> Repo.transaction()
 ```
 
-DB commit ⇒ outbox row is durable. Period.
+The domain rows are in hosigraph and the `outbox` in PostgreSQL, so this
+is not one transaction. A Multi with a `Multi.run` step (which
+`enqueue_multi` is) runs step by step: each store write is made, and seen,
+at once, and a step that fails has the earlier ones undone (`Ecto.Hosi.Tx`).
+What that means here:
+
+- The store is written first and the outbox last, so when the relay picks
+  up an event, the thing it describes is already there.
+- A rollback does not take back an `outbox` row already written. Keep the
+  outbox step last, so nothing after it can fail.
+- A node that stops between the store write and the outbox row leaves the
+  row with no event: the note is there and never federated. For a local
+  post's `note.created`, `SukhiFedi.Outbox.CatchUp` looks every ten minutes
+  at the posts of the last day (not the newest five minutes) and queues the
+  event again from what the post kept (`note/federation`). Other events
+  (Update, Delete, follows, reactions, DMs) are not picked up yet
+  (CODE_STYLE §9).
 
 Implemented call sites (all reachable from the api plugin node via
 `SukhiApi.GatewayRpc` — no NATS RPC on this edge):
@@ -479,6 +340,7 @@ Implemented call sites (all reachable from the api plugin node via
 - `SukhiFedi.Notes.reblog/2`, `unreblog/2`            → `sns.outbox.announce.{created,undone}`
 - `SukhiFedi.Notes.pin/2`, `unpin/2`                  → `sns.outbox.{add,remove}.created`
 - `SukhiFedi.Social.request_follow/2`, `unfollow/2`   → `sns.outbox.follow.{requested,undone}`
+- `SukhiFedi.Social.join_group/2`, `leave_group/2`    → `sns.outbox.join.{requested,undone}`
 - `SukhiFedi.Accounts.update_credentials/2`           → `sns.outbox.actor.updated`
 - `SukhiFedi.OAuth.register_app/1`                    → `sns.outbox.oauth.app_registered`
 
@@ -490,22 +352,20 @@ refresh, session lookups.
 
 `SukhiDelivery.Outbox.Relay` is a singleton GenServer in the supervision tree:
 
-1. On boot: `Postgrex.Notifications.listen/2` on `outbox_new`, then
-   force an immediate tick to catch rows left from a prior run.
-2. Wakeup triggers: NOTIFY from trigger, or a 30 s fallback timer.
-3. Each tick:
+1. On boot: an immediate tick, to catch rows left from a prior run.
+2. Then a tick every 2 seconds. There is no `LISTEN/NOTIFY`.
+3. Each tick, in one transaction:
    ```
    SELECT FROM outbox WHERE status='pending'
-   ORDER BY id LIMIT 100 FOR UPDATE SKIP LOCKED
+   ORDER BY id LIMIT 100
    ```
-   — the `SKIP LOCKED` lets multiple relay instances cooperate safely
-   for future horizontal scale.
-4. For each claimed row: one `SukhiDelivery.Outbox.DispatchWorker` job,
+   No row lock is taken: there is one relay (§12).
+4. For each row: one `SukhiDelivery.Outbox.DispatchWorker` job,
    via `Oban.insert_all/2`.
-5. One `update_all` flips the claimed ids to `status='published',
+5. One `update_all` flips those ids to `status='published',
    published_at=now()`.
 
-Steps 4 and 5 share the transaction the rows were claimed in, so a row
+Steps 4 and 5 share the transaction the rows were read in, so a row
 is never published without its job, nor a job left without its row. If
 anything raises, the whole batch rolls back and stays `pending` for the
 next tick — the retry budget lives on the Oban job, not on the row.
@@ -527,11 +387,10 @@ SukhiFedi.Notes.create_status/2
    Ecto.Multi:
      insert notes
      attach media (note_media join + stamp media.attached_at)
-     insert outbox(sns.outbox.note.created)
-   commit  ──▶ AFTER INSERT STATEMENT TRIGGER fires NOTIFY outbox_new
+     insert outbox(sns.outbox.note.created)   (last; PostgreSQL)
                          │
                          ▼
-              SukhiDelivery.Outbox.Relay (wakes up)
+              SukhiDelivery.Outbox.Relay (next tick, within 2 s)
                          │  one Oban job per row + mark published,
                          │  in one transaction
                          ▼
@@ -550,24 +409,29 @@ SukhiFedi.Notes.create_status/2
           1. check delivery_receipts(activity_id, inbox_url) — skip if delivered
           2. resolve body from args["raw_json"] (no DB round-trip)
           3. attach Collection-Synchronization header
-          4. sign envelope: FedifyClient.sign(...) → NATS Micro to Bun,
-             which fetches a cached CryptoKey from bun/fedify/key_cache.ts
+          4. sign in process: read the actor's private JWK from the DB,
+             SukhiShared.JWK.private_key/1 → SukhiShared.HttpSignature.sign_post/5
+             (cavage or RFC 9421, per host via SigSpec); no NATS hop, and the
+             private key never leaves the node
           5. Req.post inbox_url  via named Finch pool (size 50 × 4)
           6. on 2xx → insert delivery_receipt
           7. on non-2xx / error → Oban exp backoff, max 10 attempts
 ```
 
 All the work that is invariant across a fan-out (body encode, follower
-digest, signing key import) happens exactly once per activity rather
-than once per recipient. See `SukhiDelivery.Delivery.FanOut` (legacy
-helper, kept for richer fan-out scenarios) and
-`bun/fedify/key_cache.ts` for the Bun CryptoKey reuse.
+digest) happens exactly once per activity rather than once per recipient.
+See `SukhiDelivery.Delivery.FanOut` (legacy helper, kept for richer fan-out
+scenarios). The signature itself is per recipient (it covers the inbox's
+host and a fresh date); the private JWK is turned into a key record each
+time, which is integer decoding, not a key import.
 
 The same `Outbox.Consumer` path covers note delete, follow / unfollow,
 favourite / unfavourite, reblog / unreblog, and pin / unpin — each
-maps to a different Bun translator key but the Relay → Consumer →
-Worker shape is identical. `sns.outbox.actor.updated` is currently
-`:skipped` until Bun grows an `Update(Actor)` wrapper (TODO).
+maps to a different translator key but the Relay → Consumer →
+Worker shape is identical. `sns.outbox.actor.updated` is the one that does
+not go through the translator: the handler builds the `Update(Person)` itself
+(`SukhiDelivery.Outbox.Handlers.Social.actor_updated/1` →
+`AP.ActorJson.build_update/1`) and enqueues it to followers and relays.
 
 A transient failure in the dispatch job — the translator restarting, so
 nothing can be signed for a few seconds — comes back as `{:error, _}`
@@ -626,7 +490,7 @@ HTTP-signature-only handling. A *good* one is passed down as
 the author signed these exact bytes, whoever carried them.
 
 **Relays.** A relay subscription is an outbound `Follow` of `as:Public`
-(`SukhiFedi.Relays`, managed at `/admin/relays`, signed by the admin
+(`SukhiFedi.Relays`, managed in gov under つながる → relays, signed by the admin
 who joined — this server has no instance actor). Once the relay answers
 `Accept`, its inbox joins the outbound fan-out
 (`Relays.get_active_inbox_urls/0`, read by the delivery node) and its
@@ -753,8 +617,8 @@ end
 `@sukhi_fedi_addon` attribute at boot, verifies each addon's
 `abi_version` major against core (`"1"`), applies the enable/disable
 filter, and returns supervision children + NATS subscriptions. Major-
-version mismatch is a boot-time crash. Migrations under
-`priv/repo/migrations/addons/<id>/` run per-addon at release time.
+version mismatch is a boot-time crash. An addon's tables are Ecto schemas the
+store derives its schema from (docs/STORE.md); nothing to migrate.
 
 ### Bun (`bun/addons/`)
 
@@ -873,9 +737,10 @@ shapes from `api/lib/sukhi_api/views/`.
 | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `MastodonInstance`               | `GET /api/v1/instance`                                                                                                                                                                                                                                                                                                                                  |
 | `OAuthApps`                      | `POST /api/v1/apps`, `POST /api/v1/apps/verify_credentials`                                                                                                                                                                                                                                                                                             |
-| `OAuth`                          | `GET /oauth/authorize` (HTML form), `POST /oauth/authorize`, `POST /oauth/token` (auth code / refresh / client_credentials), `POST /oauth/revoke`                                                                                                                                                                                                       |
+| `OAuth`                          | `GET`/`POST /api/v1/sukhi/oauth/authorize` (JSON: what to show / the redirect), `POST /oauth/token` (auth code / refresh / client_credentials), `POST /oauth/revoke`                                                                                                                                                                                                       |
 | `MastodonAccounts`               | `verify_credentials`, `update_credentials`, `lookup`, `relationships`, `:id`, `:id/statuses`, `:id/followers`, `:id/following`                                                                                                                                                                                                                          |
 | `MastodonFollows`                | `:id/follow`, `:id/unfollow`                                                                                                                                                                                                                                                                                                                            |
+| `BonfireGroups`                  | `POST /api/v1-bonfire/groups/:id/join`, `POST /api/v1-bonfire/groups/:id/leave` (Bonfire's draft groups API; join also follows) |
 | `MastodonStatuses`               | `POST /api/v1/statuses`, `GET /:id`, `DELETE /:id`, `GET /:id/context`                                                                                                                                                                                                                                                                                  |
 | `MastodonInteractions` (PR3.5)   | `:id/{favourite,unfavourite,reblog,unreblog,bookmark,unbookmark,pin,unpin}`, `GET /api/v1/{bookmarks,favourites}`                                                                                                                                                                                                                                       |
 | `MastodonTimelines`              | `GET /api/v1/timelines/home`, `GET /api/v1/timelines/public`                                                                                                                                                                                                                                                                                            |
@@ -966,7 +831,7 @@ Custom metrics to emit as we build each feature:
 # behind the `disabled` profile). See the README quick start for the minimal
 # .env + build-from-source override that makes this reachable on the host.
 docker-compose up --build
-# http://localhost:4000             — Elixir gateway (SPA + Mastodon API)
+# http://localhost:4000             — Elixir gateway (Mastodon API; pages are a web front's)
 # http://localhost:4000/metrics     — PromEx (scrape externally)
 ```
 
@@ -987,11 +852,6 @@ cd elixir && mix test --no-start
 # Elixir integration tests (needs docker-compose.test.yml up):
 cd elixir && mix test --only integration
 
-# Bun-sidecar tests (Node 22+, node:test via tsx):
-cd bun && npm test
-
-# Type-check the whole bun surface (TS 6.0.3 via tsc):
-cd bun && npm run check
 ```
 
 ## 12. Horizontal scale posture
@@ -1000,8 +860,9 @@ cd bun && npm run check
   NATS. `mix release` + `docker compose up --scale gateway=N` adds
   gateway replicas; the native `fedify.*.v1` service runs in each and
   auto-load-balances via the NATS Micro queue group `fedify-workers`.
-- `Outbox.Relay`'s `FOR UPDATE SKIP LOCKED` makes running multiple
-  relay instances safe — each claims a disjoint batch.
+- `Outbox.Relay` takes no row lock, so it runs once: two relays would
+  read the same pending rows and deliver them twice. Running more than one
+  needs `FOR UPDATE SKIP LOCKED` on its read first.
 - ETS caches (WebFinger JRDs, remote actor fetches, imported CryptoKeys
   in the fedify service) are **node-local**; misses fall back to Postgres or a remote
   HTTP fetch, so cache inconsistency across nodes is harmless.

@@ -7,6 +7,11 @@ defmodule SukhiApi.Capabilities.MastodonStatusesTest do
   defmodule FakeRpc do
     def call(mod, fun, args), do: call(mod, fun, args, 5_000)
 
+    def call(SukhiFedi.Notes, :create_status, [_viewer, attrs] = args, _t) do
+      send(self(), {:create_status_attrs, attrs})
+      lookup(:fake_notes, :create_status, args)
+    end
+
     def call(SukhiFedi.Notes, fun, args, _t), do: lookup(:fake_notes, fun, args)
     def call(SukhiFedi.OAuth, fun, args, _t), do: lookup(:fake_oauth, fun, args)
     def call(_, _, _, _), do: {:error, :not_connected}
@@ -107,6 +112,32 @@ defmodule SukhiApi.Capabilities.MastodonStatusesTest do
       assert body["visibility"] == "public"
       assert body["account"]["username"] == "alice"
       assert body["media_attachments"] == []
+    end
+
+    test "a group is named by group_id; an audience the client sends never reaches the gateway" do
+      Application.put_env(:sukhi_api, :fake_notes, %{create_status: {:ok, note_fixture()}})
+
+      req =
+        authed_request(
+          "POST",
+          "/api/v1/statuses",
+          ["write:statuses"],
+          %{
+            body:
+              JSON.encode!(%{
+                "status" => "hello",
+                "group_id" => "50",
+                "audience" => "https://sukhi.test/users/someone"
+              })
+          }
+        )
+
+      {:ok, resp} = Router.handle(req)
+      assert resp.status == 200
+
+      assert_received {:create_status_attrs, attrs}
+      assert attrs["group_id"] == "50"
+      refute Map.has_key?(attrs, "audience")
     end
 
     test "validation error → 422" do

@@ -1,0 +1,14 @@
+(* 出力: main = (16 | 20000 | Up 777 | Down () | <1, 1, 3, 5, 7, 9> | <"c", "b", "d", "a"> | <("a" | 1), ("b" | 3)>) *)
+(* SPDX-License-Identifier: AGPL-3.0-or-later *)
+(* matrix.table: 2 万個入れても木の高さは 16。山は (位置 | 時刻 | ID) の小さい順に出る。並べ替えは同じ値の順を保つ *)
+use matrix.table;
+use std.str;
+intB : Int => Int => u'() +| d'();
+intB b := _ -> a |-> { (a < b)? -> () -> inU ; else -> () -> inD };
+count : Int => Tree Int => Tree Int;
+rec count n := _ -> t |-> { (n = 0)? -> t ; else -> t -> put (n -> showInt) n -> count (n - 1) };
+big := tip -> count 20000;
+h := <(3 | 1 | "a"), (1 | 5 | "b"), (1 | 2 | "c"), (2 | 0 | "d")> -> fold_left hempty (fn [ (k | h) |-> h -> hpush k ]);
+drain : Heap => Str*;
+rec drain := _ -> hpop? -> { Up(p) |-> p -> (k | rest) |-> (k.3 | rest -> drain) -> (:) ; Down |-> <> };
+main := ( big -> height | big -> size | big -> at "777"? | big -> at "x"? | <5,3,9,1,1,7> -> mergeSort intB | h -> drain | tip -> put "b" 2 -> put "a" 1 -> put "b" 3 -> pairs );

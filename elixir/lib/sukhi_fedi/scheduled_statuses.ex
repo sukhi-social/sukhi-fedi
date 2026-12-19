@@ -16,11 +16,14 @@ defmodule SukhiFedi.ScheduledStatuses do
   own schedules.
   """
 
+  import SukhiShared.Uuid, only: [is_uuid: 1]
+
   import Ecto.Query
 
   alias SukhiFedi.Repo
   alias SukhiFedi.ScheduledStatuses.PublishWorker
-  alias SukhiFedi.Schema.{Account, ScheduledStatus}
+  alias SukhiFedi.Schema.Account
+  alias SukhiFedi.Views.Scheduled, as: ScheduledStatus
 
   # The Oban instance is named (not the default `Oban`), same as every
   # other enqueue/cancel in this app.
@@ -44,7 +47,7 @@ defmodule SukhiFedi.ScheduledStatuses do
           {:ok, ScheduledStatus.t()} | {:error, :too_soon | :invalid_time | term()}
   def create(%Account{id: aid}, params, scheduled_at), do: create(aid, params, scheduled_at)
 
-  def create(account_id, params, scheduled_at) when is_integer(account_id) do
+  def create(account_id, params, scheduled_at) when is_uuid(account_id) do
     with {:ok, at} <- parse_time(scheduled_at),
          :ok <- far_enough_ahead(at),
          {:ok, scheduled} <-
@@ -64,7 +67,7 @@ defmodule SukhiFedi.ScheduledStatuses do
   @spec list(Account.t() | integer()) :: [ScheduledStatus.t()]
   def list(%Account{id: aid}), do: list(aid)
 
-  def list(account_id) when is_integer(account_id) do
+  def list(account_id) when is_uuid(account_id) do
     from(s in ScheduledStatus,
       where: s.account_id == ^account_id,
       order_by: [asc: s.scheduled_at]
@@ -73,11 +76,11 @@ defmodule SukhiFedi.ScheduledStatuses do
   end
 
   @doc "One schedule the account owns, or `{:error, :not_found}`."
-  @spec get(Account.t() | integer(), integer() | String.t()) ::
+  @spec get(Account.t() | integer(), String.t()) ::
           {:ok, ScheduledStatus.t()} | {:error, :not_found}
   def get(%Account{id: aid}, id), do: get(aid, id)
 
-  def get(account_id, id) when is_integer(account_id) do
+  def get(account_id, id) when is_uuid(account_id) do
     case owned(account_id, id) do
       nil -> {:error, :not_found}
       scheduled -> {:ok, scheduled}
@@ -89,11 +92,11 @@ defmodule SukhiFedi.ScheduledStatuses do
   cancel the old job and insert a fresh one, since Oban jobs aren't
   re-timed in place). Same future-time rules as `create/3`.
   """
-  @spec reschedule(Account.t() | integer(), integer() | String.t(), DateTime.t() | String.t()) ::
+  @spec reschedule(Account.t() | integer(), String.t(), DateTime.t() | String.t()) ::
           {:ok, ScheduledStatus.t()} | {:error, :not_found | :too_soon | :invalid_time | term()}
   def reschedule(%Account{id: aid}, id, scheduled_at), do: reschedule(aid, id, scheduled_at)
 
-  def reschedule(account_id, id, scheduled_at) when is_integer(account_id) do
+  def reschedule(account_id, id, scheduled_at) when is_uuid(account_id) do
     with %ScheduledStatus{} = scheduled <- owned(account_id, id),
          {:ok, at} <- parse_time(scheduled_at),
          :ok <- far_enough_ahead(at),
@@ -119,11 +122,11 @@ defmodule SukhiFedi.ScheduledStatuses do
   Cancel a schedule: delete its row and the Oban job that would have
   published it. Idempotent — a missing row is `{:error, :not_found}`.
   """
-  @spec cancel(Account.t() | integer(), integer() | String.t()) ::
+  @spec cancel(Account.t() | integer(), String.t()) ::
           {:ok, ScheduledStatus.t()} | {:error, :not_found}
   def cancel(%Account{id: aid}, id), do: cancel(aid, id)
 
-  def cancel(account_id, id) when is_integer(account_id) do
+  def cancel(account_id, id) when is_uuid(account_id) do
     case owned(account_id, id) do
       nil ->
         {:error, :not_found}
@@ -139,9 +142,9 @@ defmodule SukhiFedi.ScheduledStatuses do
   # The single ownership gate: a schedule is only ever fetched scoped to
   # the asking account, so no read or write can touch another author's.
   defp owned(account_id, id) do
-    case parse_int(id) do
+    case SukhiFedi.Coercion.parse_uuid(id) do
       nil -> nil
-      int -> Repo.get_by(ScheduledStatus, id: int, account_id: account_id)
+      uuid -> Repo.get_by(ScheduledStatus, id: uuid, account_id: account_id)
     end
   end
 
@@ -183,17 +186,6 @@ defmodule SukhiFedi.ScheduledStatuses do
   end
 
   defp parse_time(_), do: {:error, :invalid_time}
-
-  defp parse_int(id) when is_integer(id), do: id
-
-  defp parse_int(id) when is_binary(id) do
-    case Integer.parse(id) do
-      {int, ""} -> int
-      _ -> nil
-    end
-  end
-
-  defp parse_int(_), do: nil
 
   # The params are stored as jsonb and round-trip back through
   # `create_status` (which reads both atom and string keys), so normalize

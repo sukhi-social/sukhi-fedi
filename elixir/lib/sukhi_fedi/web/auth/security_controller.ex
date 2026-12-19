@@ -224,7 +224,7 @@ defmodule SukhiFedi.Web.Auth.SecurityController do
   def session_revoke(conn) do
     with_session(conn, fn account ->
       with :ok <- reauth_ok(conn, account),
-           {id, ""} <- Integer.parse(to_string(conn.path_params["id"] || "")),
+           {:ok, id} <- SukhiShared.Uuid.cast(conn.path_params["id"]),
            :ok <- LocalAccounts.revoke_session(account, id) do
         json(conn, 200, %{ok: true})
       else
@@ -259,7 +259,7 @@ defmodule SukhiFedi.Web.Auth.SecurityController do
   # so it needs no owner re-proof — same footing as registering.
   def passkey_rename(conn) do
     with_session(conn, fn account ->
-      with {id, ""} <- Integer.parse(to_string(conn.path_params["id"] || "")),
+      with {:ok, id} <- SukhiShared.Uuid.cast(conn.path_params["id"]),
            {:ok, cred} <- Passkeys.rename(account, id, conn.body_params["nickname"]) do
         json(conn, 200, %{ok: true, passkey: render_passkey(cred)})
       else
@@ -271,7 +271,7 @@ defmodule SukhiFedi.Web.Auth.SecurityController do
   def passkey_delete(conn) do
     with_session(conn, fn account ->
       with :ok <- reauth_ok(conn, account),
-           {id, ""} <- Integer.parse(to_string(conn.path_params["id"] || "")),
+           {:ok, id} <- SukhiShared.Uuid.cast(conn.path_params["id"]),
            :ok <- Passkeys.delete(account, id) do
         json(conn, 200, %{ok: true})
       else

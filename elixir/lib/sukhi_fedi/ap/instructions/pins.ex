@@ -17,16 +17,15 @@ defmodule SukhiFedi.AP.Instructions.Pins do
         "target" => target_uri
       })
       when is_binary(actor_uri) and is_binary(note_uri) and is_binary(target_uri) do
-    domain = SukhiFedi.Config.domain!()
     username = Extract.actor_username(actor_uri)
 
     account =
-      if String.contains?(actor_uri, domain),
+      if Extract.own_host?(actor_uri),
         do: SukhiFedi.Accounts.by_local_username(username),
         else: nil
 
     if account && String.ends_with?(target_uri, "/featured") do
-      note = Repo.get_by(SukhiFedi.Schema.Note, ap_id: note_uri)
+      note = Repo.get_by(SukhiFedi.Views.Note, ap_id: note_uri)
       if note, do: PinnedNotes.pin(account.id, note.id)
     end
   end
@@ -38,16 +37,15 @@ defmodule SukhiFedi.AP.Instructions.Pins do
         "target" => target_uri
       })
       when is_binary(actor_uri) and is_binary(note_uri) and is_binary(target_uri) do
-    domain = SukhiFedi.Config.domain!()
     username = Extract.actor_username(actor_uri)
 
     account =
-      if String.contains?(actor_uri, domain),
+      if Extract.own_host?(actor_uri),
         do: SukhiFedi.Accounts.by_local_username(username),
         else: nil
 
     if account && String.ends_with?(target_uri, "/featured") do
-      note = Repo.get_by(SukhiFedi.Schema.Note, ap_id: note_uri)
+      note = Repo.get_by(SukhiFedi.Views.Note, ap_id: note_uri)
       if note, do: PinnedNotes.unpin(account.id, note.id)
     end
   end

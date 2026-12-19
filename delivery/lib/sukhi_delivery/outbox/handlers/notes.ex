@@ -8,28 +8,36 @@ defmodule SukhiDelivery.Outbox.Handlers.Notes do
   """
 
   alias SukhiDelivery.PullFederation
+  alias SukhiDelivery.QueueRepo
+  alias SukhiDelivery.Schema.OutboxEvent
+
+  import Ecto.Query, only: [from: 2]
 
   import SukhiDelivery.Outbox.Payload,
     only: [
       maybe_put_attachments: 2,
       maybe_put_audience: 2,
+      maybe_put_audience_cc: 2,
       maybe_put_cw: 2,
       maybe_put_emojis: 2,
       maybe_put_misskey_content: 2,
       maybe_put_quote: 2,
       maybe_put_quote_authorization: 2,
       maybe_put_sensitive: 2,
-      maybe_put_titled: 2
+      maybe_put_titled: 2,
+      maybe_put_visibility: 2
     ]
 
   import SukhiDelivery.Outbox.Recipients,
     only: [
       actor_for: 1,
       followers_inboxes: 1,
+      delivered_inboxes: 1,
       inbox_for_actor_uri: 1,
+      inboxes_for_actor_uris: 1,
       note_ap_id: 2,
-      note_author_inbox: 1,
-      note_author_uri: 1,
+      note_author_inbox: 2,
+      note_author_uri: 2,
       parse_id: 1,
       relay_inboxes: 0
     ]
@@ -38,7 +46,29 @@ defmodule SukhiDelivery.Outbox.Handlers.Notes do
 
   def created(%{"local_only" => true}), do: :local_only
 
-  def created(%{"account_id" => account_id} = p) do
+  # The gateway's catch-up (`SukhiFedi.Outbox.CatchUp`) can write a post's Create after the post
+  # was deleted: its read of the post and this row are not one write. A post whose Delete is in
+  # the outbox is not created on the far side. When the Delete comes after this row, the relay
+  # hands it on after this one, so the far side forgets the post anyway.
+  def created(%{"account_id" => _} = p) do
+    if retracted?(p["note_id"]), do: :deleted, else: create_note(p)
+  end
+
+  def created(_), do: :missing_account
+
+  defp retracted?(note_id) when is_binary(note_id) do
+    QueueRepo.exists?(
+      from(e in OutboxEvent,
+        where:
+          e.aggregate_type == "note" and e.aggregate_id == ^note_id and
+            e.subject == "sns.outbox.note.deleted"
+      )
+    )
+  end
+
+  defp retracted?(_), do: false
+
+  defp create_note(%{"account_id" => account_id} = p) do
     case actor_for(account_id) do
       nil ->
         :no_actor
@@ -47,12 +77,9 @@ defmodule SukhiDelivery.Outbox.Handlers.Notes do
         # 返信は親の書いた人に、本文の @メンションはその人自身に届くように
         # ── これまではフォロワー+リレーだけで、フォローし合っていない
         # 相手には(返信もメンションも)何も届いていなかった。
-        reply_inbox = note_author_inbox(p["in_reply_to_ap_id"])
+        reply_inbox = reply_inbox_for(p)
 
-        mention_inboxes =
-          (p["mention_actor_uris"] || [])
-          |> Enum.map(&inbox_for_actor_uri/1)
-          |> Enum.reject(&is_nil/1)
+        mention_inboxes = inboxes_for_actor_uris(p["mention_actor_uris"] || [])
 
         # Followers on a host that declared Pull Federation are told to pull
         # (`Route`); everyone else, and every reply/mention/relay target, is
@@ -60,8 +87,15 @@ defmodule SukhiDelivery.Outbox.Handlers.Notes do
         # on the same shared inbox) is not also notified.
         {follower_push, pull_hosts} = PullFederation.Route.split(followers_inboxes(actor_uri))
 
+        # FEP-1b12: the named group is a delivery recipient — that is what
+        # lets the group relay the post back as its own Announce.
+        group_inbox =
+          if p["audience_cc"] == true,
+            do: List.wrap(inbox_for_actor_uri(p["audience"])),
+            else: []
+
         recipients =
-          (follower_push ++ relay_inboxes() ++ reply_inbox ++ mention_inboxes)
+          (follower_push ++ relays_for(p) ++ reply_inbox ++ mention_inboxes ++ group_inbox)
           |> Enum.uniq()
 
         pull_hosts = pull_hosts -- Enum.map(recipients, &SukhiShared.PeerCapabilities.host_of/1)
@@ -79,6 +113,7 @@ defmodule SukhiDelivery.Outbox.Handlers.Notes do
             activityId: activity_id,
             inReplyToId: p["in_reply_to_ap_id"]
           }
+          |> maybe_put_visibility(p["visibility"])
           |> maybe_put_misskey_content(p["misskey_content"])
           |> maybe_put_quote(p["quote_of_ap_id"])
           |> maybe_put_attachments(p["media"])
@@ -88,8 +123,9 @@ defmodule SukhiDelivery.Outbox.Handlers.Notes do
           # 題つきの投稿は、線の上で本文の頭に「> 題 — @書いた人」を
           # 添える。組むのは builders 側 ── ここは運ぶだけ。
           |> maybe_put_titled(p)
-          # FEP-1b12: どの板のものか。表札のある板だけが持つ。
+          # FEP-1b12: どの板のものか。リモートの Group なら cc にも置く。
           |> maybe_put_audience(p["audience"])
+          |> maybe_put_audience_cc(p["audience_cc"])
 
         translate_and_fanout("note", translator_payload, actor_uri, activity_id, recipients,
           extract_note: true,
@@ -98,7 +134,6 @@ defmodule SukhiDelivery.Outbox.Handlers.Notes do
     end
   end
 
-  def created(_), do: :missing_account
 
   # FEP-044f re-delivery: a quote authorization landed (or was withdrawn),
   # so push an `Update(Note)` to followers + relays. The activity id is
@@ -111,9 +146,17 @@ defmodule SukhiDelivery.Outbox.Handlers.Notes do
         :no_actor
 
       %{actor_uri: actor_uri} ->
-        recipients = followers_inboxes(actor_uri) ++ relay_inboxes()
-        ap_id = note_ap_id(actor_uri, p["note_id"])
+        ap_id = p["ap_id"] || note_ap_id(actor_uri, p["note_id"])
         activity_id = "#{ap_id}#update-#{update_tag(p)}"
+
+        # Everyone who got the Create gets the edit, not only today's
+        # followers (`Recipients.delivered_inboxes/1`).
+        recipients =
+          (followers_inboxes(actor_uri) ++
+             relays_for(p) ++
+             group_update_inboxes(p["audience_cc"], p["audience"]) ++
+             delivered_inboxes("#{ap_id}/activity"))
+          |> Enum.uniq()
 
         translator_payload =
           %{
@@ -125,6 +168,7 @@ defmodule SukhiDelivery.Outbox.Handlers.Notes do
             published: p["published"],
             inReplyToId: p["in_reply_to_ap_id"]
           }
+          |> maybe_put_visibility(p["visibility"])
           |> maybe_put_misskey_content(p["misskey_content"])
           |> maybe_put_quote(p["quote_of_ap_id"])
           |> maybe_put_quote_authorization(p["quote_authorization_ap_id"])
@@ -132,6 +176,8 @@ defmodule SukhiDelivery.Outbox.Handlers.Notes do
           |> maybe_put_cw(p["cw"])
           |> maybe_put_sensitive(p["sensitive"])
           |> maybe_put_emojis(p["emojis"])
+          |> maybe_put_audience(p["audience"])
+          |> maybe_put_audience_cc(p["audience_cc"])
 
         translate_and_fanout("update", translator_payload, actor_uri, activity_id, recipients,
           extract: "update"
@@ -141,17 +187,47 @@ defmodule SukhiDelivery.Outbox.Handlers.Notes do
 
   def updated(_), do: :missing_account
 
+  # Relays rebroadcast to everyone, so only a public note goes to them.
+  # Unlisted is kept off public timelines and followers-only is for
+  # followers, and a relay would undo both. A payload queued before
+  # `visibility` was carried has none; those notes were all sent as
+  # public, so they keep going to relays.
+  @doc false
+  def relays_for(%{"visibility" => v}) when v not in [nil, "public"], do: []
+  def relays_for(_), do: relay_inboxes()
+
+  # 返信を親の書いた人に届けるのは、宛先に公開が入るときだけ。フォロワー
+  # 限定の返信は `to` がフォロワーだけなので、親の書いた人には @ で名指し
+  # たときにだけ届く(Mastodon と同じ)。親の書いた人は案内人が名指す
+  # (`in_reply_to_author_id`)。URL からの推測は、書いた人がわからない
+  # とき(その鍵の無い古い行、写しの無い親)だけに残す。
+  @doc false
+  def reply_inbox_for(%{"visibility" => v}) when v not in [nil, "public", "unlisted"], do: []
+
+  def reply_inbox_for(p),
+    do: note_author_inbox(p["in_reply_to_ap_id"], p["in_reply_to_author_id"])
+
+  defp group_update_inboxes(true, audience), do: List.wrap(inbox_for_actor_uri(audience))
+  defp group_update_inboxes(_, _), do: []
+
   defp update_tag(%{"quote_authorization_ap_id" => stamp}) when is_binary(stamp), do: "quote-auth"
   defp update_tag(%{"quote_of_ap_id" => q}) when is_binary(q), do: "quote"
   defp update_tag(_), do: "quote-removed"
 
-  def deleted(%{"account_id" => account_id, "ap_id" => ap_id} = _p) do
+  def deleted(%{"account_id" => account_id, "ap_id" => ap_id} = p) do
     case actor_for(account_id) do
       nil ->
         :no_actor
 
       %{actor_uri: actor_uri} ->
-        recipients = followers_inboxes(actor_uri) ++ relay_inboxes()
+        # Whoever holds a copy: today's followers, and every inbox the
+        # Create reached, so the reply's parent author, the people it
+        # mentioned and its group forget it too. Relays only for a note
+        # that went to them.
+        recipients =
+          (followers_inboxes(actor_uri) ++
+             relays_for(p) ++ delivered_inboxes("#{ap_id}/activity"))
+          |> Enum.uniq()
         activity_id = "#{ap_id}#delete"
 
         # A Delete always goes by push, to everyone. Take the Create out of
@@ -185,7 +261,7 @@ defmodule SukhiDelivery.Outbox.Handlers.Notes do
         :no_actor
 
       %{actor_uri: actor_uri} ->
-        recipients = note_author_inbox(question_ap_id)
+        recipients = note_author_inbox(question_ap_id, p["note_author_id"])
         ballot_id = "#{actor_uri}/poll-votes/#{p["poll_id"]}-#{p["option_id"]}"
         activity_id = "#{ballot_id}/activity"
 
@@ -194,7 +270,7 @@ defmodule SukhiDelivery.Outbox.Handlers.Notes do
           noteId: ballot_id,
           name: name,
           inReplyTo: question_ap_id,
-          to: note_author_uri(question_ap_id),
+          to: note_author_uri(question_ap_id, p["note_author_id"]),
           activityId: activity_id,
           recipientInboxes: recipients
         }
@@ -213,11 +289,7 @@ defmodule SukhiDelivery.Outbox.Handlers.Notes do
       %{actor_uri: actor_uri} ->
         recipient_uris = p["recipient_actor_uris"] || []
 
-        inboxes =
-          recipient_uris
-          |> Enum.map(&inbox_for_actor_uri/1)
-          |> Enum.reject(&is_nil/1)
-          |> Enum.uniq()
+        inboxes = recipient_uris |> inboxes_for_actor_uris() |> Enum.uniq()
 
         ap_id = note_ap_id(actor_uri, note_id)
         activity_id = "#{ap_id}/activity"

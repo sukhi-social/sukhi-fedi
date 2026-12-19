@@ -33,7 +33,7 @@ defmodule SukhiFedi.Integration.ListsTest do
 
       # A circle is a roster, not a subscription: both the followed (bob) and
       # the un-followed (carol) go in. The non-existent id is skipped (FK).
-      assert :ok = Lists.add_accounts(alice.id, list.id, [bob.id, carol.id, 99_999_999])
+      assert :ok = Lists.add_accounts(alice.id, list.id, [bob.id, carol.id, "019a0000-0000-7000-8000-0000ffffffff"])
       assert {:ok, members} = Lists.list_accounts(alice.id, list.id)
       ids = members |> Enum.map(& &1.id) |> Enum.sort()
       assert ids == Enum.sort([bob.id, carol.id])
@@ -110,8 +110,33 @@ defmodule SukhiFedi.Integration.ListsTest do
     end
   end
 
+  describe "an id no list ever had, and a member another request added" do
+    test "a UUID no list ever had is not found" do
+      alice = create_account!("alice_unknown_list")
+      unknown = "019a0000-0000-7000-8000-0000000000ee"
+
+      assert {:error, :not_found} = Lists.get(alice.id, unknown)
+      assert {:error, :not_found} = Lists.list_accounts(alice.id, unknown)
+      assert {:error, :not_found} = Lists.add_accounts(alice.id, unknown, [alice.id])
+    end
+
+    test "adding a member that a request added since the members were read is not an error" do
+      alice = create_account!("alice_race")
+      bob = create_account!("bob_race")
+      carol = create_account!("carol_race")
+      {:ok, list} = Lists.create(alice.id, %{title: "race"})
+      :ok = Lists.add_accounts(alice.id, list.id, [bob.id])
+
+      # a request that read the members before bob was added: it still means to add bob and carol
+      assert :ok = Lists.add_missing(list, [bob.id, carol.id], MapSet.new())
+
+      assert {:ok, members} = Lists.list_accounts(alice.id, list.id)
+      assert members |> Enum.map(& &1.id) |> Enum.sort() == Enum.sort([bob.id, carol.id])
+    end
+  end
+
   defp create_account!(username) do
     %Account{username: username, display_name: username, summary: ""}
-    |> Repo.insert!()
+    |> insert_account!()
   end
 end

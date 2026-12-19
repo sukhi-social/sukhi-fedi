@@ -127,6 +127,66 @@ defmodule SukhiFedi.Fedi.BuildersTest do
       refute "https://sukhi.test/users/hinata-deco" in List.wrap(object["cc"])
     end
 
+    test "remote FEP-1b12 groups ride cc, on object and activity" do
+      group = "https://bonfire.example/groups/cats"
+
+      activity =
+        build!("note", %{
+          "actor" => FediGolden.actor(),
+          "content" => "<p>hello</p>",
+          "recipientInboxes" => [],
+          "noteId" => "https://sukhi.test/notes/grouped",
+          "activityId" => "https://sukhi.test/notes/grouped/activity",
+          "audience" => group,
+          "audienceCc" => true
+        })["note"]
+
+      assert activity["audience"] == group
+      assert group in List.wrap(activity["cc"])
+      refute group in List.wrap(activity["to"])
+      assert activity["object"]["audience"] == group
+      assert group in List.wrap(activity["object"]["cc"])
+      refute group in List.wrap(activity["object"]["to"])
+    end
+
+    test "an Update of a group post addresses the group the same way" do
+      group = "https://bonfire.example/groups/cats"
+
+      update =
+        build!("update", %{
+          "actor" => FediGolden.actor(),
+          "content" => "<p>edited</p>",
+          "recipientInboxes" => [],
+          "noteId" => "https://sukhi.test/notes/grouped",
+          "activityId" => "https://sukhi.test/notes/grouped#update-1",
+          "audience" => group,
+          "audienceCc" => true
+        })["update"]
+
+      assert update["audience"] == group
+      assert group in List.wrap(update["cc"])
+      refute group in List.wrap(update["to"])
+      assert update["object"]["audience"] == group
+      assert group in List.wrap(update["object"]["cc"])
+    end
+
+    test "a group that is not asked for in cc (a local board) stays out of cc" do
+      group = "https://sukhi.test/groups/board"
+
+      activity =
+        build!("note", %{
+          "actor" => FediGolden.actor(),
+          "content" => "<p>hello</p>",
+          "recipientInboxes" => [],
+          "noteId" => "https://sukhi.test/notes/boarded",
+          "activityId" => "https://sukhi.test/notes/boarded/activity",
+          "audience" => group
+        })["note"]
+
+      assert activity["audience"] == group
+      refute group in List.wrap(activity["cc"])
+    end
+
     test "表札の無い板は audience を持たない" do
       refute Map.has_key?(titled!(), "audience")
     end
@@ -167,6 +227,63 @@ defmodule SukhiFedi.Fedi.BuildersTest do
       refute Map.has_key?(object, "name")
       assert object["content"] == "<p>本文</p>"
       refute Enum.any?(object["tag"] || [], &(&1["type"] == "Mention"))
+    end
+  end
+
+  describe "公開範囲が連合の宛先になる" do
+    @followers FediGolden.actor() <> "/followers"
+
+    defp addressed!(type, visibility) do
+      payload =
+        %{
+          "actor" => FediGolden.actor(),
+          "content" => "<p>hi</p>",
+          "recipientInboxes" => ["https://remote.test/inbox"],
+          "noteId" => "https://sukhi.test/notes/3",
+          "activityId" => "https://sukhi.test/notes/3/activity"
+        }
+        |> then(fn p -> if visibility, do: Map.put(p, "visibility", visibility), else: p end)
+
+      result = build!(type, payload)
+      activity = result["note"] || result["update"]
+      {activity, activity["object"]}
+    end
+
+    for type <- ["note", "update"] do
+      test "#{type}: フォロワー限定は Public を入れない ── 外の鯖で誰にでも見えていた" do
+        {activity, object} = addressed!(unquote(type), "followers")
+
+        for a <- [activity, object] do
+          assert a["to"] == [@followers]
+          assert a["cc"] == []
+        end
+      end
+
+      test "#{type}: 未収載は Public を cc に置く ── 見せるが一覧には載せない" do
+        {activity, object} = addressed!(unquote(type), "unlisted")
+
+        for a <- [activity, object] do
+          assert a["to"] == [@followers]
+          assert a["cc"] == [@as_public]
+        end
+      end
+
+      test "#{type}: 公開は今までどおり" do
+        {activity, _} = addressed!(unquote(type), "public")
+        assert activity["to"] == [@as_public]
+        assert activity["cc"] == [@followers]
+      end
+
+      test "#{type}: visibility の無い古い行は、送ったときと同じ Public のまま" do
+        {activity, _} = addressed!(unquote(type), nil)
+        assert activity["to"] == [@as_public]
+      end
+    end
+
+    test "知らない値は、いちばん狭いフォロワー限定に倒す" do
+      {activity, _} = addressed!("note", "something-new")
+      assert activity["to"] == [@followers]
+      assert activity["cc"] == []
     end
   end
 
@@ -282,6 +399,27 @@ defmodule SukhiFedi.Fedi.BuildersTest do
     assert follow["type"] == "Follow"
     # No post-sign injections on Follow, so the signature must hold.
     assert :ok = LdSignature.verify(follow, FediGolden.public_key())
+  end
+
+  test "join / leave: addressed to the group, object is the group's bare id, signature holds" do
+    group = "https://bonfire.test/pub/group/libs"
+
+    for {type, key, ap_type, id} <- [
+          {"join", "join", "Join", "https://sukhi.test/joins/1"},
+          {"leave", "leave", "Leave", "https://sukhi.test/joins/1/leave"}
+        ] do
+      activity =
+        build!(type, %{"actor" => FediGolden.actor(), "object" => group, "activityId" => id})[key]
+
+      assert activity["type"] == ap_type
+      assert activity["id"] == id
+      assert activity["actor"] == FediGolden.actor()
+      # Bonfire's activity_pub library reads the group off `object` and
+      # delivers by `to`; it wants the bare id, not an embedded actor.
+      assert activity["object"] == group
+      assert activity["to"] == [group]
+      assert :ok = LdSignature.verify(activity, FediGolden.public_key())
+    end
   end
 
   test "quote_request: FEP-044f shape, LD signature round-trips" do

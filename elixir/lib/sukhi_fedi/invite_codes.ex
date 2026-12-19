@@ -16,26 +16,34 @@ defmodule SukhiFedi.InviteCodes do
   carries that someone's authority.
   """
 
+  import SukhiShared.Uuid, only: [is_uuid: 1]
+
   import Ecto.Query
 
-  alias SukhiFedi.Repo
+  alias Ecto.Multi
+  alias SukhiFedi.{AccountRepo, Audit}
   alias SukhiFedi.Schema.{Account, InviteCode, InviteCodeUse}
 
   @code_bytes 9
 
   @doc """
-  Mint a code. Options:
+  Mint a code, and write its audit row (`invite_issued`) in the same
+  transaction. Options:
 
     * `:on_behalf_of_id` — attribute the invite to this account (nil = the
       issuer's own name)
     * `:max_uses` — how many people may join on it (>= 1, default 1)
     * `:note`, `:expires_at`
+
+  The audit row names the invite by id, never by its code: the code is what
+  lets someone in, and the audit trail is read by every admin.
   """
-  @spec issue(Account.t() | integer(), keyword()) :: {:ok, InviteCode.t()}
+  @spec issue(Account.t() | String.t(), keyword()) ::
+          {:ok, InviteCode.t()} | {:error, Ecto.Changeset.t()}
   def issue(issued_by, opts \\ [])
   def issue(%Account{id: id}, opts), do: issue(id, opts)
 
-  def issue(issued_by_id, opts) when is_integer(issued_by_id) do
+  def issue(issued_by_id, opts) when is_uuid(issued_by_id) do
     attrs = %{
       code: generate_code(),
       issued_by_id: issued_by_id,
@@ -48,18 +56,34 @@ defmodule SukhiFedi.InviteCodes do
       expires_at: opts[:expires_at]
     }
 
-    %InviteCode{}
-    |> Ecto.Changeset.cast(attrs, [
-      :code,
-      :issued_by_id,
-      :on_behalf_of_id,
-      :max_uses,
-      :uses_count,
-      :note,
-      :expires_at
-    ])
-    |> Ecto.Changeset.validate_required([:code, :max_uses])
-    |> Repo.insert()
+    changeset =
+      %InviteCode{}
+      |> Ecto.Changeset.cast(attrs, [
+        :code,
+        :issued_by_id,
+        :on_behalf_of_id,
+        :max_uses,
+        :uses_count,
+        :note,
+        :expires_at
+      ])
+      |> Ecto.Changeset.validate_required([:code, :max_uses])
+
+    Multi.new()
+    |> Multi.insert(:invite, changeset)
+    |> Audit.add_multi(fn %{invite: ic} ->
+      %{
+        action: "invite_issued",
+        admin_account_id: issued_by_id,
+        target_account_id: ic.on_behalf_of_id,
+        metadata: %{invite_id: ic.id, max_uses: ic.max_uses}
+      }
+    end)
+    |> AccountRepo.transaction()
+    |> case do
+      {:ok, %{invite: ic}} -> {:ok, ic}
+      {:error, _step, reason, _so_far} -> {:error, reason}
+    end
   end
 
   @spec list(keyword()) :: [InviteCode.t()]
@@ -67,8 +91,8 @@ defmodule SukhiFedi.InviteCodes do
     limit = Keyword.get(opts, :limit, 100)
 
     from(c in InviteCode, order_by: [desc: c.id], limit: ^limit)
-    |> Repo.all()
-    |> Repo.preload([:issued_by, :on_behalf_of, uses: :account])
+    |> AccountRepo.all()
+    |> AccountRepo.preload([:issued_by, :on_behalf_of, uses: :account])
   end
 
   @doc """
@@ -80,15 +104,15 @@ defmodule SukhiFedi.InviteCodes do
       has reached `max_uses`)
     * `{:error, :expired}` if past `expires_at`
 
-  Intended to be called inside the signup `Repo.transaction/1` so a
+  Intended to be called inside the signup `AccountRepo.transaction/1` so a
   failed account insert rolls the claim back.
   """
-  @spec consume(String.t(), integer()) ::
+  @spec consume(String.t(), String.t()) ::
           {:ok, InviteCode.t()} | {:error, :invalid | :already_used | :expired}
-  def consume(code, consumer_id) when is_binary(code) and is_integer(consumer_id) do
+  def consume(code, consumer_id) when is_binary(code) and is_uuid(consumer_id) do
     now = DateTime.utc_now() |> DateTime.truncate(:second)
 
-    case Repo.get_by(InviteCode, code: code) do
+    case AccountRepo.get_by(InviteCode, code: code) do
       nil ->
         {:error, :invalid}
 
@@ -119,7 +143,7 @@ defmodule SukhiFedi.InviteCodes do
   def preview(code) when is_binary(code) do
     now = DateTime.utc_now() |> DateTime.truncate(:second)
 
-    case Repo.get_by(InviteCode, code: code) do
+    case AccountRepo.get_by(InviteCode, code: code) do
       nil ->
         {:error, :invalid}
 
@@ -127,7 +151,7 @@ defmodule SukhiFedi.InviteCodes do
         case classify(ic, now) do
           :ok ->
             %{issued_by: issuer, on_behalf_of: behalf} =
-              Repo.preload(ic, [:issued_by, :on_behalf_of])
+              AccountRepo.preload(ic, [:issued_by, :on_behalf_of])
 
             who = behalf || issuer
 
@@ -174,13 +198,13 @@ defmodule SukhiFedi.InviteCodes do
           c.id == ^id and c.uses_count < c.max_uses and
             (is_nil(c.expires_at) or c.expires_at > ^now)
       )
-      |> Repo.update_all(inc: [uses_count: 1])
+      |> AccountRepo.update_all(inc: [uses_count: 1])
 
     case n do
       1 ->
         %InviteCodeUse{}
         |> Ecto.Changeset.change(invite_code_id: id, account_id: consumer_id, used_at: now)
-        |> Repo.insert!()
+        |> AccountRepo.insert!()
 
         {:ok, %{ic | uses_count: ic.uses_count + 1}}
 

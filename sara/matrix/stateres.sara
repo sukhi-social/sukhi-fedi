@@ -1,0 +1,331 @@
+(* SPDX-License-Identifier: AGPL-3.0-or-later *)
+(* matrix.stateres: 状態解決 v2(room version 2〜11)と v2.1(room version 12、MSC4297)。
+
+   いくつかの状態(フォークした枝それぞれの、場所 → イベント ID の表)を 1 つにまとめる。
+   手順は仕様の「State resolution」の通り:
+     1. どの状態でも同じ場所は、そのまま(unconflicted)。食い違う場所のイベントが conflicted
+     2. 認可の鎖の差(auth difference)を足して、full conflicted set にする
+        v2.1 では、食い違うイベントどうしを auth_events でつなぐ道の上のイベント
+        (conflicted state subgraph)も足す
+     3. 力にかかわるイベント(power events)と、その鎖のうち 2 にあるものを、
+        力の順(reverse topological power ordering)に並べて、規則に照らす。
+        v2 は 1 の上から、v2.1 は空の状態から照らしはじめる
+     4. 解いた power_levels から mainline を作り、残りを mainline の順に並べて、続けて規則に照らす
+     5. 最後に 1 をかぶせる
+   規則は引数で渡す(matrix.auth の tryAuthorize、または本物の規則)。
+
+   速さのために、中では表をリストでなく木(matrix.table)で持つ:
+   イベントの置き場は ID の木、状態は type の木の中の state_key の木、見たものは集合。
+   力の順は Kahn の並べ方を山(heap)で、残りは併合で並べる。 *)
+use matrix.event;
+use matrix.auth;
+use matrix.table;
+
+(* 規則の形。認可に使う状態と、イベントを受けて、通るか(落ちるなら理由) *)
+type Rule := (AuthState => Ev => u'Ev +| d'Str);
+
+(* 結果。解いた状態と、落ちたイベント (ID | 理由) *)
+type Outcome := ( state: StateMap | rejected: (Str | Str)* );
+
+(* どちらの手順で解くか *)
+type Algo := V2 +| V21;
+
+(* 置き場。.1 ID ごとのイベント  .2 create の ID(なければ "")  .3 部屋の版(分からなければ 0) *)
+type Ctx := ( idx: Tree Ev | create: Str | ver: Int );
+
+(* 状態の木: type ごとに、state_key ごとに、イベントの ID *)
+
+(* ---- 置き場 ---- *)
+
+indexStep : (Ev | Tree Ev) => Tree Ev;
+indexStep := _ -> (e | t) |-> t -> put e.1 e;
+
+isCreate? : Ev => u'Ev +| d'Ev;
+isCreate? := _ -> e |-> { (e.2 = "m.room.create")? -> e -> inU ; else -> e -> inD };
+
+ctxOf : Ev* => Ctx;
+ctxOf := _ -> store |-> (store -> fold_left tip indexStep) -> idx |-> store -> find (isCreate?)? -> {
+  Up(c) |-> (idx | c.1 | c -> makeOfEv? -> { Up(m) |-> m.1 -> versionNum ; Down |-> 0 }) ;
+  Down |-> (idx | "" | 0)
+};
+
+ev? : Ctx => Str => u'Ev +| d'();
+ev? cx := _ -> i |-> cx.1 -> at i?;
+
+known? : Ctx => Str => u'Str +| d'Str;
+known? cx := _ -> i |-> i -> has cx.1?;
+
+(* イベントの auth_events。v12 では create が auth_events に入らないので、room_id の代わりに足す *)
+authIds : Ctx => Ev => Str*;
+authIds cx := _ -> e |-> {
+  (cx.3 > 11)? -> {
+    (e.2 = "m.room.create")? -> e.6 ;
+    else -> { (cx.2 = "")? -> e.6 ; else -> e.6 -> addOnce cx.2 }
+  } ;
+  else -> e.6
+};
+
+authOfId : Ctx => Str => Str*;
+authOfId cx := _ -> i |-> i -> ev cx? -> { Up(e) |-> e -> authIds cx ; Down |-> <> };
+
+(* ---- イベントの鎖 ---- *)
+
+(* ids の auth_events を、たどれるだけたどる。seen は見たもの *)
+walkInto : Ctx => Tree () => Str* => Tree ();
+rec walkInto cx seen := _ -> (:)? -> {
+  Up(i | rest) |-> seen -> at i? -> {
+    Up |-> rest -> walkInto cx seen ;
+    Down |-> ((i -> authOfId cx) ++ rest) -> walkInto cx (seen -> putKey i)
+  } ;
+  Down |-> seen
+};
+
+authStep : Ctx => (Str | Str*) => Str*;
+authStep cx := _ -> (i | acc) |-> (i -> authOfId cx) ++ acc;
+
+(* いくつかのイベントの、認可の鎖(イベント自身は入れない。鎖の中で出会えば入る) *)
+chainSet : Ctx => Str* => Tree ();
+chainSet cx := _ -> fold_left <> (authStep cx) -> walkInto cx tip;
+
+(* ---- 1. 食い違いを分ける ---- *)
+
+itself : (u'Str +| d'()) => u'Str +| d'();
+itself := _ -> v |-> v;
+
+(* 場所 k が、みんな同じ ID なら unconflicted へ、そうでなければ ID を conflicted へ *)
+splitStep : (Tree (Tree Str))* => (Slot | (StateMap | Tree ())) => (StateMap | Tree ());
+splitStep boards := _ -> (k | acc) |-> (boards -> map (bGet k) -> keep itself) -> ids |-> (ids -> unionWith <>) -> uniq |-> {
+  ((ids -> length) = (boards -> length))? -> uniq -> only? -> {
+    Up(i) |-> (((k | i) | acc.1) -> (:) | acc.2) ;
+    Down |-> (acc.1 | acc.2 -> addAll uniq)
+  } ;
+  else -> (acc.1 | acc.2 -> addAll uniq)
+};
+
+slotStep : ((Slot | Str) | Tree (Tree Str)) => Tree (Tree Str);
+slotStep := _ -> (p | b) |-> p -> (k | v) |-> b -> bPut k "";
+
+allSlotsStep : (StateMap | Tree (Tree Str)) => Tree (Tree Str);
+allSlotsStep := _ -> (s | b) |-> s -> fold_left b slotStep;
+
+slotsOf : StateMap* => Slot*;
+slotsOf := _ -> fold_left tip allSlotsStep -> boardList -> firsts;
+
+(* ---- 2. 認可の鎖の差 ---- *)
+
+seconds : (K | V)* => V*;
+rec seconds := _ -> (:)? -> {
+  Up(p | rest) |-> p -> (k | v) |-> (v | rest -> seconds) -> (:) ;
+  Down |-> <>
+};
+
+unionStep : (Tree () | Tree ()) => Tree ();
+unionStep := _ -> (c | acc) |-> acc -> addAll (c -> keys);
+
+inEvery? : (Tree ())* => Str => u'Str +| d'Str;
+inEvery? cs := _ -> k |-> cs -> throughAll (fn [ c |-> k -> has c? ])? -> answerWith k;
+
+authDiff : Ctx => StateMap* => Str*;
+authDiff cx := _ -> map (fn [ s |-> s -> seconds -> chainSet cx ]) -> chains |->
+  chains -> fold_left tip unionStep -> keys -> drop (inEvery chains?);
+
+(* ---- 2'. conflicted state subgraph(v2.1) ---- *)
+
+(* i から auth_events をたどって、食い違うイベント(cs)に着くか。memo には 1(着く)か 0 *)
+rec reach : Ctx => Tree () => Tree Int => Str => (Int | Tree Int)
+and reachAny : Ctx => Tree () => Tree Int => Str* => (Int | Tree Int);
+reach cx cs memo := _ -> i |-> memo -> at i? -> {
+  Up(b) |-> (b | memo) ;
+  Down |-> cs -> at i? -> {
+    Up |-> (1 | memo -> put i 1) ;
+    Down |-> (i -> authOfId cx) -> reachAny cx cs memo -> r |-> (r.1 | r.2 -> put i r.1)
+  }
+};
+reachAny cx cs memo := _ -> (:)? -> {
+  Up(a | rest) |-> a -> reach cx cs memo -> r |-> { (r.1 = 1)? -> r ; else -> rest -> reachAny cx cs r.2 } ;
+  Down |-> (0 | memo)
+};
+
+subStep : Ctx => Tree () => (Str | (Str* | Tree Int)) => (Str* | Tree Int);
+subStep cx cs := _ -> (i | acc) |-> i -> reach cx cs acc.2 -> r |-> {
+  (r.1 = 1)? -> ((i | acc.1) -> (:) | r.2) ;
+  else -> (acc.1 | r.2)
+};
+
+(* 食い違うイベントから auth_events をたどって、また食い違うイベントに着く道の上のもの(両端を含む) *)
+subgraph : Ctx => Str* => Str*;
+subgraph cx := _ -> cids |-> (cids -> setOf) -> cs |-> (cids -> chainSet cx -> addAll cids -> keys) -> cand |->
+  cand -> fold_left (<> | tip) (subStep cx cs) -> r |-> r.1;
+
+(* ---- 3. 力にかかわるイベント ---- *)
+
+(* power_levels、join_rules、ほかの人を出す・締め出す membership *)
+power? : Ev => u'Ev +| d'Ev;
+power? := _ -> e |-> {
+  (e.2 = "m.room.power_levels")? -> { (e.3 = "")? -> e -> inU ; else -> e -> inD } ;
+  (e.2 = "m.room.join_rules")? -> { (e.3 = "")? -> e -> inU ; else -> e -> inD } ;
+  (e.2 = "m.room.member")? -> {
+    (e.3 = e.4)? -> e -> inD ;
+    else -> e.7 -> membershipOf? -> { Up(m) |-> { (m = "leave")? -> e -> inU ; (m = "ban")? -> e -> inU ; else -> e -> inD } ; Down |-> e -> inD }
+  } ;
+  else -> e -> inD
+};
+
+powerId? : Ctx => Str => u'Str +| d'Str;
+powerId? cx := _ -> i |-> i -> ev cx? -> {
+  Up(e) |-> e -> power? -> { Up |-> i -> inU ; Down |-> i -> inD } ;
+  Down |-> i -> inD
+};
+
+(* そのイベント自身の auth_events から作る、認可の状態 *)
+authStateOf : Ctx => Ev => AuthState;
+authStateOf cx := _ -> e |-> e -> authIds cx -> keep (fn [ i |-> i -> ev cx? ]) -> map authEntry;
+
+(* 送り手の力(イベント自身の auth_events で量る) *)
+senderLevel : Ctx => Ev => Int;
+senderLevel cx := _ -> e |-> e -> authStateOf cx -> levelOf e.4;
+
+(* 力の順の鍵: 力の強い順、古い順、ID の順 *)
+powerKey : Ctx => Str => Key;
+powerKey cx := _ -> i |-> i -> ev cx? -> {
+  Up(e) |-> ((0 - (e -> senderLevel cx)) | e.5 | i) ;
+  Down |-> (0 | 0 | i)
+};
+
+(* 集合 inS の中にある、親(auth_events) *)
+parentsIn : Ctx => Tree () => Str => Str*;
+parentsIn cx inS := _ -> i |-> i -> authOfId cx -> keep (has inS?) -> unionWith <>;
+
+kidStep : Str => (Str | Tree Str*) => Tree Str*;
+kidStep c := _ -> (p | t) |-> (t -> at p? -> { Up(cs) |-> cs ; Down |-> <> }) -> cs |-> t -> put p ((c | cs) -> (:));
+
+(* 残っている親の数と、子の表 *)
+prepStep : Ctx => Tree () => (Str | (Tree Int | Tree Str*)) => (Tree Int | Tree Str*);
+prepStep cx inS := _ -> (i | acc) |-> (i -> parentsIn cx inS) -> ps |-> (acc.1 -> put i (ps -> length) | ps -> fold_left acc.2 (kidStep i));
+
+keyStep : Ctx => (Str | Tree Key) => Tree Key;
+keyStep cx := _ -> (i | t) |-> (i -> powerKey cx) -> k |-> t -> put i k;
+
+keyIn : Tree Key => Str => Key;
+keyIn keysT := _ -> i |-> keysT -> at i? -> { Up(k) |-> k ; Down |-> (0 | 0 | i) };
+
+pushStep : Tree Key => (Str | Heap) => Heap;
+pushStep keysT := _ -> (i | h) |-> (i -> keyIn keysT) -> k |-> h -> hpush k;
+
+noParents? : Tree Int => Str => u'Str +| d'Str;
+noParents? deg := _ -> i |-> deg -> at i? -> { Up(n) |-> { (n = 0)? -> i -> inU ; else -> i -> inD } ; Down |-> i -> inU };
+
+(* 子 c の親が 1 つ済んだ。残りが 0 なら山へ *)
+release : Tree Key => (Str | (Tree Int | Heap)) => (Tree Int | Heap);
+release keysT := _ -> (c | acc) |-> (acc.1 -> at c? -> { Up(n) |-> n - 1 ; Down |-> 0 }) -> n |-> {
+  (n = 0)? -> (c -> keyIn keysT) -> k |-> (acc.1 -> put c 0 | acc.2 -> hpush k) ;
+  else -> (acc.1 -> put c n | acc.2)
+};
+
+(* Kahn の並べ方。親から先に、選べるもののうち鍵のいちばん小さいもの *)
+kahn : Tree Key => Tree Str* => (Tree Int | Heap | Str*) => Str*;
+rec kahn keysT kids := _ -> s |-> s.2 -> hpop? -> {
+  Up(p) |-> p -> (k | h) |-> (kids -> at k.3? -> { Up(cs) |-> cs ; Down |-> <> }) -> cs |->
+    cs -> fold_left (s.1 | h) (release keysT) -> r |-> (r.1 | r.2 | (k.3 | s.3) -> (:)) -> kahn keysT kids ;
+  Down |-> s.3 -> reverse
+};
+
+(* 力の順に並べる *)
+powerOrder : Ctx => Str* => Str*;
+powerOrder cx := _ -> ids |-> (ids -> setOf) -> inS |->
+  (ids -> fold_left (tip | tip) (prepStep cx inS)) -> prep |->
+  (ids -> fold_left tip (keyStep cx)) -> keysT |->
+  (ids -> keep (noParents prep.1?) -> fold_left hempty (pushStep keysT)) -> h0 |->
+  (prep.1 | h0 | <>) -> kahn keysT prep.2;
+
+(* ---- 規則に照らす ---- *)
+
+(* 今の状態にあるものを、イベント自身の auth_events の上にかぶせる *)
+overlay : Ctx => Tree (Tree Str) => AuthState => Slot* => AuthState;
+rec overlay cx partial base := _ -> (:)? -> {
+  Up(k | rest) |-> partial -> bGet k -> {
+    Up(i) |-> i -> ev cx? -> {
+      Up(a) |-> rest -> overlay cx partial (base -> setSlot k a) ;
+      Down |-> rest -> overlay cx partial base
+    } ;
+    Down |-> rest -> overlay cx partial base
+  } ;
+  Down |-> base
+};
+
+(* 1 つずつ規則に照らす(iterative auth checks)。落ちたものは新しいほうから積む *)
+iterate : Ctx => Rule => (Tree (Tree Str) | (Str | Str)*) => Str* => (Tree (Tree Str) | (Str | Str)*);
+rec iterate cx rule acc := _ -> (:)? -> {
+  Up(i | rest) |-> i -> ev cx? -> {
+    Up(e) |-> (e -> authSlots -> overlay cx acc.1 (e -> authStateOf cx)) -> st |-> e -> rule st -> {
+      Up |-> rest -> iterate cx rule ((acc.1 -> bPut (e -> slot) i) | acc.2) ;
+      Down(r) |-> rest -> iterate cx rule (acc.1 | ((i | r) | acc.2) -> (:))
+    } ;
+    Down |-> rest -> iterate cx rule (acc.1 | ((i | "イベントが手もとにない") | acc.2) -> (:))
+  } ;
+  Down |-> acc
+};
+
+(* ---- 4. mainline ---- *)
+
+isPl? : Ctx => Str => u'Str +| d'Str;
+isPl? cx := _ -> a |-> a -> ev cx? -> {
+  Up(p) |-> { (p.2 = "m.room.power_levels")? -> a -> inU ; else -> a -> inD } ;
+  Down |-> a -> inD
+};
+
+(* そのイベントの auth_events にある power_levels *)
+plParent? : Ctx => Str => u'Str +| d'();
+plParent? cx := _ -> i |-> i -> authOfId cx -> find (isPl cx?)?;
+
+(* 解いた power_levels から、さかのぼれるだけ *)
+plChain : Ctx => Str => Str*;
+rec plChain cx := _ -> i |-> (i | i -> plParent cx? -> { Up(p) |-> p -> plChain cx ; Down |-> <> }) -> (:);
+
+posStep : ((Int | Str) | Tree Int) => Tree Int;
+posStep := _ -> (q | t) |-> q -> (n | i) |-> t -> put i n;
+
+(* 解いた power_levels からの mainline。古いほうから 1, 2, … *)
+mainlineOf : Ctx => (u'Str +| d'()) => Tree Int;
+mainlineOf cx := _ -> { Up(p) |-> p -> plChain cx -> reverse -> numbered -> fold_left tip posStep ; Down |-> tip };
+
+(* power_levels をさかのぼって、最初に出会う mainline の位置(古いほど小さい)。なければ 0(いちばん前) *)
+climb : Ctx => Tree Int => (u'Str +| d'()) => Int;
+rec climb cx ml := _ -> {
+  Up(i) |-> ml -> at i? -> { Up(n) |-> n ; Down |-> i -> plParent cx? -> climb cx ml } ;
+  Down |-> 0
+};
+
+(* イベント自身は数えず、その auth_events の power_levels からさかのぼる *)
+mainKey : Ctx => Tree Int => Str => Key;
+mainKey cx ml := _ -> i |-> i -> ev cx? -> {
+  Up(e) |-> ((i -> plParent cx? -> climb cx ml) | e.5 | i) ;
+  Down |-> (0 | 0 | i)
+};
+
+third : Key => Str;
+third := _ -> k |-> k.3;
+
+(* ---- まとめ ---- *)
+
+resolveIn : Algo => Ctx => Rule => StateMap* => Outcome;
+resolveIn algo cx rule := _ -> states |-> (states -> map boardOf) -> boards |->
+  (states -> slotsOf -> fold_left (<> | tip) (splitStep boards)) -> sp |-> (sp.1 | sp.2 -> keys) -> (clean | conflicted) |->
+  (algo -> { V21 |-> conflicted -> subgraph cx ; V2 |-> <> }) -> sub |->
+  (conflicted -> setOf -> addAll (states -> authDiff cx) -> addAll sub -> keys -> keep (known cx?)) -> full |->
+  (full -> setOf) -> fullS |->
+  (full -> keep (powerId cx?)) -> powers |->
+  (powers -> chainSet cx -> keys -> keep (has fullS?) -> setOf -> addAll powers) -> powerS |->
+  (algo -> { V21 |-> tip ; V2 |-> clean -> boardOf }) -> base |->
+  (powerS -> keys -> powerOrder cx -> iterate cx rule (base | <>)) -> afterPower |->
+  (afterPower.1 -> bGet powerSlot -> mainlineOf cx) -> ml |->
+  (full -> keep (lacks powerS?) -> map (mainKey cx ml) -> mergeSort tripleBefore -> map third -> iterate cx rule afterPower) -> done |->
+  ((clean -> fold_left done.1 boardStep -> boardList) | done.2 -> reverse);
+
+(* 手順を決めて解く *)
+resolveAs : Algo => Ev* => Rule => StateMap* => Outcome;
+resolveAs algo store := _ -> rule |-> (store -> ctxOf) -> cx |-> rule -> resolveIn algo cx;
+
+(* 部屋の版(create の room_version)で手順を選んで解く。12 から v2.1 *)
+resolve : Ev* => Rule => StateMap* => Outcome;
+resolve store := _ -> rule |-> (store -> ctxOf) -> cx |-> { (cx.3 > 11)? -> rule -> resolveIn (() -> Algo.V21) cx ; else -> rule -> resolveIn (() -> Algo.V2) cx };

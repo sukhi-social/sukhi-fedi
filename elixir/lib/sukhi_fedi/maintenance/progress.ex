@@ -26,7 +26,7 @@ defmodule SukhiFedi.Maintenance.Progress do
   import Ecto.Query
   require Logger
 
-  alias SukhiFedi.Repo
+  alias SukhiFedi.AccountRepo
   alias SukhiFedi.Schema.MaintenanceRun
 
   @flush_ms 1_000
@@ -45,7 +45,7 @@ defmodule SukhiFedi.Maintenance.Progress do
     prune(now)
 
     {:ok, row} =
-      Repo.insert(%MaintenanceRun{
+      AccountRepo.insert(%MaintenanceRun{
         name: name,
         mode: to_string(mode),
         state: "running",
@@ -128,7 +128,7 @@ defmodule SukhiFedi.Maintenance.Progress do
   @doc "Newest runs first."
   @spec recent(pos_integer()) :: [MaintenanceRun.t()]
   def recent(limit \\ 10) do
-    Repo.all(from(r in MaintenanceRun, order_by: [desc: r.started_at, desc: r.id], limit: ^limit))
+    AccountRepo.all(from(r in MaintenanceRun, order_by: [desc: r.started_at, desc: r.id], limit: ^limit))
   end
 
   # ── internals ───────────────────────────────────────────────────────────
@@ -139,7 +139,7 @@ defmodule SukhiFedi.Maintenance.Progress do
     cutoff = DateTime.add(now, -@keep_days * 86_400, :second)
 
     try do
-      Repo.delete_all(
+      AccountRepo.delete_all(
         from(r in MaintenanceRun, where: r.state != "running" and r.finished_at < ^cutoff)
       )
     rescue
@@ -176,7 +176,7 @@ defmodule SukhiFedi.Maintenance.Progress do
       )
 
     try do
-      {_, _} = Repo.update_all(from(r in MaintenanceRun, where: r.id == ^run.id), set: set)
+      {_, _} = AccountRepo.update_all(from(r in MaintenanceRun, where: r.id == ^run.id), set: set)
     rescue
       e -> Logger.warning("maintenance progress write failed: #{Exception.message(e)}")
     end

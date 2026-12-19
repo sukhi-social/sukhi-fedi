@@ -19,21 +19,29 @@ top — those win.
 | Var | Required | Default | Notes |
 |---|---|---|---|
 | **`DOMAIN`** | **yes** (prod) | `localhost:4000` (dev) | Public hostname, no scheme, no port. Stamped into ActivityPub IDs and HTTP-Sig `keyId`. **Changing this after users exist strands their fediverse identity** — set it right before the first signup. |
-| `INSTANCE_TITLE` | no | `sukhi-fedi` | Display name in `/api/v1/instance` and `/.well-known/nodeinfo/2.0`. |
-| `INSTANCE_LOGO_URL` | no | bundled `/favicon.png` (好) | Instance logo. `https://…` or a `/…` path on this domain (e.g. an `/uploads/…` file). Shown to other servers in `/api/v1,v2/instance` (`thumbnail`, `icon`), nodeinfo `metadata.iconUrl`, and by `/favicon.ico`, `/favicon.png`, `/apple-touch-icon.png`, `/icon-512.png`, which redirect to it. web-next uses it as the default `SITE_LOGO`. Set it on the gateway (and web-next); anything else is ignored. |
+| `INSTANCE_TITLE` | no | — | Deprecated; set `site_name` in the required `SUKHI_INSTANCE_CONFIG` file. The logo is `site_logo` in the same file (`https://…` or a `/…` path): other servers see it in `/api/v1,v2/instance` and nodeinfo `metadata.iconUrl`. |
+| `GOV_URL` | no | `https://gov.<DOMAIN>` | Where the admin screens (web-gov) live. Read by the gateway (`/admin` points each page at the same gov screen) and by web-next (設定 → 管理 links here; web-next derives its default from `PUBLIC_ORIGIN`'s host). Set it only when gov is not on the `gov.` subdomain. See [`JOIN.md`](JOIN.md#web-gov). |
+| `GITOPS_STATUS_PATH` | no | `/run/sukhi-gitops/status.json` | `sukhi-gitops-sync` が書く状態ファイル。読むだけ。無ければ何も出さない。新しい版が来ている・確かめる仕組みがうまくいっていないときは、gov の「きょうのこと」に一行出す(`/api/admin/today` の `update`)。 |
+
+| `OAUTH_INTROSPECTION_CLIENT_ID` | no | — | Gateway. With the secret below, `POST /oauth/introspect` (RFC 7662) answers this one client about access tokens, and `/.well-known/oauth-authorization-server` names it. For a server that takes sukhi's tokens without sharing its database (sukhi-matrix). Both unset → no such endpoint. It is served with the rest of `/oauth`, by the `mastodon_api` addon. |
+| `OAUTH_INTROSPECTION_CLIENT_SECRET` | with the ID | — | Gateway. At least 32 characters (`openssl rand -hex 32`). ID and secret may hold only `A-Z a-z 0-9 . _ ~ -`; only one of the two set, or a shorter secret, refuses to boot. |
 
 ## Distributed Erlang (gateway ↔ api)
 
 | Var | Required | Default | Notes |
 |---|---|---|---|
 | **`ERLANG_COOKIE`** / `RELEASE_COOKIE` | **yes** (prod) | `sukhi_fedi_dev_cookie` | Shared secret between `gateway` and `api`. **The default is a published string.** Anyone reachable on the EPMD port (4369) with the default cookie can execute arbitrary BEAM code (= RCE). Generate with `openssl rand -hex 32`. |
-| **`SECRET_KEY_BASE`** | **yes** (prod) | — | Cookie-signing key for the `/admin` web UI session. Must be stable across deploys — rotating invalidates every logged-in admin session and forces re-login. Generate with `openssl rand -hex 64`. Treat as secret. |
+| **`SECRET_KEY_BASE`** | **yes** (prod) | — | The gateway's signing secret: mail sign-in, two-step sign-in and the translation key are derived from it, and it signs the `/admin` session until `/admin` closes. Must be stable across deploys — rotating breaks those in flight. Generate with `openssl rand -hex 64`. Treat as secret. |
 | `RELEASE_DISTRIBUTION` | yes | — | Set to `name`. Wired into compose / Kamal already. |
 | `RELEASE_NODE` | yes | — | `gateway@elixir` on gateway, `api@api` on api. Wired into compose / Kamal already. |
 | `PLUGIN_NODES` | no | empty | Gateway only. Comma list of `<name>@<host>` Erlang nodes hosting plugin capabilities. Default `api@api`. |
 | `GATEWAY_NODE` | no | — | API node only. Pin a specific gateway to RPC into. Usually inferred — set this only for multi-gateway topologies. |
 
-## Database (gateway, delivery)
+## PostgreSQL (gateway, delivery)
+
+PostgreSQL holds the accounts and how they sign in, the audit trail, the outbox,
+Oban's `oban_jobs` (both nodes, one table) and the `raw_blobs` table. The rest of
+the business data is in hosigraph (below). Both nodes read the same variables.
 
 | Var | Required | Default | Notes |
 |---|---|---|---|
@@ -50,26 +58,20 @@ top — those win.
 | `ADMISSION_MAX_WAIT_BG_MS` | no | `120000` | The same limit for requests that send `x-sukhi-purpose: background` (polls, read-marker syncs — nobody watching): they queue behind every interactive request and are refused only past this. |
 | `ADMISSION_QUEUE_MAX` | no | `500` | Longest line. Past it, a plain 503 with no ticket. |
 
-## Store (gateway) — Datalevin instead of Postgres
+## Store (gateway) — hosigraph
 
-Off by default. `docs/DATALEVIN.md` says what works, what does not, and
-what to set on a small box.
+The business data is in hosigraph (over `dtlv` on the PATH); there is no other
+store. `docs/STORE.md` says what works, what does not, and what to set on
+a small box. A node that still sets `SUKHI_STORE` to anything but `datalevin`
+refuses to start.
 
 | Var | Required | Default | Notes |
 |---|---|---|---|
-| `SUKHI_STORE` | no | `postgres` | `datalevin` keeps the business data in Datalevin (`dtlv` on the PATH) and runs Oban on SQLite. The `DB_*` vars are then unused by the gateway. |
-| `SUKHI_QUEUE_DB` | no | `/var/lib/sukhi/queue.db` | datalevin mode: the SQLite file Oban lives in. |
-| `SUKHI_QUEUE_SYNCHRONOUS` | no | `full` | datalevin mode: SQLite `synchronous` (`full`, `normal`, `off`). |
-| `SUKHI_QUEUE_POOL_SIZE` | no | `5` | datalevin mode: SQLite pool. |
-| `SUKHI_GRAPH` | no | off | `1`/`true`: run the graph store (`<DATALEVIN_DIR>/graph`, its own `dtlv`) beside the main database and copy each admitted inbound activity into it. Best-effort; never changes what the inbox answers. docs/DATALEVIN_SCHEMA.md. |
-| `SUKHI_GRAPH_READ` | no | off | `1`/`true` (with `SUKHI_GRAPH`): the public (local), hashtag and list timelines pick their page from the graph; the notes themselves still come from the relational store. A short page, a forward cursor (`since_id`/`min_id`), `only_media`/`hide_sensitive`, or any graph failure falls back to the relational query. |
-| `SUKHI_GRAPH_SWEEP` | no | dry-run | `execute` lets the daily sweep delete remote objects; anything else only logs what it would delete. |
-| `SUKHI_GRAPH_TTL_FOLLOWED_DAYS` / `SUKHI_GRAPH_TTL_OTHER_DAYS` | no | `90` / `14` | How long a remote object stays after it was last received or touched (followed authors / everyone else). |
-| `SUKHI_GRAPH_SWEEP_LIMIT` | no | `2000` | Candidates examined per sweep run. |
-| `SUKHI_GRAPH_SIZE_BUDGET_MB` | no | unset | Over this size on disk, the sweep halves both TTLs for that run. |
-| `SUKHI_RAW_BACKEND` | no | `sqlite` | datalevin mode: where large originals (`raw`) go: `sqlite` (a table in the queue file) or `s3` (S3-compatible, same credentials as media). |
-| `SUKHI_RAW_INLINE_MAX` | no | `4096` | datalevin mode: bytes of `raw` kept on the entity itself; larger is stored as a pointer. |
-| `SUKHI_RAW_GRACE_S` | no | `86400` | datalevin mode: how old an unreferenced blob must be before GC may delete it. |
+| `SUKHI_INTAKE_FILE` | no | `/var/lib/sukhi/intake.json` | The marker the gateway writes when intake is closed/opened (JSON: state, since, reason, until, retry_after_s, settled_at, backup). For a static maintenance page to read while the gateway is down. A fresh start writes `open`. docs/OPS_DRAIN_BACKUP.ja.md §5. |
+| `SUKHI_BACKUP_DIR` | no | `/var/lib/sukhi/backups` | Where `Maintenance.Backup` puts `<UTC stamp>/` (the store's own copy of its event log; PostgreSQL is not in it). The newest 3 complete ones are kept. docs/OPS_DRAIN_BACKUP.ja.md §4. |
+| `SUKHI_RAW_BACKEND` | no | `postgres` | Where large originals (`raw`) go: `postgres` (the `raw_blobs` table of the queue database) or `s3` (S3-compatible, same credentials as media). |
+| `SUKHI_RAW_INLINE_MAX` | no | `4096` | Bytes of `raw` kept on the entity itself; larger is stored as a pointer. |
+| `SUKHI_RAW_GRACE_S` | no | `86400` | How old an unreferenced blob must be before GC may delete it. |
 | `SUKHI_RAW_BUCKET` | no | `S3_BUCKET` | `SUKHI_RAW_BACKEND=s3`: bucket for blobs (keys `raw/sha256/<xx>/<hex>`). |
 | `SUKHI_SUDACHI_URL` | no | — | Sudachi segmentation service (`POST /segment`). Unset: Japanese text is indexed unsegmented. |
 | `DATALEVIN_DIR` | no | `/var/lib/sukhi/datalevin` | Database directory. |
@@ -85,13 +87,13 @@ what to set on a small box.
 | `DATALEVIN_BATCH` | no | `500` | Rows per request when writing in bulk (max 5000). |
 | `DATALEVIN_TIMEOUT_MS` | no | `30000` | One request to `dtlv`. |
 
-## NATS (gateway, delivery, bun)
+## NATS (gateway, delivery)
 
 | Var | Required | Default | Notes |
 |---|---|---|---|
 | `NATS_HOST` | no | `127.0.0.1` | gateway/delivery only. Compose: `nats`. Kamal: `sukhi-fedi-nats`. |
 | `NATS_PORT` | no | `4222` | gateway/delivery only. |
-| `NATS_URL` | no | — | bun only. Full URL form, e.g. `nats://sukhi-fedi-nats:4222`. |
+| `NATS_ENABLED` | no | `true` | gateway only. `false`/`0`/`off`: no NATS connection, no `fedify.*` service, no WT telemetry subscription, and no startup NATS check. **Only for the single-BEAM `combined` release**, where delivery calls the fedify service in-process (the release sets `:sukhi_delivery, :fedify_service`) and a new post reaches the streaming feeds by a direct call. What stops: the WebTransport edge (it reads `stream.*` from NATS), and any gateway/delivery pair in separate BEAMs. With NATS on, `combined` still needs no NATS connection of its own for delivery. |
 | `METRICS_PORT` | no | `4001` | delivery only. Prometheus scrape port for delivery worker metrics. |
 
 ## Media storage — S3 / rustfs (gateway)
@@ -115,13 +117,33 @@ path takes its credentials, region and bucket from the same config.
 | Var | Default | Notes |
 |---|---|---|
 | `INVITE_REQUIRED` | `true` | `false` lets anyone register. A mailbox is still verified either way. |
-| `LEGAL_FLAVOR` | `sukhi` | Which `/terms` and `/privacy` set to serve: `sukhi` or `natadeco`. Both are baked into the release. |
+| `INSTANCE_CONTACT` | oldest local admin | A local username (with or without `@`) shown as the server's contact person: `contact_account` in `/api/v1/instance` and `contact.account` in `/api/v2/instance`, the way Mastodon's "contact username" works. Unset, or naming nobody here → the oldest local admin; no admin → `null`. |
+| `JOIN_APPLICATIONS` | `open` | `closed` stops new applications to join; a value other than `open` / `closed` stops the boot (`POST /api/v1/join` answers 403 `join_closed`; `GET /api/v1/join/info` says `open: false`; web-next shows a closed notice at `/join` and sends "get started" to the invite-code sign-up). Someone who already applied keeps the receipt, edit link and entry link, and sign-up with an invite code is untouched. See [`JOIN.md`](JOIN.md). |
+| `JOIN_GREETER` | — | The name shown on the "ask to join" form as the person who looks at applications (`くろ`). Unset → a plain "the person who looks after this place" in each language. See [`JOIN.md`](JOIN.md). |
+| `JOIN_CHECK_DAYS` | every day | Comma list of `mon,tue,wed,thu,fri,sat,sun`: the days it is fine to look at applications. The form and the receipt mail say "Thursday (in 3 days)" from this. |
+| `JOIN_UTC_OFFSET_HOURS` | `9` | Where the day line falls for `JOIN_CHECK_DAYS`. |
+| `LEGAL_FLAVOR` | — (required unless `legal.dir` is set) | Which bundled `/terms` and `/privacy` set to serve when `legal.dir` is unset: `sukhi` or `natadeco`. Any other value refuses to boot. Both are baked into the release. |
+| `SUKHI_INSTANCE_CONFIG` → `legal.dir` | — (bundled) | Absolute path of a directory holding **this instance's own** `terms.<lang>.md` and `privacy.<lang>.md` (`ja`, `ko`, `en`; the same languages for both). Read and rendered once at boot; changing them takes a restart. A missing directory, an empty/unreadable file, a document missing in a language or an unsupported language refuses to boot. Unset → the bundled set `LEGAL_FLAVOR` names is served; with neither set, the gateway refuses to boot. The bundled sets are not anyone else's policy. |
 | `PUBLIC_PREVIEW` | `off` | Server-rendered preview for logged-out visitors/crawlers: `off`, `meta` (OG / Twitter / JSON-LD head only) or `full` (plus a readable body). Public content only. |
 | `PUBLIC_PREVIEW_ROBOTS` | `noindex, nofollow` | The meta-robots string on preview pages. Set `index, follow` to be crawled. |
-| `SSR_URL` | — | When set (natadeco: `http://natadeco-ssr:3000`), pages that would get the empty SPA shell are forwarded to this SSR server. |
-| `STATIC_OVERRIDE_ONLY` | — | `true` = `STATIC_OVERRIDE=only` (kept for natadeco). See `docs/static-override.md`. |
+| `SUKHI_INSTANCE_CONFIG` | `/etc/sukhi/instance.json` | Required mounted non-secret JSON for site metadata, optional `unauthenticated_redirect`, addon switches, `frontends` (`relay`, `web-next`, `web-simple`, `web-board`, `web-room`) and ordered routes. If routes are empty, `/` shows the frontend setup instructions. `nodeinfo_monitor` and `matrix` are disabled unless `addons.<id>` is explicitly `true` (ENABLED_ADDONS=all is not enough). See `config/instance.json.example`. |
+| `WEB_UPSTREAMS` | — | Removed. Define frontend URLs in `SUKHI_INSTANCE_CONFIG`. |
+| `WEB_ROUTES` | — | Removed. Define route precedence and frontend selection in `SUKHI_INSTANCE_CONFIG`; first match wins. |
+| `STATIC_OVERRIDE_DIR` | `/app/priv/static-override` | Where `/static/emojis/…` is read from: the custom emoji the importer drops on the host. Everything else under `/static/` comes from the release. See `docs/static-override.ja.md`. |
 | `WT_TICKET_KEY` | — | Ed25519 seed (raw 32 bytes, base64) that signs WebTransport entry tickets. Unset → `/api/wt` answers 503. |
 | `WT_ENDPOINT` | `https://webtransport.f3liz.casa/wt` | The WebTransport edge a ticket is for. |
+
+## Translating posts (gateway)
+
+Off until `LIBRETRANSLATE_URL` is set. What this is for, and what it will not do: [`TRANSLATION.md`](TRANSLATION.md).
+
+| Var | Default | Notes |
+|---|---|---|
+| `LIBRETRANSLATE_URL` | — | The server's own translator: a [LibreTranslate](https://github.com/LibreTranslate/LibreTranslate) instance you run. The compose file has one ready (`docker compose --profile translate up -d`, image `sukhi-fedi-translate`, built from `translate/Dockerfile`); then set `LIBRETRANSLATE_URL=http://translate:5000`. Unset = no server translator (`translation.enabled` is `false`; people with their own DeepL key can still translate public posts). Keep it off the public internet — only the gateway should reach it. Our image loads only ja, en and ko (`LT_LOAD_ONLY`). |
+| `LIBRETRANSLATE_API_KEY` | — | Sent in the request body when the instance requires a key. Treat as secret. |
+| `TRANSLATE_MAX_FLIGHT` | `2` | How many translations run on that instance at once. More are told to come back in ten seconds. Provisional until a load test sets it. |
+
+A person's own DeepL key is **not** an env var: each person brings theirs in settings; it is sealed with keys derived from `SECRET_KEY_BASE` (so rotating that secret makes every stored DeepL key unreadable — people enter theirs again).
 
 ## Release / test plumbing
 
@@ -130,7 +152,8 @@ Not operator knobs; listed so the audit (`scripts/env_audit.jl`) stays quiet.
 | Var | Where | Notes |
 |---|---|---|
 | `RUNTIME_CONFIG_DIR`, `RELEASE_ROOT` | combined | Where `combined/config/runtime.exs` finds the three apps' runtime configs. `combined/Dockerfile` sets the first. |
-| `PGLITE` | dev/test | `1` points the DB config at the embedded PGlite (`make test-pglite`). |
+| `PGRUST_PORT` | dev/test | The port the pgrust server listens on: `15434` under `make dev`, `15433` under `make test-pgrust`. |
+| `PGRUST_DIR`, `PGRUST_CACHE` | dev/test | `PGRUST_DIR` uses a pgrust you installed (it holds `bin/postgres`); otherwise the script fetches one into `PGRUST_CACHE` (default `.pgrust/`). |
 | `S3_HOST`, `S3_PORT` | test | The mock S3 the test config talks to (`127.0.0.1:19000`). |
 
 ## Transactional mail (gateway)
@@ -161,33 +184,25 @@ endpoints, web push, moderation, etc.). See [`docs/ADDONS.md`](ADDONS.md).
 | `OJAK_SHADOW` | no | unset | `1` → verifiers also ask ojak-ex and log disagreements (their own answer is still used). See README, "Native signature library". |
 | `OJAK_LD_BACKEND` | no | `native` | `ojak` → RsaSignature2017 sign/verify through ojak-ex. |
 | `OJAK_NIF_BUILD` | no | unset | Build time only: `1` builds ojak-ex's native library with Rust instead of downloading the prebuilt one. |
+| `MATRIX_SARA_BIN` | no | `/opt/sukhi/bin/matrix-stateres` in the gateway and combined images; unset elsewhere | Only with the `matrix` addon. Path of the sara rules program (`sara/matrix/runtime`, built and tested in the image). Set → Matrix auth checks also ask it and log disagreements; polyjuice_util's answer is still used. Empty → off. See [`MATRIX_POLYJUICE_PLAN.ja.md`](MATRIX_POLYJUICE_PLAN.ja.md). |
 | `ENABLED_CAPABILITIES` | no | all | API node only. Restrict which capability modules under `api/lib/sukhi_api/capabilities/` are mounted. Use to run specialised API nodes (e.g. admin-only). |
 
-## Delivery queue backend (delivery)
+`nodeinfo_monitor` is intentionally different from the other addons: it is
+disabled unless `addons.nodeinfo_monitor` is explicitly `true` in
+`SUKHI_INSTANCE_CONFIG`. This keeps a normal SNS deployment from exposing or
+starting the watcher just because the generic addon default is `all`.
 
-Default is Postgres. `DELIVERY_QUEUE=sqlite` moves the `delivery` and
-`outbox_dispatch` queues to a single-node SQLite file (Oban Lite); every
-other queue and all business data stay in Postgres (`delivery` is also still
-drained from Postgres, because the gateway enqueues follow/quote/relay sends
-there). One node only: the file
-is not shared. The outbox → queue hop becomes at-least-once (the relay skips
-rows already queued; `delivery_receipts` absorbs any remaining duplicate).
+## Delivery queue (delivery)
 
-In a combined release the gateway also enqueues its `delivery` sends (follow
-Accepts, quotes, relays) into the SQLite queue (`:delivery_oban`), and its
-`DeliveryStatus` and discarded-job count read the SQLite file
-(`:extra_job_repos`). A separate gateway node cannot see the file, so it keeps
-using Postgres, which the delivery node still drains.
+The delivery node's Oban runs on the same PostgreSQL as the gateway's
+(`oban_jobs`), with queues of its own; each node runs only the queues its own
+config names, so a job one inserts for the other's queue is picked up there.
+The relay makes an outbox row's dispatch job and marks the row published in one
+transaction; `delivery_receipts` absorbs a send made twice. The relay polls the
+outbox every 2 seconds (there is no LISTEN/NOTIFY).
 
-
-| Var | Default | Meaning |
-|---|---|---|
-| `DELIVERY_QUEUE` | `postgres` | `postgres` or `sqlite`. Implied (all queues) by `SUKHI_STORE=datalevin` in the combined release |
-| `DELIVERY_QUEUE_DB` | `/var/lib/sukhi/delivery_queue.db` | SQLite file (directory must exist) |
-| `DELIVERY_QUEUE_SYNCHRONOUS` | `full` | `full` or `normal` (WAL; `normal` can lose the last commits on power loss) |
-| `DELIVERY_QUEUE_POOL_SIZE` | `5` | SQLite connection pool |
-| `DELIVERY_QUEUE_HANDOVER` | `1` | `0` で起動時の Postgres → SQLite 自動移管を止める (docs/DELIVERY_QUEUE_MIGRATION.md) |
-| `DELIVERY_QUEUE_RETENTION_SECONDS` | `2592000` | Pruner max age for finished jobs |
+The delivery node keeps most of its business data in the gateway's hosigraph store, so
+it runs inside the `combined` release (one BEAM, one writer).
 
 ## Tuning — Oban concurrency (gateway, delivery)
 
@@ -207,6 +222,7 @@ consistently >0 in `oban_jobs WHERE state='available'`.
 | `OBAN_PUBLISH_CONCURRENCY` | `5` | gateway — publish jobs |
 | `OBAN_PREVIEW_CONCURRENCY` | `3` | gateway — link-preview fetches |
 | `OBAN_BACKFILL_CONCURRENCY` | `2` | gateway — remote outbox backfill |
+| `OBAN_IMPORT_CONCURRENCY` | `10` | gateway — imported follows (account import) |
 
 ## Pull Federation (gateway, delivery)
 
@@ -335,4 +351,3 @@ For grep navigation if you're tracking a specific var:
 - gateway: `elixir/config/runtime.exs`, `elixir/lib/sukhi_fedi/config.ex`
 - delivery: `delivery/config/runtime.exs`, `delivery/lib/sukhi_delivery/config.ex`
 - api: `api/config/runtime.exs`, `api/lib/sukhi_api/config.ex`
-- bun: `bun/` (TS-side; uses `process.env.NATS_URL` etc.)

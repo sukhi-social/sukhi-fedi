@@ -82,7 +82,7 @@ defmodule SukhiFedi.Web.RateIdentity do
 
   defp resolve(:cookie, token), do: mature(SukhiFedi.Accounts.get_account_by_session_token(token))
 
-  defp mature(%{id: id, created_at: %DateTime{} = created_at}) when is_integer(id) do
+  defp mature(%{id: id, created_at: %DateTime{} = created_at}) when is_binary(id) do
     if DateTime.diff(DateTime.utc_now(), created_at) >= @mature_days * 86_400, do: {:ok, id}
   end
 
