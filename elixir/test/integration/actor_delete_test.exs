@@ -113,7 +113,9 @@ defmodule SukhiFedi.Integration.ActorDeleteTest do
       assert closed.deleted_at
       assert closed.summary == nil
       refute Repo.get(Note, note.id)
-      assert Repo.all(from(r in Reaction, where: r.note_id == ^note.id)) == []
+      # By the reader, not by the note: an erased note's id is no longer one the store knows,
+      # and a query that names it is refused.
+      assert Repo.all(from(r in Reaction, where: r.account_id == ^reader.id)) == []
     end
 
     test "leaves an actor its server still serves as it is" do
