@@ -28,6 +28,12 @@ defmodule SukhiFedi.Schema.MetricSample do
     field(:beam_processes, :integer)
     field(:beam_binary, :integer)
 
+    # The OS process's resident memory now and at its peak. Minus beam_total,
+    # this is what GHC and Racket in the same process (and allocator slack)
+    # take. NULL on older rows and where /proc is not there.
+    field(:process_rss, :integer)
+    field(:process_hwm, :integer)
+
     field(:disk_total, :integer)
     field(:disk_used_percent, :float)
 
