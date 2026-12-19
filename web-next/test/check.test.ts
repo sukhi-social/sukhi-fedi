@@ -77,7 +77,7 @@ test('加入: コードの確認のあとは /check へ。アカウントは /ch
   assert.equal(confirmed.headers.get('location'), '/check?intent=signup');
 
   const passed = await b('/check?intent=signup');
-  assert.equal(passed.headers.get('location'), '/');
+  assert.equal(passed.headers.get('location'), '/welcome');
 
   const again = await b('/check?intent=signup');
   assert.equal(again.headers.get('location'), '/signup');
@@ -148,7 +148,7 @@ test('加入: 最初の段は /check へ。コードの画面は、通った人�
     form({ step: 'confirm', username: 'shiro', email: 'a@b.c', invite_code: 'CODE', agree: '1', code: '123456' })
   );
   assert.equal(confirmed.headers.get('location'), '/check?intent=signup');
-  assert.equal((await b('/check?intent=signup')).headers.get('location'), '/');
+  assert.equal((await b('/check?intent=signup')).headers.get('location'), '/welcome');
 });
 
 // Chrome Android: service worker の navigation preload が、本物の要求の前に同じ GET /check を送る。

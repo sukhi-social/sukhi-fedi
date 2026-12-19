@@ -1023,7 +1023,8 @@ async function finishSignup(
     } catch {
       // そっとしておく。
     }
-    return redirect("/");
+    // はじめての人には歓迎の頁(アプリの入れかた)。垢を足した人は、そのままホームへ。
+    return redirect(adding ? "/" : "/welcome");
   } catch (e) {
     const msg = e instanceof GatewayError ? e.message : "";
     // 証明が古かったときだけ、コードの段から。
