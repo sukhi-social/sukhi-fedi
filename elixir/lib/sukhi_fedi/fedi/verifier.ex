@@ -101,10 +101,19 @@ defmodule SukhiFedi.Fedi.Verifier do
     end
   end
 
+  # The keys are compared, not their PEM text: line endings may differ.
   defp publishes?(document, key_id, pem) do
+    key = JWK.public_key_from_pem(pem)
+
     document["publicKey"]
     |> List.wrap()
-    |> Enum.any?(&match?(%{"id" => ^key_id, "publicKeyPem" => ^pem}, &1))
+    |> Enum.any?(fn
+      %{"id" => ^key_id, "publicKeyPem" => other} ->
+        match?({:ok, _}, key) and JWK.public_key_from_pem(other) == key
+
+      _ ->
+        false
+    end)
   end
 
   # The keyId document is either the actor (with a `publicKey` member,

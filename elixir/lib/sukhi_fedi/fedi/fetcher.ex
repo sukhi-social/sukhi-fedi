@@ -20,7 +20,7 @@ defmodule SukhiFedi.Fedi.Fetcher do
   alias SukhiFedi.Cache.Ets
   alias SukhiShared.UrlGuard
   alias SukhiFedi.Fedi.HttpFetch
-  alias SukhiShared.{HttpSignature, JWK}
+  alias SukhiShared.{HttpSignature, JWK, PeerCapabilities}
 
   @accept ~s(application/activity+json, application/ld+json; profile="https://www.w3.org/ns/activitystreams")
   @max_redirects 5
@@ -87,7 +87,7 @@ defmodule SukhiFedi.Fedi.Fetcher do
   end
 
   defp refresh(uri, sign_as) do
-    host = URI.parse(uri).host
+    host = PeerCapabilities.host_of(uri)
 
     case get_json(uri, nil, @max_redirects, host) do
       {:error, {:http_status, status}} when status in [401, 403] and not is_nil(sign_as) ->
@@ -163,7 +163,7 @@ defmodule SukhiFedi.Fedi.Fetcher do
   end
 
   defp follow(url, signer, redirects_left, only_host) do
-    if is_nil(only_host) or URI.parse(url).host == only_host,
+    if is_nil(only_host) or PeerCapabilities.host_of(url) == only_host,
       do: get_json(url, signer, redirects_left, only_host),
       else: {:error, :redirect_off_host}
   end

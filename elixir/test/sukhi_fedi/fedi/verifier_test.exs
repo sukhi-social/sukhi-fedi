@@ -140,5 +140,35 @@ defmodule SukhiFedi.Fedi.VerifierTest do
       assert {:ok, %{"ok" => true, "owner" => @victim}} =
                Verifier.verify(signed_with(key_id), key_fetch(doc))
     end
+
+    # The key is at its own URL, so the owner's document is compared with it.
+    defp listing(key_id, pem) do
+      doc = claim(key_id, @victim)
+      owners = put_in(doc["publicKey"]["publicKeyPem"], pem)
+
+      fn
+        ^key_id, _ -> {:ok, doc}
+        @victim, _ -> {:ok, owners}
+      end
+    end
+
+    test "the owner may write the same key with other line endings" do
+      key_id = @victim <> "/main-key"
+      pem = String.replace(FediGolden.public_key_pem(), "\n", "\r\n")
+
+      assert {:ok, %{"ok" => true}} =
+               Verifier.verify(signed_with(key_id), listing(key_id, pem))
+    end
+
+    test "the owner listing another key under that id does not count" do
+      key_id = @victim <> "/main-key"
+      {:RSAPrivateKey, _, n, e, _, _, _, _, _, _, _} = :public_key.generate_key({:rsa, 2048, 65_537})
+      entry = :public_key.pem_entry_encode(:SubjectPublicKeyInfo, {:RSAPublicKey, n, e})
+
+      for pem <- [:public_key.pem_encode([entry]), "not a key"] do
+        assert {:ok, %{"ok" => false}} =
+                 Verifier.verify(signed_with(key_id), listing(key_id, pem))
+      end
+    end
   end
 end
