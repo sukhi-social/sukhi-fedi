@@ -13,6 +13,10 @@ defmodule SukhiApi.Views.MastodonScheduledStatus do
   `params` echoes the author's create attrs (stored verbatim as string
   keys). `media_attachments` is left empty — the ids ride in `params`,
   and the composer needs no hydrated attachments to confirm a schedule.
+
+  `failed` is not Mastodon's: a short reason when the schedule could not be
+  published (`PublishWorker`), else nil. Mastodon clients pass it by; the web
+  client says the post did not go up rather than letting it vanish.
   """
 
   alias SukhiApi.Views.{Id, Timestamp}
@@ -33,7 +37,8 @@ defmodule SukhiApi.Views.MastodonScheduledStatus do
         spoiler_text: p["spoiler_text"],
         in_reply_to_id: p["in_reply_to_id"]
       },
-      media_attachments: []
+      media_attachments: [],
+      failed: Map.get(scheduled, :failed)
     }
   end
 

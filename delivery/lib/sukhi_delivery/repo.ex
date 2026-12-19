@@ -1,15 +1,16 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 defmodule SukhiDelivery.Repo do
+  @moduledoc """
+  The business data this node reads and writes: the gateway's hosigraph store,
+  joined through `SukhiDelivery.Store.Adapter`. Accounts, the outbox and the
+  job queues are not here; they are in PostgreSQL (`SukhiDelivery.QueueRepo`).
+  """
+
   use Ecto.Repo,
     otp_app: :sukhi_delivery,
     adapter: SukhiDelivery.Store.Adapter
 
-  # Oban picks its migrator from `repo.__adapter__()`, which is the dispatcher
-  # here and not `Ecto.Adapters.Postgres`; say which one this repo needs.
+  # The store is the gateway's: share its connection and rules instead of opening another.
   @impl true
-  def init(_type, config), do: {:ok, Keyword.put_new(config, :migrator, Oban.Migrations.Postgres)}
-
-  @doc "Does this node keep its business data in Datalevin (`SUKHI_STORE=datalevin`)?"
-  @spec datalevin?() :: boolean()
-  def datalevin?, do: __adapter__().kind() == :datalevin
+  def init(_type, config), do: {:ok, Keyword.put(config, :join, SukhiFedi.Repo)}
 end

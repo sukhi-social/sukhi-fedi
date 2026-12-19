@@ -20,7 +20,7 @@ defmodule SukhiFedi.SelfCleanup.Worker do
 
   alias SukhiFedi.Notes.Create
   alias SukhiFedi.{Repo, SelfCleanup}
-  alias SukhiFedi.Schema.Note
+  alias SukhiFedi.Views.Note
 
   @impl Oban.Worker
   def perform(%Oban.Job{

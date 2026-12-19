@@ -60,16 +60,31 @@ defmodule SukhiFedi.MixProject do
       # image. Pinned to a tag: ojak-ex is young and its API may change.
       {:ojak, github: "sukhi-social/ojak-ex", tag: "v0.1.3"},
 
-      # Database
+      # Matrix (the :matrix addon, off unless instance.json turns it on):
+      # canonical JSON, ed25519, content/reference hashes, redaction, ids, and
+      # the auth rules of room versions 1–12. hex has only 0.2.2 (2021, no room
+      # v12), so the repository is pinned. It brings `drops` (the author's
+      # fork, also pinned) for the client-API types. Apache-2.0.
+      # docs/MATRIX_POLYJUICE_PLAN.ja.md
+      {:polyjuice_util,
+       git: "https://gitlab.com/polyjuice/polyjuice_util.git",
+       ref: "2029730c33d876eb728a599ec5436492ca5b0300"},
+
+      # Postgres for the job queues (Oban); the business data is in hosigraph
       {:ecto_sql, "~> 3.11"},
       {:postgrex, "~> 0.18"},
 
+      # The business data: an Ecto adapter over hosigraph (docs/STORE.md). Needs
+      # libhosi at compile time (see the ecto_hosi README). The adapter lives in
+      # the hosigraph repository (ecto_hosi/), where it asks for the sibling
+      # hosigraph-ex, which a sparse checkout does not have; so `hosi` is named
+      # here, with override. `HOSI_PATH` points it at a hosigraph-ex checkout,
+      # `ECTO_HOSI_PATH` builds against a checkout of the adapter itself.
+      ecto_hosi_dep(),
+      hosi_dep(),
+
       # Job queue
       {:oban, "~> 2.18"},
-
-      # Where the job queues live when the business data is in Datalevin
-      # (SUKHI_STORE=datalevin): Oban's Lite engine on a SQLite file.
-      {:ecto_sqlite3, "~> 0.17"},
 
       # NATS client
       {:gnat, "~> 1.8"},
@@ -86,7 +101,7 @@ defmodule SukhiFedi.MixProject do
       {:hackney, "~> 4.9"},
       {:sweet_xml, "~> 0.7"},
 
-      # libvips (NIF) — remote media proxy の WebP / AVIF 変換レイヤー
+      # libvips (NIF) — remote media proxy の WebP 変換レイヤー
       # (Web.MediaTranscode)。precompiled の NIF + libvips が hex /
       # GitHub releases から落ちてくるので、alpine(musl) の build /
       # runtime に追加パッケージは要らない(libstdc++ は既にある)。
@@ -127,9 +142,51 @@ defmodule SukhiFedi.MixProject do
       # the release, so serving it at runtime can't fail.
       {:earmark, "~> 1.4"},
 
+      # Benchmarks (elixir/bench/), measured by CodSpeed in walltime mode.
+      # benchee_codspeed is not on Hex yet, so it comes from GitHub, pinned to
+      # a commit like `ojak` above. Dev only: it never reaches the release.
+      {:benchee, "~> 1.3", only: :dev, runtime: false},
+      {:benchee_codspeed,
+       github: "sukhi-social/benchee_codspeed",
+       ref: "a8d26f51667606b020fe6389c5047bb868ce8ed5",
+       only: :dev,
+       runtime: false},
       {:credo, "~> 1.7", only: [:dev, :test], runtime: false},
       {:bypass, "~> 2.1", only: :test},
       {:mox, "~> 1.0", only: :test}
     ]
   end
+
+  # ecto_hosi 0.3.4 (sukhi-social/hosigraph#103, #104: khana-rkt closes the read snapshot a
+  # write leaves behind, so the store file stops growing; `KHANA_CACHE_MB`; a faster EDN
+  # reader); hosigraph-ex is unchanged there, so both take its tag. The image builds libhosi
+  # and khana-rkt from the commit mix.lock pins.
+  @hosigraph "ecto-hosi-v0.3.4"
+
+  defp ecto_hosi_dep do
+    case System.get_env("ECTO_HOSI_PATH") do
+      nil ->
+        {:ecto_hosi, github: "sukhi-social/hosigraph", sparse: "ecto_hosi", tag: @hosigraph}
+
+      path ->
+        {:ecto_hosi, path: path, override: true}
+    end
+  end
+
+  # hosigraph-ex of the same release as ecto_hosi. The CI action `libhosi` builds
+  # libhosi from the commit mix.lock pins.
+  defp hosi_dep do
+    case System.get_env("HOSI_PATH") do
+      nil ->
+        {:hosi,
+         github: "sukhi-social/hosigraph",
+         sparse: "hosigraph-ex",
+         tag: @hosigraph,
+         override: true}
+
+      path ->
+        {:hosi, path: path, override: true}
+    end
+  end
+
 end

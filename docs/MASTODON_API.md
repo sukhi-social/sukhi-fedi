@@ -8,7 +8,8 @@ inside `api/` prints the live route table.
 
 ## Conventions and global deviations
 
-- **IDs.** Internally bigserial; rendered as decimal strings via
+- **IDs.** An account (a PostgreSQL row) has a UUIDv7; a store record has an
+  integer, rendered as a decimal string. Both go out through
   `SukhiApi.Views.Id.encode/1`. Wire-format compatible with Mastodon's
   string ids; lexical ordering is **not** chronological. Snowflake
   migration is deferred (see OPEN_QUESTIONS Q6).
@@ -30,8 +31,8 @@ inside `api/` prints the live route table.
 | ------ | ----------------------------------- | ----- |
 | POST   | `/api/v1/apps`                      | Returns `client_id` / `client_secret`. Scopes default to `read`. |
 | POST   | `/api/v1/apps/verify_credentials`   | Echoes the app row for the bearer's client. |
-| GET    | `/oauth/authorize`                  | HTML login → consent. |
-| POST   | `/oauth/authorize`                  | Issues an authorization code. |
+| GET    | `/api/v1/sukhi/oauth/authorize`     | sukhi's own, not Mastodon's. JSON: what the signed-in browser should be shown (`login` / `pick` / `consent` / `redirect`). The page at `/oauth/authorize` is the web front's, drawn from this. |
+| POST   | `/api/v1/sukhi/oauth/authorize`     | The person said yes: the redirect that carries the authorization code (JSON). |
 | POST   | `/oauth/token`                      | `authorization_code`, `password`, `client_credentials`, `refresh_token`. |
 | POST   | `/oauth/revoke`                     | RFC 7009; idempotent. |
 
@@ -68,6 +69,18 @@ note — the latter auto-fetches + mirrors via
 **not yet** wired into `create_status/2` — only standalone Poll
 read + vote endpoints are live (see Polls below).
 
+**Sukhi extension: `title`, `as_article` (writing an article).** A
+status with a `title` is a titled post (stored in `notes.title`, the same
+column an imported `Article` uses). `title` is trimmed, blank means none,
+and more than 120 characters is `422` (`details.title`) — the limit is on
+this write path only, never on what we import. `as_article` (boolean; the
+strings `"false"` / `"0"` read as false) picks the wire type: `true` sends
+an AP `Article` (with an excerpt in `summary`, because Mastodon shows an
+`Article` as title + `summary` + link and drops `content`), otherwise a
+`Note` with `name` and the title quoted at the head of the body. Without a
+`title`, `as_article` does nothing. The wire shape lives in
+`SukhiFedi.AP.Titled`. Read back, `Status.title` is the bare title.
+
 **Sukhi extension: `delivery`.** A Status the viewer wrote themself,
 within the last 2 days, carries `delivery`: `"delivering"` (still on its
 way out), `"delivered"` (nothing is waiting), or `"delayed"` (a send is
@@ -79,7 +92,7 @@ timeline: `stage` is `received` → `signing` → `queued` → `sending` →
 while `sending`. No server names and no exact counts are in the API, the
 web UI, or anything else the author sees (the admin pages are unchanged).
 The web client shows it in a small card at the bottom right (not inside the post), stepping through the stages one at a time, about 0.3 s apart (the percent jumps to the real value, and shows 100% before "done"; the card stays 10 s after "done"),
-so a fast delivery is still readable (`web/src/lib/deliveryPace.ts`).
+so a fast delivery is still readable.
 Read from `outbox` + `oban_jobs` by `SukhiFedi.DeliveryStatus`; Pull
 Federation posts count as delivered once logged.
 
@@ -116,6 +129,44 @@ Local-target follows land as `accepted` synchronously and skip the
 outbox; remote-target follows ride the `sns.outbox.follow.requested`
 path and flip to `accepted` when the remote's `Accept(Follow)`
 returns through the inbox.
+
+## Groups
+
+Joining a remote group (a Bonfire `Group` actor, say) is a membership, kept
+apart from a follow: a follower reads, a member may post. The paths are the
+ones Bonfire's draft groups API names, so a client written for it reaches
+sukhi the same way. `:id` is the group's account id, as for `follow`.
+
+| Method | Path | Scope |
+| ------ | ---- | ----- |
+| POST   | `/api/v1-bonfire/groups/:id/{join,leave}` | write:follows |
+
+Both answer with the `Relationship`, which carries `group: {member, role}`
+once a membership exists (absent for any other account).
+
+- **join** also follows the group — a member who can't see the group's posts
+  has little to be a member of — then sends `Join`. Until the group's
+  `Accept` comes back, `requested` is true and `group.member` is false; a
+  `Reject` deletes the membership. A local account is refused (422).
+- **leave** deletes the membership and sends `Leave`. The follow stays;
+  `unfollow` is the separate choice. Leaving a group you aren't in is a
+  200, as `unfollow` is.
+
+Remote actor ingest mirrors the actor type and a Group's declared `openness`,
+`capabilities.acceptsJoins`, and `postingRestrictedToMods`. `Account` renders
+them as `group`, `group_openness`, `group_accepts_joins`, and
+`group_posting_restricted_to_mods`.
+
+Posting into a joined group is a sukhi extension on `POST /api/v1/statuses`:
+pass `group_id` with the group's account id (an `audience` a client sends is
+ignored: the server decides it). The post must be public, the actor must be a Group when its type is known,
+accepted membership is required, and moderator-only posting is refused. The
+stored note's group renders on `Status` as `group` (a normal Account object).
+A post that someone else wrote counts as the group's only once that group's own
+`Announce` of it has arrived; a post's own `audience` claim is not believed.
+On the wire the scalar FEP-1b12 `audience` is present on both activity and
+object, with the group additionally in `cc`, and the group's inbox is a
+delivery recipient so Bonfire can relay the post back with `Announce`.
 
 ## Timelines
 
@@ -164,6 +215,57 @@ types in `WebPush.direct_types/0`) can be slowed and folded, per account:
   applies whatever the account chose.
 
 The rule lives in `SukhiFedi.Notifications` (`pace/2`, `scope/3`).
+
+### Translation
+
+`POST /api/v1/statuses/:id/translate` (scope `read:statuses`, body or query
+`lang=ja|ko|en`) answers Mastodon's `Translation`: `content` (sanitised HTML),
+`spoiler_text`, `detected_source_language`, `provider` (`LibreTranslate` or
+`DeepL`), and an empty `poll` and `media_attachments`. `GET /api/v2/instance`
+says `configuration.translation.enabled` — true when the server has its own
+translator. A translation is for the asker only: it is never stored on the
+post or federated. Design and limits: [`TRANSLATION.md`](TRANSLATION.md).
+
+- The post must be one the caller may read (`404` otherwise). A direct message
+  is `403 not_translatable`, to anyone.
+- The engine is the one the person chose in settings and never changes by
+  itself. `deepl` (their own key) is used for public and unlisted posts; a
+  followers-only post is sent to the server's own translator instead, and
+  `provider` says so.
+- `auto=true` (sukhi's own; JSON, form or query) says the page is asking by itself
+  because the person turned on quiet auto-translation. It is refused with `403`
+  `auto_off` unless the account has `translate_auto` on — checked first, before
+  anything about the post is read. An automatic request is also refused
+  (`403` `not_translatable`) for a post behind a content warning, counts against
+  its own hourly allowance (120), and never takes the server translator's last free
+  place, so a person's press always has one. Everything else is as for a press.
+- Refusals: `422` `unsupported_language`, `too_long` (over 3,000 characters),
+  `no_key`, `key_rejected`, `quota`; `503` `translation_disabled` (no server
+  translator) or `engine_unavailable`; `429` `busy` with `retry-after` — wait
+  that long and do not retry on your own.
+- `PATCH update_credentials` takes `translate_reads` and `translate_learns`
+  (comma lists of language codes, at most eight), `translate_engine`
+  (`libre` or `deepl`; blank = `libre`), `translate_auto` (boolean, default
+  `false`: turns quiet auto-translation on), `translate_deepl_key` (write-only; a
+  string that is not a DeepL key is a `422`) and `translate_deepl_key_clear`
+  (`true` removes the key and returns the engine to `libre`).
+  `verify_credentials` returns `translate_reads`, `translate_learns`,
+  `translate_engine` and `translate_auto` under `source`, plus `translate_deepl_key_hint` — the last
+  four characters of the key, the only part that ever comes back. Changing only
+  these sends no actor `Update` to peers.
+
+### Timeline look (sukhi's own)
+
+Two more private preferences ride `update_credentials` and come back under
+`source` in `verify_credentials`. Neither is sent to peers (no actor `Update`).
+
+- `home_filter` — the filter the home timeline starts with: a comma list of
+  `hide_boosts`, `hide_sensitive`, `only_media`. Unknown tokens are dropped,
+  the rest sorted; empty clears it. Returned as `""` when none. The gateway
+  does not apply it: a client reads it and sends the matching query flags to
+  `/api/v1/timelines/home` itself.
+- `boost_hide_name` — boolean. A boost row leaves out the booster's name.
+  Display only; clients honour it.
 
 ## Lists
 
@@ -214,6 +316,14 @@ parked in OPEN_QUESTIONS Q5.
 | GET    | `/api/v2/instance` | v2 (subset). |
 | GET    | `/.well-known/webfinger` | `acct:` and `?resource=` URI form both accepted. |
 | GET    | `/.well-known/nodeinfo` + `/nodeinfo/2.1` | Mastodon-flavoured. |
+
+Who runs the server is visible the Mastodon way. `contact_account` (v1) and
+`contact.account` (v2) hold the contact person (`INSTANCE_CONTACT`, else the
+oldest local admin), rendered as an ordinary Account. Every local admin's
+Account carries `roles: [{"id": "admin", "name": "Admin", "color": ""}, …]`
+in front of any badges an admin handed out; it is derived from the admin flag,
+never stored, and a remote account never wears it. Like Mastodon, nothing about
+roles is put in the ActivityPub actor.
 
 ## Gaps
 

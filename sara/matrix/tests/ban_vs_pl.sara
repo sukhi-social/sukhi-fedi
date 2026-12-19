@@ -1,0 +1,15 @@
+(* 出力: main = (<(("m.room.create" | "") | "CREATE"), (("m.room.join_rules" | "") | "IJR"), (("m.room.member" | "@alice") | "MA"), (("m.room.member" | "@bob") | "MB"), (("m.room.member" | "@charlie") | "IMC"), (("m.room.member" | "@zara") | "IMZ"), (("m.room.power_levels" | "") | "PA")> | <("PB" | "送り手が部屋にいない")>) *)
+(* SPDX-License-Identifier: AGPL-3.0-or-later *)
+(* bob が力を書きかえるのと、alice が bob を締め出すのが、別々の枝で起きた。
+   締め出しが先に効くので、bob の power_levels は落ちる(Synapse の test_ban_vs_pow) *)
+use matrix.event;
+use matrix.auth;
+use matrix.build;
+use matrix.stateres;
+
+pa := 8 -> power "PA" "@alice" <("@alice" | 100), ("@bob" | 50)> <"CREATE", "IMA", "IPOWER">;
+ma := 9 -> member "MA" "@alice" "@alice" "join" <"CREATE", "IMA", "PA", "IJR">;
+mb := 10 -> member "MB" "@alice" "@bob" "ban" <"CREATE", "IMA", "PA", "IMB">;
+pb := 11 -> power "PB" "@bob" <("@alice" | 100), ("@bob" | 50)> <"CREATE", "IMB", "PA">;
+
+main := <<pa, ma, mb> -> withEvents, <pb> -> withEvents> -> resolve (initialEvents ++ <pa, ma, mb, pb>) tryAuthorize;

@@ -7,7 +7,8 @@ import Ecto.Query, only: [from: 2]
 
 alias SukhiFedi.{Repo, Notes}
 alias SukhiFedi.Addons.NodeinfoMonitor
-alias SukhiFedi.Schema.{Account, Note}
+alias SukhiFedi.Schema.Account
+alias SukhiFedi.Views.Note
 
 case SukhiFedi.Accounts.by_local_username("watcher") do
   nil ->

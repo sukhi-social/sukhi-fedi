@@ -87,6 +87,8 @@ const status = (id, who, content, mins, extra = {}) => ({
   ...extra
 });
 
+const EMOJI_SVG = (c) => `data:image/svg+xml;utf8,${encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><text x='12' y='18' font-size='18' text-anchor='middle'>${c}</text></svg>`)}`;
+
 const S1 = status('1001', ME, '<p>ほうじ茶を、はじめて自分で焙じました。台所じゅうがいい匂いです。</p>', 35, {
   favourites_count: 4,
   reblogs_count: 1,
@@ -103,7 +105,11 @@ const S2 = status('1002', NABI, '<p>영도에서 커피. 바다가 보이는 자
 });
 
 const S3 = status('1003', HINA, '<p>みなさん、今日はあたたかいものに出会えましたか。</p>', 300, {
-  reblogs_count: 3
+  reblogs_count: 3,
+  poll: {
+    id: 'p1', expires_at: null, expired: false, multiple: false, votes_count: 5, voters_count: 5, voted: false, own_votes: [],
+    options: [{ title: 'お茶', votes_count: 3 }, { title: 'スープ', votes_count: 1 }, { title: 'ひなたぼっこ', votes_count: 1 }]
+  }
 });
 
 // 引用と、たたまれたもの(CW)。どちらも画面の形が変わるので、一枚ずつ。
@@ -123,6 +129,16 @@ const ARTICLE = status(
     'その場所に、名前と、説明と、はじめの一枚が要ります。</p><p>ここでは、それをデコと呼んでいます。</p>',
   60 * 26,
   { title: '板をつくるということ' }
+);
+
+// 自分の記事。題は本文に折りこまれていない(自分で書いたものは、題を別に持つ)。
+const ARTICLE_MINE = status(
+  '2002',
+  ME,
+  '<p>台所じゅうがいい匂いになった。茶葉を乾いた鍋に広げて、弱い火で、ゆっくり混ぜる。</p>' +
+    '<h2>火のこと</h2><p>強くすると、すぐ焦げる。弱いほうが、色が変わるのを待てる。</p>',
+  90,
+  { title: 'ほうじ茶を、はじめて自分で焙じた日' }
 );
 
 // 本文の字で、言語を付ける(Mastodon の status.language のかわり)。
@@ -151,7 +167,8 @@ export const NOTIFICATIONS = [
   { id: '9001', type: 'mention', created_at: ago(12), account: NABI, status: S2 },
   { id: '9002', type: 'favourite', created_at: ago(60), account: HINA, status: S1 },
   { id: '9003', type: 'follow', created_at: ago(200), account: NABI, status: null },
-  { id: '9004', type: 'reblog', created_at: ago(400), account: HINA, status: S1 }
+  { id: '9004', type: 'reblog', created_at: ago(400), account: HINA, status: S1 },
+  { id: '9005', type: 'follow_request', created_at: ago(20), account: HINA, status: null }
 ];
 
 const DM = (id, who, content, mins) =>
@@ -172,13 +189,34 @@ export const CONVERSATIONS = [
   }
 ];
 
+// gateway と同じ、新しい順。
 export const CONVERSATION_STATUSES = [
-  DM('3001', ME, '<p>こんばんは。あしたのこと、決めましょうか。</p>', 40),
-  DM('3002', NABI, '<p>내일 시간 괜찮으세요?</p>', 18)
+  DM('3002', NABI, '<p>@kuro 내일 시간 괜찮으세요?</p>', 18),
+  DM('3001', ME, '<p>@nabi こんばんは。あしたのこと、決めましょうか。</p>', 40)
 ];
 
 // クリップ(自分あて DM)。ピンは既存のリアクション機構を借りている。
 export const CLIP_CONVERSATIONS = [{ id: 'c0', unread: false, accounts: [], last_status: null }];
+
+// クリップの、はじめの四件(古い順)。api-server が覚えて、書く・ピン・探す・もっと読む を、行って帰って試せるようにする。
+// 頭の「@kuro」は、h-card の形のものと、むき出しの文字のものを一件ずつ ── どちらも外れるか、見るため。
+const AT_ME = '<span class="h-card"><a href="https://sukhi.f3liz.casa/@kuro" class="u-url mention">@<span>kuro</span></a></span>';
+const PICTURE = `data:image/svg+xml;utf8,${encodeURIComponent("<svg xmlns='http://www.w3.org/2000/svg' width='160' height='120' viewBox='0 0 160 120'><rect width='160' height='120' fill='#e8d9c4'/><circle cx='80' cy='64' r='34' fill='#b5651d'/><rect x='72' y='20' width='16' height='16' rx='4' fill='#7a4a1a'/></svg>")}`;
+
+export const clipStatus = (id, content, mins, extra = {}) => status(id, ME, content, mins, { visibility: 'direct', ...extra });
+export const CLIP_SEED = () => [
+  clipStatus('4001', `<p>${AT_ME} https://example.com/tea-roasting あとで読む</p>`, 60 * 24 * 3),
+  clipStatus('4002', '<p>@kuro ほうじ茶: 弱火で十分、色が変わるまで待つ</p>', 60 * 24 * 2, {
+    reactions: [{ name: '📌', count: 1, me: true }]
+  }),
+  clipStatus('4003', `<p>${AT_ME} 急須の写真</p>`, 60 * 24, {
+    media_attachments: [{ id: 'a1', type: 'image', url: PICTURE, preview_url: PICTURE, description: '湯気の立つ急須', filename: 'teapot.svg' }],
+    reactions: [{ name: '☺️', count: 1, me: true }]
+  }),
+  clipStatus('4004', `<p>${AT_ME}</p>`, 180, {
+    media_attachments: [{ id: 'a2', type: 'unknown', url: 'http://localhost/uploads/a2', preview_url: null, description: null, filename: 'recipe.pdf' }]
+  })
+];
 
 export const LISTS = [
   {
@@ -254,7 +292,7 @@ const TERMS_HTML =
 
 // ── 口ごとの返事 ──────────────────────────────────────────────────
 
-const statusById = (id) => [...HOME, ARTICLE].find((s) => s.id === id) ?? (id === '2001' ? ARTICLE : S1);
+const statusById = (id) => [...HOME, ARTICLE, ARTICLE_MINE].find((s) => s.id === id) ?? S1;
 
 // 押したあとの姿。数も、ひとつ動かす。
 const PRESS = {
@@ -280,21 +318,39 @@ const ROUTES = [
   ['/api/v1/accounts/verify_credentials', () => ({ ...ME, source: { note: 'お茶と、古い本。', fields: [] } })],
   ['/api/v1/accounts/migration', () => ({ aliases: ['https://old.example/users/kuro'], moved_to: null })],
   ['/api/v1/accounts/lookup', () => ME],
+  ['/api/v1/accounts/search', () => [NABI, HINA]],
+  [/^\/api\/v1\/accounts\/([^/]+)\/lists$/, () => [LISTS[0]]],
   ['/api/v1/accounts/relationships', () =>
     PEOPLE.map((p) => ({ id: p.id, following: p.id !== '1', followed_by: true, requested: false }))],
   [/^\/api\/v1\/accounts\/([^/]+)\/statuses$/, () => HOME.slice(0, 4)],
   [/^\/api\/v1\/accounts\/([^/]+)\/(followers|following)$/, () => PEOPLE],
   [/^\/api\/v1\/accounts\/([^/]+)$/, (m) => PEOPLE.find((p) => p.id === m[1]) ?? ME],
   ['/api/v1/announcements', () => ANNOUNCEMENTS],
-  ['/api/v1/custom_emojis', () => []],
+  [/^\/api\/v1\/announcements\/[^/]+\/dismiss$/, () => ({})],
+  ['/api/v1/feedback', () => ({ id: 'f1' })],
+  ['/api/v1/custom_emojis', () => [
+    { shortcode: 'tea', url: EMOJI_SVG('🍵'), static_url: EMOJI_SVG('🍵'), category: 'くらし', visible_in_picker: true },
+    { shortcode: 'cat', url: EMOJI_SVG('🐈'), static_url: EMOJI_SVG('🐈'), category: 'くらし', visible_in_picker: true },
+    { shortcode: 'star', url: EMOJI_SVG('⭐'), static_url: EMOJI_SVG('⭐'), category: null, visible_in_picker: true }
+  ]],
   ['/api/v1/follow_invites', () => [{ code: 'warm-code' }]],
   ['/api/v1/follow_requests', () => [NABI]],
-  ['/api/v1/blocks', () => []],
+  [/^\/api\/v1\/follow_requests\/[^/]+\/(authorize|reject)$/, () => ({ id: '1', following: false, followed_by: true, requested: false })],
+  [/^\/api\/v1\/notifications\/[^/]+\/dismiss$/, () => ({})],
+  ['/api/v1/blocks', () => [NABI]],
+  // ミュート・ブロックは、押した後の関係で返る(プロフィールの「…」が、その姿で組みなおされる)。
+  [/^\/api\/v1\/accounts\/([^/]+)\/(mute|unmute|block|unblock)$/, (m) => ({
+    id: m[1], following: false, followed_by: false, requested: false, muting: m[2] === 'mute', blocking: m[2] === 'block'
+  })],
   ['/api/v1/mutes', () => [HINA]],
   ['/api/v1/bookmarks', () => [S1, S3]],
   ['/api/v1/favourites', () => [S2]],
   ['/api/v1/conversations', () => CONVERSATIONS],
   [/^\/api\/v1\/conversations\/([^/]+)\/statuses$/, () => CONVERSATION_STATUSES],
+  [/^\/api\/v1\/polls\/([^/]+)\/votes$/, (m) => ({
+    id: m[1], expires_at: null, expired: false, multiple: false, votes_count: 6, voters_count: 6, voted: true, own_votes: [1],
+    options: [{ title: 'お茶', votes_count: 3 }, { title: 'スープ', votes_count: 2 }, { title: 'ひなたぼっこ', votes_count: 1 }]
+  })],
   ['/api/v1/lists', () => LISTS],
   // 全員を入れると、どの投稿にもリストの札が付いて「そういう画面」に
   // 見えてしまう。一人だけ入れて、札が付く人と付かない人を並べる。
@@ -322,11 +378,16 @@ const ROUTES = [
     domain: 'sukhi.f3liz.casa',
     title: 'sukhi.f3liz.casa',
     description: 'しずかな星。',
-    configuration: { vapid: { public_key: '' } },
+    // 鍵は Web Push の仕様書にある見本(本物ではない)。鳴らす種類は gateway が決める(WebPush.direct_types/0)。
+    configuration: {
+      vapid: { public_key: 'BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDzkrxZJjSgSnfckjBJuBkr3qBUYIHBQFLXYp5Nksh8U' },
+      direct_types: ['mention', 'follow_request'],
+      translation: { enabled: true }
+    },
     registrations: { enabled: true, approval_required: true }
   })],
   ['/api/map', () => MAP],
-  [/^\/api\/v1\/invite\/[^/]+$/, () => ({
+  [/^\/api\/v1\/invite\/[^/]+$/, (m) => /\/dead$/.test(m[0]) ? ({ valid: false, reason: 'invalid' }) : ({
     valid: true,
     issuer_handle: '@hinata@natadeco.com',
     issuer_display_name: 'ひなた'
@@ -340,6 +401,8 @@ const ROUTES = [
   })],
   ['/login/email/request', () => ({ ok: true })],
   ['/login/email', () => ({ ok: true })],
+  ['/login/passkey/options', () => ({ ref: 'r1', publicKey: { challenge: 'AAAA', rpId: 'localhost', userVerification: 'required', timeout: 60000 } })],
+  ['/login/passkey', () => ({ ok: true })],
   ['/login', () => ({ ok: true })],
   ['/signup/email/request', () => ({ ok: true })],
   ['/signup/email/confirm', () => ({ email_proof: 'mock-proof' })],

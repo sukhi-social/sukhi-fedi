@@ -5,7 +5,7 @@ defmodule SukhiFedi.Integration.NoteDraftsTest do
   (`:misskey_api` addon). One draft per account, scoped by `account_id`,
   never federated.
 
-      make test-pglite ARGS="test/integration/note_drafts_test.exs"
+      make test-pgrust ARGS="test/integration/note_drafts_test.exs"
   """
 
   use SukhiFedi.IntegrationCase, async: false
@@ -15,7 +15,8 @@ defmodule SukhiFedi.Integration.NoteDraftsTest do
   @moduletag :integration
 
   alias SukhiFedi.NoteDrafts
-  alias SukhiFedi.Schema.{Account, NoteDraft, OutboxEvent}
+  alias SukhiFedi.Schema.{Account, OutboxEvent}
+  alias SukhiFedi.Views.Draft, as: NoteDraft
 
   describe "upsert/2, get/1, delete/1" do
     test "saves, replaces in place, and reads back the owner's draft" do
@@ -62,12 +63,12 @@ defmodule SukhiFedi.Integration.NoteDraftsTest do
       assert :ok = NoteDrafts.delete(a)
 
       # A draft never rides the outbox — no Delete (or any event) is queued.
-      assert [] == Repo.all(from(e in OutboxEvent))
+      assert [] == SukhiFedi.AccountRepo.all(from(e in OutboxEvent))
     end
   end
 
   defp create_account!(username) do
     %Account{username: username, display_name: username, summary: ""}
-    |> Repo.insert!()
+    |> insert_account!()
   end
 end

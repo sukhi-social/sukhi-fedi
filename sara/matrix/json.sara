@@ -1,0 +1,68 @@
+(* SPDX-License-Identifier: AGPL-3.0-or-later *)
+(* matrix.json: JSON の値。stdio の runtime(runtime/pn_io.h)は、読んだ JSON をこの形にして main に渡し、
+   main の答えをこの形から JSON に書く。構成子の名前と順は runtime と約束なので、変えるときは両方を変える。
+   数は整数だけ(Matrix の canonical JSON は、room version 6 から整数だけ) *)
+use std.str;
+
+type Json := JNull +| JFalse +| JTrue +| JNum Int +| JStr Str +| JArr Json* +| JObj (Str | Json)*;
+
+(* ---- 読む ---- *)
+
+field? : Str => Json => u'Json +| d'();
+field? k := _ -> { JObj(ps) |-> ps -> lookup k? ; else |-> () -> inD };
+
+strOf? : Json => u'Str +| d'();
+strOf? := _ -> { JStr(s) |-> s -> inU ; else |-> () -> inD };
+
+str? : Str => Json => u'Str +| d'();
+str? k := _ -> field k? -> { Up(v) |-> v -> strOf? ; Down |-> () -> inD };
+
+strOr : Str => Str => Json => Str;
+strOr k dflt := _ -> str k? -> { Up(s) |-> s ; Down |-> dflt };
+
+(* 文字の数字を数に。数字でなければ d *)
+digitOf? : Char => u'Int +| d'();
+digitOf? := _ -> c |-> c -> digit? -> { Up |-> (c -> codePoint) - 48 -> inU ; Down |-> () -> inD };
+
+digitStep : (Int | Int) => Int;
+digitStep := _ -> (d | acc) |-> (acc * 10) + d;
+
+natOf? : Char* => u'Int +| d'();
+natOf? := _ -> cs |-> cs -> (:)? -> {
+  Up |-> cs -> throughAll (digitOf?)? -> { Up(ds) |-> ds -> fold_left 0 digitStep -> inU ; Down |-> () -> inD } ;
+  Down |-> () -> inD
+};
+
+(* "50" のような整数の文字列(room version 9 までの power_levels は、文字列でもよい) *)
+intText? : Str => u'Int +| d'();
+intText? := _ -> s |-> s -> dropPrefix "-"? -> {
+  Up(rest) |-> rest -> scalars -> natOf? -> { Up(n) |-> 0 - n -> inU ; Down |-> () -> inD } ;
+  Down |-> s -> scalars -> natOf?
+};
+
+intOf? : Json => u'Int +| d'();
+intOf? := _ -> { JNum(n) |-> n -> inU ; JStr(s) |-> s -> intText? ; else |-> () -> inD };
+
+intOr : Str => Int => Json => Int;
+intOr k dflt := _ -> field k? -> { Up(v) |-> v -> intOf? -> { Up(n) |-> n ; Down |-> dflt } ; Down |-> dflt };
+
+items : Json => Json*;
+items := _ -> { JArr(xs) |-> xs ; else |-> <> };
+
+strs : Json => Str*;
+strs := _ -> items -> keep (strOf?);
+
+intPair? : (Str | Json) => u'(Str | Int) +| d'();
+intPair? := _ -> p |-> p -> (k | v) |-> v -> intOf? -> { Up(n) |-> (k | n) -> inU ; Down |-> () -> inD };
+
+(* {"@a": 100, …} を (Str | Int)* に。整数でない値は落とす *)
+intMap : Json => (Str | Int)*;
+intMap := _ -> { JObj(ps) |-> ps -> keep (intPair?) ; else |-> <> };
+
+(* ---- 作る ---- *)
+
+jstr : Str => Json;
+jstr := _ -> s |-> s -> Json.JStr;
+
+jstrs : Str* => Json;
+jstrs := _ -> map jstr -> Json.JArr;

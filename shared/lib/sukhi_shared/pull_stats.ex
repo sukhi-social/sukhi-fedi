@@ -1,13 +1,13 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 defmodule SukhiShared.PullStats do
   @moduledoc """
-  Pull Federation metrics: counted in memory, written to Postgres in
+  Pull Federation metrics: counted in memory, written to PostgreSQL in
   batches. This is the one place the `pull_stats` / `pull_peer_stats`
   tables are written, from both nodes.
 
   `bump/2` is a handful of ETS operations, so it is safe on the hot path
   (one call per notification, per served page, per applied activity). The
-  flusher (`start_link/1`, one per node, given that node's `Repo`) folds
+  flusher (`start_link/1`, one per node, given a PostgreSQL repo) folds
   the counters into hourly rows every few seconds — pay once per batch,
   never one row update per event. Counters are the *only* thing lost if a
   node dies mid-interval; nothing else depends on them, so they stay out of
@@ -23,6 +23,7 @@ defmodule SukhiShared.PullStats do
     * `:host` — also count against this peer host
   """
 
+  alias SukhiShared.Schema.{PullPeerStat, PullStat}
   import Ecto.Query, only: [from: 2]
 
   use GenServer
@@ -107,9 +108,9 @@ defmodule SukhiShared.PullStats do
 
   defp do_flush(repo, now) do
     bucket =
-      now |> DateTime.to_naive() |> then(&%{&1 | minute: 0, second: 0, microsecond: {0, 0}})
+      now |> DateTime.to_naive() |> then(&%{&1 | minute: 0, second: 0, microsecond: {0, 6}})
 
-    at = DateTime.to_naive(now)
+    at = usec(now)
 
     kinds =
       for {{:kind, kind}, n, _} = row <- :ets.tab2list(@table), n != 0, do: {kind, row}
@@ -137,23 +138,26 @@ defmodule SukhiShared.PullStats do
     k + p
   end
 
+  # `insert_all` takes a `:naive_datetime_usec` field at that precision only.
+  defp usec(%DateTime{} = at), do: at |> DateTime.to_naive() |> NaiveDateTime.add(0, :microsecond)
+
   # Add to a bucket's row, creating it first. Three small statements rather
   # than one `ON CONFLICT … GREATEST`, so the same code runs on any store.
   defp add_stat(repo, bucket, kind, n, sum, max) do
     repo.insert_all(
-      "pull_stats",
-      [%{bucket: bucket, kind: kind, n: 0, sum_ms: 0, max_ms: 0}],
+      PullStat,
+      [%{id: new_id(), bucket: bucket, kind: kind, n: 0, sum_ms: 0, max_ms: 0}],
       on_conflict: :nothing,
       conflict_target: [:bucket, :kind]
     )
 
-    from(s in "pull_stats",
+    from(s in PullStat,
       where: s.bucket == type(^bucket, :naive_datetime) and s.kind == ^kind,
       update: [inc: [n: ^n, sum_ms: ^sum]]
     )
     |> repo.update_all([])
 
-    from(s in "pull_stats",
+    from(s in PullStat,
       where:
         s.bucket == type(^bucket, :naive_datetime) and s.kind == ^kind and s.max_ms < ^max,
       update: [set: [max_ms: ^max]]
@@ -163,13 +167,13 @@ defmodule SukhiShared.PullStats do
 
   defp add_peer_stat(repo, host, kind, n, at) do
     repo.insert_all(
-      "pull_peer_stats",
-      [%{host: host, kind: kind, n: 0, last_at: at}],
+      PullPeerStat,
+      [%{id: new_id(), host: host, kind: kind, n: 0, last_at: at}],
       on_conflict: :nothing,
       conflict_target: [:host, :kind]
     )
 
-    from(s in "pull_peer_stats",
+    from(s in PullPeerStat,
       where: s.host == ^host and s.kind == ^kind,
       update: [inc: [n: ^n], set: [last_at: type(^at, :naive_datetime)]]
     )
@@ -206,4 +210,7 @@ defmodule SukhiShared.PullStats do
   end
 
   def handle_info(_, state), do: {:noreply, state}
+
+  # `insert_all` does not make the UUIDv7 key the schema autogenerates on `insert`.
+  defp new_id, do: Ecto.UUID.generate(version: 7, precision: :monotonic)
 end

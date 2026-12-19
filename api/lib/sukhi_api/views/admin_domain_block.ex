@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 defmodule SukhiApi.Views.AdminDomainBlock do
   @moduledoc """
-  JSON shape for an `InstanceBlock` row surfaced through the admin API.
+  JSON shape for a blocked server (`SukhiFedi.Views.Server`) surfaced through the admin API.
   """
 
   alias SukhiApi.Views.{Id, Timestamp}
@@ -13,10 +13,10 @@ defmodule SukhiApi.Views.AdminDomainBlock do
     %{
       id: Id.encode(block.id),
       domain: Map.get(block, :domain),
-      severity: Map.get(block, :severity),
-      reason: Map.get(block, :reason),
-      created_by_id: Id.encode(Map.get(block, :created_by_id)),
-      created_at: Timestamp.iso8601(Map.get(block, :inserted_at))
+      severity: Map.get(block, :block_severity),
+      reason: Map.get(block, :block_reason),
+      created_by_id: Id.encode(Map.get(block, :decided_by_id)),
+      created_at: Timestamp.iso8601(Map.get(block, :registered_at))
     }
   end
 

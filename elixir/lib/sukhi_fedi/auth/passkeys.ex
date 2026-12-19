@@ -19,7 +19,8 @@ defmodule SukhiFedi.Auth.Passkeys do
 
   require Logger
 
-  alias SukhiFedi.Repo
+  alias SukhiFedi.Accounts
+  alias SukhiFedi.AccountRepo
   alias SukhiFedi.Schema.{Account, WebauthnChallenge, WebauthnCredential}
 
   @challenge_ttl_seconds 300
@@ -59,7 +60,7 @@ defmodule SukhiFedi.Auth.Passkeys do
       challenge: Base.url_encode64(challenge.bytes, padding: false),
       rp: %{id: rp_id(), name: domain()},
       user: %{
-        id: Base.url_encode64(Integer.to_string(account.id), padding: false),
+        id: Base.url_encode64(account.id, padding: false),
         name: account.username,
         displayName: account.display_name || account.username
       },
@@ -105,7 +106,7 @@ defmodule SukhiFedi.Auth.Passkeys do
       |> Ecto.Changeset.unique_constraint(:credential_id,
         name: :webauthn_credentials_credential_id_index
       )
-      |> Repo.insert()
+      |> AccountRepo.insert()
       |> case do
         {:ok, cred} -> {:ok, cred}
         {:error, %Ecto.Changeset{}} -> {:error, :already_registered}
@@ -156,7 +157,7 @@ defmodule SukhiFedi.Auth.Passkeys do
            wax_authenticate(credential_id, authenticator_data, signature, client_data_json, challenge, cred),
          :ok <- sign_count_ok(auth_data.sign_count, cred.sign_count) do
       touch(cred, auth_data.sign_count)
-      {:ok, Repo.get!(Account, cred.account_id)}
+      {:ok, Accounts.get!(cred.account_id)}
     end
   end
 
@@ -165,7 +166,7 @@ defmodule SukhiFedi.Auth.Passkeys do
   @spec list(Account.t()) :: [WebauthnCredential.t()]
   def list(%Account{id: account_id}) do
     from(c in WebauthnCredential, where: c.account_id == ^account_id, order_by: c.id)
-    |> Repo.all()
+    |> AccountRepo.all()
   end
 
   # Only the label moves. The key itself, its counter and its dates stay as
@@ -178,7 +179,7 @@ defmodule SukhiFedi.Auth.Passkeys do
         where: c.account_id == ^account_id and c.id == ^id,
         select: c
       )
-      |> Repo.update_all(set: [nickname: nickname(nickname)])
+      |> AccountRepo.update_all(set: [nickname: nickname(nickname)])
 
     case {n, rows} do
       {1, [cred]} -> {:ok, cred}
@@ -190,7 +191,7 @@ defmodule SukhiFedi.Auth.Passkeys do
   def delete(%Account{id: account_id}, id) do
     {n, _} =
       from(c in WebauthnCredential, where: c.account_id == ^account_id and c.id == ^id)
-      |> Repo.delete_all()
+      |> AccountRepo.delete_all()
 
     case n do
       1 -> :ok
@@ -209,7 +210,7 @@ defmodule SukhiFedi.Auth.Passkeys do
       |> DateTime.truncate(:second)
 
     {:ok, _} =
-      Repo.insert(%WebauthnChallenge{
+      AccountRepo.insert(%WebauthnChallenge{
         ref: ref,
         account_id: account_id,
         purpose: purpose,
@@ -226,11 +227,11 @@ defmodule SukhiFedi.Auth.Passkeys do
     now = DateTime.utc_now() |> DateTime.truncate(:second)
 
     # Opportunistic sweep — keeps the table at "ceremonies in flight".
-    _ = from(c in WebauthnChallenge, where: c.expires_at < ^now) |> Repo.delete_all()
+    _ = from(c in WebauthnChallenge, where: c.expires_at < ^now) |> AccountRepo.delete_all()
 
     {n, rows} =
       from(c in WebauthnChallenge, where: c.ref == ^ref and c.purpose == ^purpose, select: c)
-      |> Repo.delete_all()
+      |> AccountRepo.delete_all()
 
     case {n, rows} do
       {1, [row]} -> {:ok, row}
@@ -250,7 +251,7 @@ defmodule SukhiFedi.Auth.Passkeys do
   end
 
   defp find_credential(credential_id) when byte_size(credential_id) > 0 do
-    case Repo.get_by(WebauthnCredential, credential_id: credential_id) do
+    case AccountRepo.get_by(WebauthnCredential, credential_id: credential_id) do
       nil -> {:error, :unknown_credential}
       cred -> {:ok, cred}
     end
@@ -259,17 +260,20 @@ defmodule SukhiFedi.Auth.Passkeys do
   defp find_credential(_), do: {:error, :unknown_credential}
 
   # A discoverable credential reports the userHandle it was created
-  # with (our account id). When present it must point at the same
-  # account the credential row belongs to — a mismatch is someone
-  # splicing ceremonies together.
+  # with: our account id, or, for a passkey made before the ids were
+  # UUIDs, the account's old number (the authenticator keeps it). When
+  # present it must name the account the credential row belongs to — a
+  # mismatch is someone splicing ceremonies together.
   defp user_handle_ok(nil, _cred), do: :ok
   defp user_handle_ok("", _cred), do: :ok
 
   defp user_handle_ok(handle_b64, cred) do
-    expected = Integer.to_string(cred.account_id)
+    expected = cred.account_id
 
-    case Base.url_decode64(to_string(handle_b64), padding: false) do
-      {:ok, ^expected} -> :ok
+    with {:ok, handle} <- Base.url_decode64(to_string(handle_b64), padding: false),
+         ^expected <- SukhiFedi.Views.Ids.to_uuid(handle, :account) do
+      :ok
+    else
       _ -> {:error, :verification_failed}
     end
   end
@@ -321,7 +325,7 @@ defmodule SukhiFedi.Auth.Passkeys do
 
     {1, _} =
       from(c in WebauthnCredential, where: c.id == ^cred.id)
-      |> Repo.update_all(set: [sign_count: sign_count, last_used_at: now])
+      |> AccountRepo.update_all(set: [sign_count: sign_count, last_used_at: now])
   end
 
   defp nickname(nil), do: nil

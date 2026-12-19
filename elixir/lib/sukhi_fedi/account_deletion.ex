@@ -16,20 +16,28 @@ defmodule SukhiFedi.AccountDeletion do
 
   `finish_step/1` (driven by `AccountDeletion.Worker`) does the closing in
   small steps: first the account stops being usable (credentials, sessions,
-  tokens, profile gone, in one transaction), then its notes go in batches —
+  tokens, profile gone, in one transaction), then the rest of what it keeps
+  (bookmarks, mutes, drafts, …) is removed, then its notes go in batches —
   each through the same `Notes.Create.delete_note_for_cleanup/3` that
   self-cleanup uses, so every `Delete(Note)` federates — and last one
   actor `Delete`, enqueued with the "finished" mark in one transaction.
 
-  Follow rows are kept on purpose: the actor `Delete` is fanned out to
-  the followers' inboxes *after* this runs, and reads them.
+  Follow records are kept on purpose: the actor `Delete` is fanned out to
+  the followers' inboxes *after* this runs, and reads them. Once it is
+  queued for every inbox, the delivery node asks the store to erase what the
+  account made (`SukhiShared.Store.erase_account/1`); its name record stays
+  as a tombstone.
   """
+
+  import SukhiShared.Uuid, only: [is_uuid: 1]
 
   import Ecto.Query
 
-  alias SukhiFedi.{Mailer, Outbox, Repo}
+  alias SukhiFedi.Accounts
+  alias SukhiFedi.{AccountRepo, Mailer, Outbox, Repo}
   alias SukhiFedi.Notes.Create
-  alias SukhiFedi.Schema.{Account, AccountDeletion, Note}
+  alias SukhiFedi.Schema.{Account, AccountDeletion}
+  alias SukhiFedi.Views.Note
 
   @grace_seconds 86_400
   @batch 50
@@ -38,19 +46,21 @@ defmodule SukhiFedi.AccountDeletion do
   def grace_seconds, do: @grace_seconds
 
   @doc "The live request for this account, or `nil`."
-  @spec pending(Account.t() | integer()) :: AccountDeletion.t() | nil
+  @spec pending(Account.t() | Ecto.UUID.t()) :: AccountDeletion.t() | nil
   def pending(%Account{id: id}), do: pending(id)
 
-  def pending(account_id) when is_integer(account_id) do
-    Repo.one(from(d in live(), where: d.account_id == ^account_id, limit: 1))
+  def pending(account_id) when is_uuid(account_id) do
+    AccountRepo.one(from(d in live(), where: d.account_id == ^account_id, limit: 1))
   end
 
   @doc """
   Book the closing for one day from `now`. Asking again while one is
   booked returns the booking as it is (the clock is not pushed back).
+  `{:ok, nil}` when it was taken back before this call could read it:
+  there is no booking, and none is made again.
   """
   @spec request(Account.t(), DateTime.t()) ::
-          {:ok, AccountDeletion.t()} | {:error, :closed | :remote}
+          {:ok, AccountDeletion.t() | nil} | {:error, :closed | :remote}
   def request(account, now \\ now())
 
   def request(%Account{deleted_at: %DateTime{}}, _now), do: {:error, :closed}
@@ -68,13 +78,17 @@ defmodule SukhiFedi.AccountDeletion do
           scheduled_for: DateTime.add(now, @grace_seconds, :second)
         }
 
-        case Repo.insert(row, on_conflict: :nothing) do
-          {:ok, %AccountDeletion{id: nil}} ->
-            {:ok, pending(id)}
+        # The id is made here, so a lost race still comes back with one. What
+        # is stored says whose row it is; only the one that wrote it mails.
+        {:ok, mine} = AccountRepo.insert(row, on_conflict: :nothing)
 
-          {:ok, d} ->
-            mail_requested(account, d)
-            {:ok, d}
+        case pending(id) do
+          %AccountDeletion{id: stored_id} = stored when stored_id == mine.id ->
+            mail_requested(account, stored)
+            {:ok, stored}
+
+          stored ->
+            {:ok, stored}
         end
     end
   end
@@ -91,7 +105,7 @@ defmodule SukhiFedi.AccountDeletion do
 
       %AccountDeletion{} = d ->
         {1, _} =
-          Repo.update_all(from(x in AccountDeletion, where: x.id == ^d.id),
+          AccountRepo.update_all(from(x in AccountDeletion, where: x.id == ^d.id),
             set: [cancelled_at: now]
           )
 
@@ -102,7 +116,7 @@ defmodule SukhiFedi.AccountDeletion do
   @doc "Requests whose day is up (or that are already under way)."
   @spec due(DateTime.t()) :: [AccountDeletion.t()]
   def due(now \\ now()) do
-    Repo.all(
+    AccountRepo.all(
       from(d in live(),
         where: d.scheduled_for <= ^now or not is_nil(d.started_at),
         order_by: d.id
@@ -116,7 +130,7 @@ defmodule SukhiFedi.AccountDeletion do
   """
   @spec finish_step(AccountDeletion.t(), DateTime.t()) :: :more | :done | {:error, term()}
   def finish_step(%AccountDeletion{} = d, now \\ now()) do
-    d = Repo.get!(AccountDeletion, d.id)
+    d = AccountRepo.get!(AccountDeletion, d.id)
 
     cond do
       d.finished_at != nil or d.cancelled_at != nil -> :done
@@ -127,42 +141,59 @@ defmodule SukhiFedi.AccountDeletion do
 
   # ── steps ────────────────────────────────────────────────────────────────
 
-  # The account stops being usable *now*, in one transaction. The address is
-  # read first (the mail is sent to it afterwards) and then blanked.
+  # The account stops being usable *now*: the sign-in rows, the personal
+  # columns and the started mark are one transaction. The rows it keeps
+  # elsewhere are removed after it, and again before every later step, so a
+  # stop in between is made up. The address is read first (the mail is sent
+  # to it afterwards) and then blanked.
   defp start(%AccountDeletion{} = d, now) do
-    account = Repo.get!(Account, d.account_id)
+    account = Accounts.get!(d.account_id)
     email = if account.email_verified_at, do: account.email
 
-    Repo.transaction(fn ->
-      Repo.update_all(from(x in AccountDeletion, where: x.id == ^d.id), set: [started_at: now])
+    AccountRepo.transaction(fn ->
+      AccountRepo.update_all(from(x in AccountDeletion, where: x.id == ^d.id), set: [started_at: now])
       blank(account.id, now)
     end)
+
+    clear_kept_rows(account.id)
 
     if is_binary(email), do: mail_done(email, account.username)
     :more
   end
 
-  defp blank(account_id, now) do
-    for {schema, field} <- [
-          {SukhiFedi.Schema.Session, :account_id},
-          {SukhiFedi.Schema.OauthAccessToken, :account_id},
-          {SukhiFedi.Schema.OauthAuthorizationCode, :account_id},
-          {SukhiFedi.Schema.PushSubscription, :account_id},
-          {SukhiFedi.Schema.WebauthnCredential, :account_id},
-          {SukhiFedi.Schema.EmailCode, :account_id},
-          {SukhiFedi.Schema.PinnedNote, :account_id},
-          {SukhiFedi.Schema.Bookmark, :account_id},
-          {SukhiFedi.Schema.Mute, :account_id},
-          {SukhiFedi.Schema.Block, :account_id},
-          {SukhiFedi.Schema.NoteDraft, :account_id},
-          {SukhiFedi.Schema.ScheduledStatus, :account_id},
-          {SukhiFedi.Schema.Marker, :account_id},
-          {SukhiFedi.Schema.Notification, :account_id}
-        ] do
-      Repo.delete_all(from(r in schema, where: field(r, ^field) == ^account_id))
-    end
+  @sign_in_rows [
+    SukhiFedi.Schema.Session,
+    SukhiFedi.Schema.OauthAccessToken,
+    SukhiFedi.Schema.OauthAuthorizationCode,
+    SukhiFedi.Schema.WebauthnCredential,
+    SukhiFedi.Schema.EmailCode
+  ]
 
-    Repo.update_all(from(a in Account, where: a.id == ^account_id),
+  @kept_rows [
+    SukhiFedi.Views.PushSubscription,
+    SukhiFedi.Views.Pin,
+    SukhiFedi.Views.Bookmark,
+    SukhiFedi.Views.Mute,
+    SukhiFedi.Views.Block,
+    SukhiFedi.Views.UserDomainBlock,
+    SukhiFedi.Views.Draft,
+    SukhiFedi.Views.Scheduled,
+    SukhiFedi.Views.Marker,
+    SukhiFedi.Views.Notification
+  ]
+
+  defp clear_kept_rows(account_id), do: delete_rows(Repo, @kept_rows, account_id)
+
+  defp delete_rows(repo, schemas, account_id) do
+    for schema <- schemas do
+      repo.delete_all(from(r in schema, where: r.account_id == ^account_id))
+    end
+  end
+
+  defp blank(account_id, now) do
+    delete_rows(AccountRepo, @sign_in_rows, account_id)
+
+    AccountRepo.update_all(from(a in Account, where: a.id == ^account_id),
       set: [
         deleted_at: now,
         email: nil,
@@ -188,6 +219,8 @@ defmodule SukhiFedi.AccountDeletion do
   end
 
   defp next_notes_or_finish(%AccountDeletion{} = d, now) do
+    clear_kept_rows(d.account_id)
+
     ids =
       Repo.all(
         from(n in Note,
@@ -215,7 +248,7 @@ defmodule SukhiFedi.AccountDeletion do
   end
 
   defp finish(%AccountDeletion{} = d, now) do
-    account = Repo.get!(Account, d.account_id)
+    account = Accounts.get!(d.account_id)
 
     Ecto.Multi.new()
     |> Ecto.Multi.update_all(
@@ -230,7 +263,7 @@ defmodule SukhiFedi.AccountDeletion do
       fn _ -> account.id end,
       fn _ -> %{account_id: account.id, username: account.username} end
     )
-    |> Repo.transaction()
+    |> AccountRepo.transaction()
     |> case do
       {:ok, _} -> :done
       {:error, _, reason, _} -> {:error, reason}

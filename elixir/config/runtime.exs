@@ -1,6 +1,62 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 import Config
 
+instance_config = SukhiShared.InstanceConfig.load_or_default()
+
+nodeinfo_monitor_configured =
+  SukhiShared.InstanceConfig.addon_enabled?(instance_config, "nodeinfo_monitor")
+
+config :sukhi_fedi, :instance_config, instance_config
+
+config :sukhi_fedi,
+       :frontend_configured,
+       SukhiShared.InstanceConfig.frontend_configured?(instance_config)
+
+config :sukhi_fedi, :nodeinfo_monitor_configured, nodeinfo_monitor_configured
+
+# The :matrix addon (docs/MATRIX_POLYJUICE_PLAN.ja.md) runs only when
+# instance.json says `"addons": {"matrix": true}` — ENABLED_ADDONS=all is not enough.
+config :sukhi_fedi,
+       :matrix_configured,
+       SukhiShared.InstanceConfig.addon_enabled?(instance_config, "matrix")
+
+# The Matrix room rules written in sara (sara/matrix/runtime, built with cc.sh).
+# Set, the binary runs as a shadow of polyjuice_util's rules: asked the same
+# question, its disagreements logged, its answer not used (Matrix.Rules).
+# Only where the matrix addon is on: nothing else asks the rules.
+case {SukhiShared.InstanceConfig.addon_enabled?(instance_config, "matrix"),
+      System.get_env("MATRIX_SARA_BIN")} do
+  {true, bin} when is_binary(bin) and bin != "" ->
+    config :sukhi_fedi, :matrix_sara_bin, bin
+    config :sukhi_fedi, :shadow_backends, matrix_rules: SukhiFedi.Matrix.Rules.Sara
+
+  _ ->
+    :ok
+end
+
+# Who may introspect tokens (SukhiFedi.OAuth.Introspection): sukhi-matrix.
+# Both unset → no such endpoint.
+case {System.get_env("OAUTH_INTROSPECTION_CLIENT_ID", ""),
+      System.get_env("OAUTH_INTROSPECTION_CLIENT_SECRET", "")} do
+  {"", ""} ->
+    :ok
+
+  {id, secret} when id != "" and byte_size(secret) >= 32 ->
+    unless Enum.all?([id, secret], &Regex.match?(~r/\A[A-Za-z0-9._~-]+\z/, &1)) do
+      raise "OAUTH_INTROSPECTION_CLIENT_ID and _SECRET may hold only A-Z a-z 0-9 . _ ~ -"
+    end
+
+    config :sukhi_fedi, :introspection_client, {id, secret}
+
+  _ ->
+    raise "OAUTH_INTROSPECTION_CLIENT_ID and OAUTH_INTROSPECTION_CLIENT_SECRET " <>
+            "(32 characters or more) must be set together"
+end
+
+config :sukhi_fedi,
+       :unauthenticated_redirect,
+       SukhiShared.InstanceConfig.unauthenticated_redirect(instance_config)
+
 # Public-facing domain used in nodeinfo/webfinger/ActivityPub URLs.
 # In prod, fetch_env! crashes the release on a missing DOMAIN rather than
 # silently minting localhost:4000 URIs into outbound IDs and keyIds.
@@ -14,6 +70,25 @@ end
 # 404s (feature off); set it to expose the host-resource history/snapshot
 # to offline analysis. Generate with `openssl rand -hex 32`.
 config :sukhi_fedi, :metrics_token, System.get_env("METRICS_TOKEN")
+config :sukhi_fedi, :gitops_status_path, System.get_env("GITOPS_STATUS_PATH")
+
+# Where gov (web-gov, the admin screens) lives. Unset → `https://gov.<DOMAIN's
+# host>`. Every `/admin` page links to the same screen there
+# (`SukhiFedi.Web.Admin.Gov`, docs/GOV_PLAN.ja.md step 4).
+config :sukhi_fedi, :gov_url, System.get_env("GOV_URL")
+
+# Translating posts for the reader (docs/TRANSLATION.md). The server's own
+# translator is a LibreTranslate instance the operator runs — unset means there
+# is none (people with their own DeepL key can still translate). It is the
+# operator's address, never one a user or a remote server supplies.
+#   TRANSLATE_MAX_FLIGHT — how many translations that instance runs at once;
+#   more are told to come back in a few seconds. Provisional: set it from a load test.
+config :sukhi_fedi, :libretranslate_url, System.get_env("LIBRETRANSLATE_URL")
+config :sukhi_fedi, :libretranslate_api_key, System.get_env("LIBRETRANSLATE_API_KEY")
+
+config :sukhi_fedi,
+       :translate_max_flight,
+       String.to_integer(System.get_env("TRANSLATE_MAX_FLIGHT", "2"))
 
 # Whether signup needs an invite code.
 #   INVITE_REQUIRED=true  (default) — invite-only, as sukhi grew up.
@@ -26,32 +101,62 @@ config :sukhi_fedi,
        :invite_required,
        System.get_env("INVITE_REQUIRED", "true") != "false"
 
-# Which legal documents /terms and /privacy serve.
-#   LEGAL_FLAVOR=sukhi    (default) — the server's own wording in priv/legal/*.md
-#   LEGAL_FLAVOR=natadeco           — the board wording in priv/legal/natadeco/*.md
+# Whether new applications to join (docs/JOIN.md) are taken.
+#   JOIN_APPLICATIONS=open   (default)
+#   JOIN_APPLICATIONS=closed — no new application. Someone who already applied
+#     keeps the rest of the path (the receipt, the edit link, the entry link),
+#     and signing up with an invite code is not touched.
+# Anything else stops the boot: a misspelled "closed" must not leave it open.
+config :sukhi_fedi,
+       :join_open,
+       (case System.get_env("JOIN_APPLICATIONS", "open") |> String.trim() |> String.downcase() do
+          v when v in ["", "open"] -> true
+          "closed" -> false
+          v -> raise "JOIN_APPLICATIONS must be open or closed, got: #{inspect(v)}"
+        end)
+
+# Who the server shows as the person to reach (Mastodon's "contact account"
+# in /api/v1,v2/instance). Unset → the oldest local admin, so a server
+# whose admin never set this still shows a person rather than nobody.
+#   INSTANCE_CONTACT=kuro   — a local username, without the @
+config :sukhi_fedi, :instance_contact, System.get_env("INSTANCE_CONTACT")
+
+# Which bundled /terms and /privacy set to serve, when the instance config
+# names no legal.dir of its own. No default: an instance must name the set
+# (LEGAL_FLAVOR), or the gateway refuses to start.
+#   LEGAL_FLAVOR=sukhi     — the server's own wording in priv/legal/*.md
+#   LEGAL_FLAVOR=natadeco  — the board wording in priv/legal/natadeco/*.md
 # Both sets are baked into the release; this only chooses between them.
 legal_flavor =
-  case System.get_env("LEGAL_FLAVOR", "sukhi") do
+  case System.get_env("LEGAL_FLAVOR", "") do
+    "" -> nil
+    "sukhi" -> :sukhi
     "natadeco" -> :natadeco
-    _ -> :sukhi
+    other -> raise ArgumentError, "LEGAL_FLAVOR must be sukhi or natadeco, got #{inspect(other)}"
   end
 
-config :sukhi_fedi, :legal_flavor, legal_flavor
+if legal_flavor do
+  config :sukhi_fedi, :legal_flavor, legal_flavor
+end
 
 # WebTransport のエッジ（karutte, webtransport.f3liz.casa）。`WT_TICKET_KEY` は入場チケットを
 # 署名する Ed25519 の秘密鍵（生 32 バイト seed の base64）。公開鍵は karutte の `:ticket_pubkey`
 # に置く。未設定なら `/api/wt` は 503（発券しない）。
 config :sukhi_fedi, :wt_ticket_key, System.get_env("WT_TICKET_KEY")
-config :sukhi_fedi, :wt_endpoint, System.get_env("WT_ENDPOINT", "https://webtransport.f3liz.casa/wt")
+
+config :sukhi_fedi,
+       :wt_endpoint,
+       System.get_env("WT_ENDPOINT", "https://webtransport.f3liz.casa/wt")
 
 # Server-rendered HTML preview for logged-out visitors and crawlers
-# (SukhiFedi.Web.PublicPreviewController). The SPA is JS-only, so without
-# this a shared `/@alice` or note link unfurls as an empty shell.
-#   PUBLIC_PREVIEW=off  (default) — no preview; AP JSON / SPA shell as before.
+# (SukhiFedi.Web.PublicPreviewController): a shared `/@alice` or note link
+# unfurls with a title and a picture. The gateway holds no page of its own.
+#   PUBLIC_PREVIEW=off  (default) — no preview; AP JSON as before, the page
+#                                   is the web front's.
 #   PUBLIC_PREVIEW=meta           — only OG/Twitter-card + JSON-LD head meta.
 #   PUBLIC_PREVIEW=full           — meta + a readable static body.
 # Only public-visibility content is ever rendered. Off by default so a
-# quiet instance stays a shell to strangers until an operator opts in.
+# quiet instance shows strangers nothing until an operator opts in.
 public_preview =
   case System.get_env("PUBLIC_PREVIEW", "off") do
     "meta" -> :meta
@@ -185,6 +290,32 @@ cond do
       from: System.get_env("MAIL_FROM", "no-reply@localhost")
 end
 
+# ── Applications to join (docs/JOIN.md) ─────────────────────────────────
+# Who looks at applications, and on which weekdays that is fine. Until
+# the admin screen holds these, the environment does.
+#
+#   JOIN_GREETER      the name shown on the form ("くろ"); unset → a plain
+#                     "the person who runs this place" in each language.
+#   JOIN_CHECK_DAYS   comma list of mon,tue,wed,thu,fri,sat,sun; unset →
+#                     every day (so "tomorrow").
+#   JOIN_UTC_OFFSET_HOURS  where the day line falls; default 9 (Japan).
+join_days =
+  "JOIN_CHECK_DAYS"
+  |> System.get_env("")
+  |> String.split(",", trim: true)
+  |> Enum.map(&String.trim/1)
+  |> Enum.flat_map(fn d ->
+    case Enum.find_index(~w(mon tue wed thu fri sat sun), &(&1 == String.downcase(d))) do
+      nil -> []
+      i -> [i + 1]
+    end
+  end)
+
+config :sukhi_fedi, :join,
+  greeter: System.get_env("JOIN_GREETER"),
+  check_days: join_days,
+  utc_offset_hours: String.to_integer(System.get_env("JOIN_UTC_OFFSET_HOURS", "9"))
+
 # ── Web Push (VAPID / RFC 8292) ──────────────────────────────────────────
 # Off unless a keypair is configured — the same shape as SMTP being the
 # log transport until SMTP_HOST is set. Generate the pair once, out of
@@ -210,48 +341,40 @@ if vapid_public not in [nil, ""] do
       )
 end
 
-# The graph store beside the main database (docs/DATALEVIN_SCHEMA.md): a second
-# Datalevin, fed from the inbox. Off unless asked.
-if System.get_env("SUKHI_GRAPH") in ["1", "true"] do
-  config :sukhi_fedi, :graph, true
-end
+# The business data is in hosigraph (docs/STORE.md); everything about it is
+# read by SukhiFedi.Store.Config when the store starts. SUKHI_STORE used to
+# choose between Datalevin and PostgreSQL. Only Datalevin is left, so a node
+# still asking for the other one stops here, rather than starting on an empty
+# store and looking healthy.
+case System.get_env("SUKHI_STORE") do
+  value when value in [nil, "", "datalevin"] ->
+    :ok
 
-# Let the public and tag timelines pick their posts from the graph
-# (SukhiFedi.Graph.Timelines). Only meaningful with SUKHI_GRAPH.
-if System.get_env("SUKHI_GRAPH_READ") in ["1", "true"] do
-  config :sukhi_fedi, :graph_read, true
-end
-
-# Which database holds the business data (docs/DATALEVIN.md). Everything
-# else about it is read by SukhiFedi.Datalevin.Config when the store starts.
-if System.get_env("SUKHI_STORE", "postgres") == "datalevin" do
-  config :sukhi_fedi, :store, :datalevin
-
-  # Oban's jobs (SukhiFedi.Queue) live in a SQLite file next to it.
-  config :sukhi_fedi, SukhiFedi.QueueRepo,
-    database: System.get_env("SUKHI_QUEUE_DB", "/var/lib/sukhi/queue.db"),
-    journal_mode: :wal,
-    synchronous: String.to_atom(System.get_env("SUKHI_QUEUE_SYNCHRONOUS", "full")),
-    pool_size: String.to_integer(System.get_env("SUKHI_QUEUE_POOL_SIZE", "5"))
+  other ->
+    raise "SUKHI_STORE=#{other}: the PostgreSQL store is gone and only Datalevin is left. " <>
+            "Unset SUKHI_STORE. PostgreSQL (DB_*) holds accounts, the outbox and job queues."
 end
 
 if config_env() == :prod do
-  # Datalevin has no connection to configure (SukhiFedi.Datalevin.Config reads
-  # its own variables). Only this one block is Postgres's: everything after it
-  # (secret_key_base, plugin_nodes, NATS, the admission gate, the Oban queues)
-  # applies to either store.
-  unless System.get_env("SUKHI_STORE", "postgres") == "datalevin" do
-    config :sukhi_fedi, SukhiFedi.Repo,
-      database: System.get_env("DB_NAME", "sukhi_fedi"),
-      username: System.fetch_env!("DB_USER"),
-      password: System.fetch_env!("DB_PASS"),
-      hostname: System.get_env("DB_HOST", "localhost"),
-      pool_size: String.to_integer(System.get_env("DB_POOL_SIZE", "10")),
-      # DBConnection drops a checkout that has waited longer than
-      # queue_target for a whole queue_interval. Defaults 50 / 1000 ms.
-      queue_target: String.to_integer(System.get_env("DB_QUEUE_TARGET_MS", "50")),
-      queue_interval: String.to_integer(System.get_env("DB_QUEUE_INTERVAL_MS", "1000"))
-  end
+  # PostgreSQL holds the accounts and how they sign in (`AccountRepo`), the job
+  # queues (Oban's oban_jobs) and the raw blobs (`QueueRepo`). DB_* names it;
+  # the delivery node reads the same variables. Each repo has its own pool of
+  # DB_POOL_SIZE connections.
+  db = [
+    database: System.get_env("DB_NAME", "sukhi_fedi"),
+    username: System.fetch_env!("DB_USER"),
+    password: System.fetch_env!("DB_PASS"),
+    hostname: System.get_env("DB_HOST", "localhost"),
+    port: String.to_integer(System.get_env("DB_PORT", "5432")),
+    pool_size: String.to_integer(System.get_env("DB_POOL_SIZE", "10")),
+    # DBConnection drops a checkout that has waited longer than
+    # queue_target for a whole queue_interval. Defaults 50 / 1000 ms.
+    queue_target: String.to_integer(System.get_env("DB_QUEUE_TARGET_MS", "50")),
+    queue_interval: String.to_integer(System.get_env("DB_QUEUE_INTERVAL_MS", "1000"))
+  ]
+
+  config :sukhi_fedi, SukhiFedi.QueueRepo, db
+  config :sukhi_fedi, SukhiFedi.AccountRepo, db
 
   # Calls the api node may have running on this node at once
   # (SukhiFedi.RpcGate); the next is refused, not queued.
@@ -284,7 +407,10 @@ if config_env() == :prod do
 
   config :sukhi_fedi, :nats,
     host: System.get_env("NATS_HOST", "127.0.0.1"),
-    port: String.to_integer(System.get_env("NATS_PORT", "4222"))
+    port: String.to_integer(System.get_env("NATS_PORT", "4222")),
+    # NATS_ENABLED=false: run without NATS at all (single-BEAM `combined`
+    # release only). docs/ENV.md.
+    enabled: System.get_env("NATS_ENABLED", "true") not in ["0", "false", "off", "no"]
 
   # Cookie-signing key for the admin web UI session. Must be stable
   # across deploys — rotating invalidates every logged-in admin
@@ -295,10 +421,11 @@ if config_env() == :prod do
   # Comma-separated list of `<name>@<host>` atoms. Nodes not reachable at
   # request time are skipped; if none are reachable, `/api/v1/*` returns
   # 503. Example: `PLUGIN_NODES=api@api,api_admin@api-admin`.
-  config :sukhi_fedi, :plugin_nodes,
-    System.get_env("PLUGIN_NODES", "")
-    |> String.split(",", trim: true)
-    |> Enum.map(&String.to_atom/1)
+  config :sukhi_fedi,
+         :plugin_nodes,
+         System.get_env("PLUGIN_NODES", "")
+         |> String.split(",", trim: true)
+         |> Enum.map(&String.to_atom/1)
 
   # Oban monitor queue concurrency override. NodeInfo polling fans out
   # one job per monitored instance; on a 1 GB box 5 parallel Finch
@@ -317,9 +444,14 @@ if config_env() == :prod do
         String.to_integer(System.get_env("OBAN_INBOUND_ARCHIVE_CONCURRENCY", "10")),
       outbound_archive:
         String.to_integer(System.get_env("OBAN_OUTBOUND_ARCHIVE_CONCURRENCY", "10")),
+      suspension_hint:
+        String.to_integer(System.get_env("OBAN_SUSPENSION_HINT_CONCURRENCY", "2")),
       publish: String.to_integer(System.get_env("OBAN_PUBLISH_CONCURRENCY", "5")),
       preview: String.to_integer(System.get_env("OBAN_PREVIEW_CONCURRENCY", "3")),
-      backfill: String.to_integer(System.get_env("OBAN_BACKFILL_CONCURRENCY", "2"))
+      backfill: String.to_integer(System.get_env("OBAN_BACKFILL_CONCURRENCY", "2")),
+      import: String.to_integer(System.get_env("OBAN_IMPORT_CONCURRENCY", "10")),
+      # one at a time, always: Maintenance.HollowRemote
+      maintenance: 1
     ]
 end
 

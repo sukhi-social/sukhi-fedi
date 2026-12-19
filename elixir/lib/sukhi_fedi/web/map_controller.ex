@@ -5,7 +5,7 @@ defmodule SukhiFedi.Web.MapController do
 
   返すのは粗い数と現在時刻だけ:
 
-    * outbox 表の通し番号（最新の行 id）と、まだ渡していない行の数
+    * outbox 表の行の数（行は消さないので通し番号と同じ）と、まだ渡していない行の数
     * 待避線 ── 配達をあきらめた便の数（`SukhiFedi.Metrics.dlq_depth/0`）
     * この 1 日に生まれた note の数（ローカル / リモート別）
     * この 1 日に連合へ届けた便の数（delivery_receipts の delivered）
@@ -21,13 +21,15 @@ defmodule SukhiFedi.Web.MapController do
   こちらは「いま、どの線路を、どのくらい列車が走っているか」だけ。
   """
 
+  alias SukhiFedi.Schema.DeliveryReceipt
   import Ecto.Query
   import Plug.Conn
 
   alias SukhiFedi.MapPeers
   alias SukhiFedi.Metrics
-  alias SukhiFedi.Repo
-  alias SukhiFedi.Schema.{Note, OutboxEvent}
+  alias SukhiFedi.Outbox
+  alias SukhiFedi.{AccountRepo, Repo}
+  alias SukhiFedi.Views.Note
   @window_hours 24
 
   def show(conn, _opts) do
@@ -64,7 +66,7 @@ defmodule SukhiFedi.Web.MapController do
         %{}
       else
         from(n in Note,
-          where: n.created_at > ^since and n.domain in ^domains,
+          where: n.registered_at > ^since and n.domain in ^domains,
           group_by: n.domain,
           select: {n.domain, count(n.id)}
         )
@@ -75,18 +77,11 @@ defmodule SukhiFedi.Web.MapController do
     Enum.map(domains, fn d -> %{domain: d, notes_24h: Map.get(counts, d, 0)} end)
   end
 
-  # 連合線。`seq` は outbox 表の通し番号、`held` はまだ渡していない行
+  # 連合線。`seq` は outbox 表の行の数（行は消さないので通し番号と同じ）、`held` はまだ渡していない行
   # （ふだんは 0 ── Relay が NOTIFY で即つかむ）。数字が取れないときは
   # nil のまま返す＝ページ側はその線を「運転見合わせ」にする。
   defp outbox_state do
-    from(e in OutboxEvent,
-      select: {coalesce(max(e.id), 0), filter(count(e.id), e.status == "pending")}
-    )
-    |> Repo.one()
-    |> case do
-      {seq, held} -> %{seq: seq, held: held}
-      _ -> nil
-    end
+    %{seq: Outbox.count(), held: Outbox.pending_count()}
   rescue
     _ -> nil
   end
@@ -107,7 +102,7 @@ defmodule SukhiFedi.Web.MapController do
   defp recent_notes(since) do
     rows =
       from(n in Note,
-        where: n.created_at > ^since,
+        where: n.registered_at > ^since,
         group_by: is_nil(n.domain),
         select: {is_nil(n.domain), count(n.id)}
       )
@@ -117,15 +112,14 @@ defmodule SukhiFedi.Web.MapController do
     %{local: Map.get(rows, true, 0), remote: Map.get(rows, false, 0)}
   end
 
-  # delivery_receipts は delivery アプリの表だが DB は共有。schema を
-  # 持ち込まず schemaless で数だけ見る（列は naive timestamp なので合わせる）。
+  # delivery_receipts は PostgreSQL の表(列は naive timestamp なので合わせる)。
   defp recent_deliveries(since) do
     since_naive = DateTime.to_naive(since)
 
-    from(r in "delivery_receipts",
+    from(r in DeliveryReceipt,
       where: r.delivered_at > ^since_naive and r.status == "delivered",
       select: count(r.id)
     )
-    |> Repo.one()
+    |> AccountRepo.one()
   end
 end

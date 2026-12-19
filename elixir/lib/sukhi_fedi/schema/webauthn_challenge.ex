@@ -10,13 +10,16 @@ defmodule SukhiFedi.Schema.WebauthnChallenge do
   Rows are one-shot — consumed on use, swept by expiry.
   """
 
-  schema "webauthn_challenges" do
-    field :ref, :string
-    field :purpose, :string
-    field :challenge, :binary
-    field :expires_at, :utc_datetime
+  @primary_key {:id, Ecto.UUID, autogenerate: [version: 7, precision: :monotonic]}
+  @foreign_key_type Ecto.UUID
 
-    belongs_to :account, SukhiFedi.Schema.Account
+  schema "webauthn_challenges" do
+    field(:ref, :string)
+    field(:purpose, :string)
+    field(:challenge, :binary)
+    field(:expires_at, :utc_datetime)
+
+    belongs_to(:account, SukhiFedi.Schema.Account)
 
     timestamps(type: :utc_datetime, inserted_at: :created_at, updated_at: false)
   end

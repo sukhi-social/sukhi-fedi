@@ -20,7 +20,7 @@ defmodule SukhiFedi.PullFederation do
   def stream_base(host) do
     case Application.get_env(:sukhi_fedi, :pull_federation, []) |> Keyword.get(:stream_base) do
       fun when is_function(fun, 1) -> fun.(host)
-      _ -> with %{stream: url} <- SukhiShared.PeerCapabilities.endpoints(SukhiFedi.Repo, host), do: url
+      _ -> with %{stream: url} <- SukhiShared.PeerCapabilities.endpoints(SukhiFedi.AccountRepo, host), do: url
     end
   end
 end

@@ -13,7 +13,7 @@ defmodule SukhiApi.Views.MastodonMedia do
   def render(media) do
     %{
       id: Id.encode(media.id),
-      type: Map.get(media, :type) || "unknown",
+      type: Map.get(media, :kind) || "unknown",
       url: display_url(media),
       preview_url: display_url(media),
       remote_url: Map.get(media, :remote_url),

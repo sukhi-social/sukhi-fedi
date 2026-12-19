@@ -39,6 +39,28 @@ defmodule SukhiApi.Views.MastodonStatusTest do
     end
   end
 
+  describe "backfilled extension" do
+    test "always present: true only for a post fetched later from its author's past" do
+      assert MastodonStatus.render(Map.put(note("public"), :backfilled, true)).backfilled == true
+      assert MastodonStatus.render(note("public")).backfilled == false
+    end
+
+    test "a boost carries its own mark, apart from the boosted note's" do
+      boost = %{
+        __boost__: true,
+        id: 999,
+        boost_id: 7,
+        backfilled: true,
+        account: %{id: 5, username: "bob", display_name: "bob"},
+        note: note("public")
+      }
+
+      rendered = MastodonStatus.render(boost)
+      assert rendered.backfilled == true
+      assert rendered.reblog.backfilled == false
+    end
+  end
+
   describe "a redundant trailing \"RE:\" link is dropped once we show the quote card" do
     defp quoted do
       %{
@@ -164,9 +186,43 @@ defmodule SukhiApi.Views.MastodonStatusTest do
     end
 
     test "a remote note keeps its ap_id for both" do
-      out = MastodonStatus.render(Map.put(note("public"), :ap_id, "https://remote.test/notes/9"))
+      remote = Map.merge(note("public"), %{ap_id: "https://remote.test/notes/9", domain: "remote.test"})
+      out = MastodonStatus.render(remote)
       assert out.url == "https://remote.test/notes/9"
       assert out.uri == "https://remote.test/notes/9"
+    end
+  end
+
+  describe "a shell reads as a link to where the post lives" do
+    test "an emptied remote note shows its origin as the content" do
+      shell =
+        Map.merge(note("public"), %{
+          content: "",
+          ap_id: "https://remote.test/notes/9?a=1&b=\"x\"",
+          domain: "remote.test",
+          hollowed_at: ~U[2026-12-01 00:00:00Z]
+        })
+
+      href = "https://remote.test/notes/9?a=1&amp;b=&quot;x&quot;"
+
+      assert MastodonStatus.render(shell).content ==
+               ~s(<p><a href="#{href}" rel="nofollow noopener" target="_blank">#{href}</a></p>)
+    end
+
+    test "the scheme is read whatever its case" do
+      shell =
+        Map.merge(note("public"), %{
+          content: "",
+          ap_id: "HTTPS://remote.test/notes/9",
+          hollowed_at: ~U[2026-12-01 00:00:00Z]
+        })
+
+      assert MastodonStatus.render(shell).content =~ ~s(href="HTTPS://remote.test/notes/9")
+    end
+
+    test "a filled note renders its body as before" do
+      filled = Map.merge(note("public"), %{ap_id: "https://remote.test/notes/9", hollowed_at: nil})
+      assert MastodonStatus.render(filled).content == "<p>hi</p>"
     end
   end
 end

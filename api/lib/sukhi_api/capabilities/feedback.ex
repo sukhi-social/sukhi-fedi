@@ -7,14 +7,16 @@ defmodule SukhiApi.Capabilities.Feedback do
       when valid, only contributes the account id. Validation is the
       gateway changeset's, the rate limit is the gateway route's; this
       module just hands over the four known fields.
-    * `GET /api/v1/admin/feedback`, `POST /api/v1/admin/feedback/:id/handled`
-      — `admin:read` / `admin:write` plus `AdminAuth.require_admin/1`,
-      like `Capabilities.Admin`.
+    * `GET /api/admin/feedback`, `POST /api/admin/feedback/:id/handled`
+      — `admin:read` / `admin:write` plus `is_admin`, both checked by the
+      router (`SukhiApi.AdminAuth`), like `Capabilities.Admin`. The same
+      two under `/api/v1/admin/feedback` are the older paths, kept until
+      `/admin` closes (`docs/GOV_PLAN.ja.md` stage 5).
   """
 
   use SukhiApi.Capability
 
-  alias SukhiApi.{AdminAuth, GatewayRpc, OffsetPagination}
+  alias SukhiApi.{GatewayRpc, OffsetPagination}
   alias SukhiApi.Views.{Feedback, Id}
 
   @fields ~w(body screen lang version)
@@ -23,6 +25,9 @@ defmodule SukhiApi.Capabilities.Feedback do
   def routes do
     [
       {:post, "/api/v1/feedback", &create/1},
+      {:get, "/api/admin/feedback", &list/1, scope: "admin:read"},
+      {:post, "/api/admin/feedback/:id/handled", &handled/1, scope: "admin:write"},
+      # The older paths; the same handlers. Removed at GOV_PLAN stage 5.
       {:get, "/api/v1/admin/feedback", &list/1, scope: "admin:read"},
       {:post, "/api/v1/admin/feedback/:id/handled", &handled/1, scope: "admin:write"}
     ]
@@ -40,34 +45,28 @@ defmodule SukhiApi.Capabilities.Feedback do
   end
 
   def list(req) do
-    with {:ok, _admin} <- AdminAuth.require_admin(req) do
-      pagination = OffsetPagination.parse(req[:query])
-      handled = req[:query] |> parse_query() |> Map.get("handled") |> parse_bool()
+    pagination = OffsetPagination.parse(req[:query])
+    handled = req[:query] |> parse_query() |> Map.get("handled") |> parse_bool()
 
-      case GatewayRpc.run(SukhiFedi.Feedback, :list, [pagination, handled]) do
-        {:ok, {items, total}} ->
-          ok(200, %{
-            items: Feedback.render_list(items),
-            pagination: OffsetPagination.meta(pagination, total)
-          })
+    case GatewayRpc.run(SukhiFedi.Feedback, :list, [pagination, handled]) do
+      {:ok, {items, total}} ->
+        ok(200, %{
+          items: Feedback.render_list(items),
+          pagination: OffsetPagination.meta(pagination, total)
+        })
 
-        {:unavailable, why} ->
-          ok(503, GatewayRpc.unavailable_body(why))
-      end
-    else
-      {:error, :forbidden} -> ok(403, %{error: "admin_required"})
+      {:unavailable, why} ->
+        ok(503, GatewayRpc.unavailable_body(why))
     end
   end
 
   def handled(req) do
-    with {:ok, admin} <- AdminAuth.require_admin(req) do
-      case GatewayRpc.run(SukhiFedi.Feedback, :mark_handled, [req[:path_params]["id"], admin.id]) do
-        {:ok, item} -> ok(200, Feedback.render(item))
-        {:error, :not_found} -> ok(404, %{error: "feedback_not_found"})
-        {:unavailable, why} -> ok(503, GatewayRpc.unavailable_body(why))
-      end
-    else
-      {:error, :forbidden} -> ok(403, %{error: "admin_required"})
+    admin = req.assigns.current_account
+
+    case GatewayRpc.run(SukhiFedi.Feedback, :mark_handled, [req[:path_params]["id"], admin.id]) do
+      {:ok, item} -> ok(200, Feedback.render(item))
+      {:error, :not_found} -> ok(404, %{error: "feedback_not_found"})
+      {:unavailable, why} -> ok(503, GatewayRpc.unavailable_body(why))
     end
   end
 
@@ -75,7 +74,7 @@ defmodule SukhiApi.Capabilities.Feedback do
 
   # The router already verified whatever credential came; no account on
   # assigns means anonymous.
-  defp viewer_id(%{assigns: %{current_account: %{id: id}}}) when is_integer(id), do: id
+  defp viewer_id(%{assigns: %{current_account: %{id: id}}}) when is_binary(id), do: id
   defp viewer_id(_req), do: nil
 
   defp cs_errors(%{errors: errors}),

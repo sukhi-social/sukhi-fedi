@@ -13,9 +13,10 @@ defmodule SukhiFedi.AP.Instructions.Relayed do
       no fetch. Only fedify-family peers attach one today, so this is
       the fast path, not the common one.
     * **Otherwise** we take the object's `id` and fetch it from its own
-      origin (`Federation.NoteFetcher.fetch_and_mirror/1`, a signed
-      GET); the mirrored row is whatever that origin serves. Same shape
-      as `Instructions.Boosts.materialize_boost/1`, and the same price —
+      origin (`Federation.NoteFetcher.fetch_and_mirror/2`, a signed
+      GET); the mirrored row is whatever that origin serves, and only
+      when the origin itself serves it as public. Same shape
+      as a forwarded boost (`Instructions.Boosts.materialize_boost/3`), and the same price —
       one GET per relayed activity. That is what not trusting the relay
       costs.
 
@@ -24,6 +25,9 @@ defmodule SukhiFedi.AP.Instructions.Relayed do
 
   Only public `Create` and `Announce` are ingested, and only from a host
   we hold an accepted subscription with (`Relays.accepted_host?/1`).
+  "Public" is the note's own audience, never the wrapper's: a `Create`
+  whose activity says Public around a followers-only note stops at the
+  audience, and a fetched note must come back public from its origin.
   Relayed `Update` and `Delete` are dropped: an edit can be re-fetched on
   its own, but a deletion cannot be verified by fetching — a 404 is also
   what a briefly broken origin returns — so honouring one on a relay's
@@ -38,7 +42,7 @@ defmodule SukhiFedi.AP.Instructions.Relayed do
   alias SukhiFedi.AP.Instructions.{Extract, Mirror, Resolve}
   alias SukhiFedi.Federation.NoteFetcher
   alias SukhiFedi.Relays
-  alias SukhiFedi.Schema.Note
+  alias SukhiFedi.Views.Note
 
   @typedoc """
   Which gate the activity stopped at. `:mirrored` — refetched from the
@@ -60,7 +64,7 @@ defmodule SukhiFedi.AP.Instructions.Relayed do
   FEP-8b32 verdict, both as computed by the inbox controller — the two
   things about a forwarded activity we have actually authenticated.
 
-  Returns the gate it stopped at (the shape `Boosts.materialize_boost/1`
+  Returns the gate it stopped at (the shape `Boosts.materialize_boost/3`
   uses) so a caller — or a test — can see *why* nothing was mirrored,
   and which of the two paths mirrored it.
   """
@@ -79,14 +83,12 @@ defmodule SukhiFedi.AP.Instructions.Relayed do
 
   # ── Private ──────────────────────────────────────────────────────────────
 
-  # Mastodon-style relays forward the author's own `Create` verbatim;
-  # the audience may sit on the activity, the object, or both. Servers
-  # differ on where they write it, so either saying "public" is enough.
+  # Mastodon-style relays forward the author's own `Create` verbatim.
   defp ingest(%{"type" => "Create", "object" => object} = activity, author_signed?) do
     uri = Extract.extract_object_id(object)
 
     cond do
-      not (public?(object) or public?(activity)) -> :not_public
+      not claims_public?(activity, object) -> :not_public
       author_signed? -> mirror_signed_body(activity, uri)
       true -> fetch_from_origin(uri)
     end
@@ -109,8 +111,11 @@ defmodule SukhiFedi.AP.Instructions.Relayed do
   defp fetch_from_origin(uri) do
     case origin_gate(uri) do
       :open ->
-        case NoteFetcher.fetch_and_mirror(uri) do
+        case NoteFetcher.fetch_and_mirror(uri, visibility: ["public"]) do
           {:ok, %Note{}} -> :mirrored
+          # The origin serves it (or we hold it) as anything but public:
+          # the relay said otherwise, and the relay is not the author.
+          {:error, :not_visible} -> :not_public
           # A relay firehose always carries some unreachable or already
           # deleted origins. A miss is ordinary, not an error.
           {:error, _reason} -> :unresolved
@@ -171,6 +176,17 @@ defmodule SukhiFedi.AP.Instructions.Relayed do
   end
 
   defp origin_gate(_uri), do: :unresolved
+
+  # The note's own audience is the one that counts — it is what gets
+  # stored — so a note that carries an audience must say "public" itself,
+  # whatever the activity around it says. Only a bare id, or a note that
+  # names no audience at all, falls back to the activity's `to`; the
+  # origin's copy then has the last word (`fetch_from_origin/1`).
+  defp claims_public?(activity, object) do
+    if is_map(object) and (Map.has_key?(object, "to") or Map.has_key?(object, "cc")),
+      do: public?(object),
+      else: public?(activity)
+  end
 
   # "Public" here means AS#Public in `to` — the same reading of an
   # audience every other inbound path uses. An unlisted post (public only

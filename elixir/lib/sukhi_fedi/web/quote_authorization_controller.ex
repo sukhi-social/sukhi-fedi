@@ -18,16 +18,17 @@ defmodule SukhiFedi.Web.QuoteAuthorizationController do
   alias SukhiFedi.AP.ActorJson
   alias SukhiFedi.Notes.Ids
   alias SukhiFedi.Repo
-  alias SukhiFedi.Schema.{Account, Note, QuoteAuthorization}
+  alias SukhiFedi.Schema.Account
+  alias SukhiFedi.Views.{Note, QuoteAuthorization}
 
   def show(conn, _opts) do
     username = conn.path_params["name"]
     id_raw = conn.path_params["id"]
 
-    with {id, ""} <- Integer.parse(id_raw || ""),
+    with id when is_binary(id) <- SukhiFedi.Coercion.parse_uuid(id_raw),
          %Account{id: aid} <- SukhiFedi.Accounts.by_local_username(username),
          %QuoteAuthorization{state: "approved"} = auth <- Repo.get(QuoteAuthorization, id),
-         %Note{} = note <- Note |> Repo.get(auth.note_id) |> preload_account(),
+         %Note{} = note <- Repo.get(Note, auth.note_id),
          true <- note.account_id == aid do
       send_json(conn, 200, to_ap(auth, note, username))
     else
@@ -56,9 +57,6 @@ defmodule SukhiFedi.Web.QuoteAuthorizationController do
       "interactionTarget" => Ids.local_note_ap_id(note)
     }
   end
-
-  defp preload_account(%Note{} = note), do: Repo.preload(note, :account)
-  defp preload_account(other), do: other
 
   defp send_json(conn, status, body) do
     conn

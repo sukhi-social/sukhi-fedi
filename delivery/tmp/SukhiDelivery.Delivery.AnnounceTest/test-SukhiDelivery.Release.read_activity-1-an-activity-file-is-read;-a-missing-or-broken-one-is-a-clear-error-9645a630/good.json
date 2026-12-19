@@ -1,0 +1,1 @@
+{"actor":"https://rest.example/users/ops","id":"https://rest.example/activities/suspension-m1-create","object":{"revision":1,"type":"DeliverySuspension"},"to":["https://www.w3.org/ns/activitystreams#Public"],"type":"Create"}

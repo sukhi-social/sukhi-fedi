@@ -18,10 +18,12 @@ defmodule SukhiFedi.AddonTest do
   setup do
     prev_enabled = Application.get_env(:sukhi_fedi, :enabled_addons)
     prev_disabled = Application.get_env(:sukhi_fedi, :disabled_addons)
+    prev_nodeinfo = Application.get_env(:sukhi_fedi, :nodeinfo_monitor_configured)
 
     on_exit(fn ->
       restore(:enabled_addons, prev_enabled)
       restore(:disabled_addons, prev_disabled)
+      restore(:nodeinfo_monitor_configured, prev_nodeinfo)
     end)
 
     :ok
@@ -57,6 +59,7 @@ defmodule SukhiFedi.AddonTest do
 
   test "nodeinfo_monitor addon is discovered when enabled" do
     Code.ensure_loaded(SukhiFedi.Addons.NodeinfoMonitor)
+    Application.put_env(:sukhi_fedi, :nodeinfo_monitor_configured, true)
     Application.put_env(:sukhi_fedi, :enabled_addons, [:nodeinfo_monitor])
     Application.put_env(:sukhi_fedi, :disabled_addons, [])
 
@@ -64,22 +67,13 @@ defmodule SukhiFedi.AddonTest do
     assert SukhiFedi.Addons.NodeinfoMonitor.id() == :nodeinfo_monitor
   end
 
-  test "nodeinfo_monitor migrations_path resolves to its addon dir" do
+  test "nodeinfo_monitor stays off under :all until instance.json turns it on" do
     Code.ensure_loaded(SukhiFedi.Addons.NodeinfoMonitor)
-    path = SukhiFedi.Addons.NodeinfoMonitor.migrations_path()
-
-    assert path != nil
-    assert String.ends_with?(path, "priv/repo/migrations/addons/nodeinfo_monitor")
-    assert File.dir?(path)
-  end
-
-  test "Registry.migrations_paths includes enabled addons" do
-    Code.ensure_loaded(SukhiFedi.Addons.NodeinfoMonitor)
-    Application.put_env(:sukhi_fedi, :enabled_addons, [:nodeinfo_monitor])
+    Application.put_env(:sukhi_fedi, :nodeinfo_monitor_configured, false)
+    Application.put_env(:sukhi_fedi, :enabled_addons, :all)
     Application.put_env(:sukhi_fedi, :disabled_addons, [])
 
-    paths = Registry.migrations_paths()
-    assert Enum.any?(paths, &String.ends_with?(&1, "addons/nodeinfo_monitor"))
+    refute SukhiFedi.Addons.NodeinfoMonitor in Registry.all()
   end
 
   defp restore(key, nil), do: Application.delete_env(:sukhi_fedi, key)

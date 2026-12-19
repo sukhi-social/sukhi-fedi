@@ -4,6 +4,7 @@
   mem = metrics.memory
   mem_pct = if mem.total > 0, do: mem.used / mem.total * 100, else: 0.0
   beam = metrics.beam
+  process = Map.get(metrics, :process)
   load1 = metrics.load["1m"]
 %>
 <div class="grid-cards">
@@ -31,6 +32,16 @@
     <div class="label">App memory (BEAM)</div>
     <div class="n"><%= mib.(beam.total) %><span style="font-size: 14px;"> MiB</span></div>
     <div class="muted">procs <%= mib.(beam.processes) %> · binary <%= mib.(beam.binary) %> MiB</div>
+  </div>
+  <div class="card">
+    <div class="label">Process memory (RSS)</div>
+<%= if process do %>
+    <div class="n"><%= mib.(process.rss) %><span style="font-size: 14px;"> MiB</span></div>
+    <div class="muted">outside BEAM <%= mib.(process.outside_beam) %> · peak <%= if process.hwm, do: mib.(process.hwm), else: "—" %> MiB</div>
+<% else %>
+    <div class="n">—</div>
+    <div class="muted">no /proc on this host</div>
+<% end %>
   </div>
 </div>
 

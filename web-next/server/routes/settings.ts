@@ -7,14 +7,14 @@
 // 仕事で、ここは、フォームの形を gateway の形に写すだけ。ことばの切り替えだけは cookie なので /lang へ。
 
 import { config } from '../config.ts';
-import { GatewayError, gwJson } from '../gateway.ts';
+import { GatewayError, gwJson, updateMe } from '../gateway.ts';
 import { html, type SafeHtml } from '../html.ts';
 import { ok, redirect, route, type Ctx, type Reply } from '../http.ts';
 import { LOCALES, LOCALE_NAMES, type TranslationKey } from '../i18n.ts';
-import { saveSession } from '../session.ts';
 import { delayWords } from '../time.ts';
-import type { Account } from '../types.ts';
+import { isAdmin, type Account } from '../types.ts';
 import { layout } from '../views/layout.ts';
+import { cropSpec } from '../views/media.ts';
 import { avatar } from '../views/parts.ts';
 import { nameOf } from '../views/account.ts';
 import { failText, needMe } from './shared.ts';
@@ -35,6 +35,7 @@ type Values = {
   indexable: boolean;
   hold: number;
   grouping: boolean;
+  boostHideName: boolean;
 };
 
 // いまの値(verify_credentials の source から)。自己紹介は、書いたままの原文で開き直す。
@@ -50,7 +51,8 @@ function valuesOf(me: Account): Values {
     discoverable: !!me.discoverable,
     indexable: !!me.indexable,
     hold: me.source?.notification_hold_minutes ?? 0,
-    grouping: !!me.source?.notification_grouping
+    grouping: !!me.source?.notification_grouping,
+    boostHideName: !!me.source?.boost_hide_name
   };
 }
 
@@ -74,11 +76,24 @@ async function settingsPage(ctx: Ctx, me: Account, v: Values, error?: string, st
       ${flash ? html`<p class="${flash.kind === 'error' ? 'error' : 'notice'}" role="status">${flash.text}</p>` : ''}
       <nav class="settings-nav" aria-label="${t('settings.title')}">
         <ul>
+          <li><a class="chip" href="/settings/translation">${t('translate.settings')}</a></li>
           <li><a class="chip" href="/settings/security">${t('settings.security')}</a></li>
           <li><a class="chip" href="/settings/migration">${t('settings.migration')}</a></li>
           <li><a class="chip" href="/settings/data">${t('settings.data')}</a></li>
+          <li><a class="chip" href="/settings/people">${t('settings.blockMute')}</a></li>
+          <li><a class="chip" href="/settings/cleanup">${t('settings.cleanup')}</a></li>
+          <li><a class="chip" href="/settings/bot">${t('settings.botManagement')}</a></li>
+          <li><a class="chip" href="/settings/close">${t('close.title')}</a></li>
+          <li><a class="chip" href="/feedback">${t('feedback.open')}</a></li>
         </ul>
       </nav>
+      ${isAdmin(me.role?.name)
+        ? html`<section class="stack-tight">
+            <h2 class="text-base">${t('settings.admin')}</h2>
+            <p class="muted text-sm">${t('settings.adminDesc')}</p>
+            <p><a class="chip" href="${config.govUrl}/" rel="noopener">${t('settings.adminEnter')}</a></p>
+          </section>`
+        : ''}
       <form class="settings-form" method="post" action="/settings" enctype="multipart/form-data">
         <p class="muted">@${me.acct}</p>
 
@@ -120,13 +135,15 @@ async function settingsPage(ctx: Ctx, me: Account, v: Values, error?: string, st
           <label class="stack-tight">
             <span>${t('settings.avatarNow')}</span>
             ${avatar(me.avatar, nameOf(me), 'avatar avatar-lg')}
-            <input type="file" name="avatar" accept="image/*" />
+            <input type="file" name="avatar" accept="image/*" data-crop="${cropSpec(t, 'avatar')}" />
+            <img class="avatar avatar-lg" data-crop-preview hidden alt="" />
           </label>
 
           <label class="stack-tight">
             <span>${t('settings.headerNow')}</span>
             ${showHeader ? html`<img class="profile-header" src="${me.header}" alt="" />` : ''}
-            <input type="file" name="header" accept="image/*" />
+            <input type="file" name="header" accept="image/*" data-crop="${cropSpec(t, 'header')}" />
+            <img class="profile-header" data-crop-preview hidden alt="" />
             <small class="muted">${t('settings.avatarKeep')}</small>
           </label>
         </section>
@@ -140,6 +157,7 @@ async function settingsPage(ctx: Ctx, me: Account, v: Values, error?: string, st
             ${check('indexable', t('settings.indexable'), v.indexable)}
             <p class="muted">${t('settings.searchConsentHint')}</p>
           </div>
+          <p class="text-sm"><a href="/requests">${t('settings.requestsLink')}</a></p>
         </section>
 
         <section class="stack">
@@ -157,11 +175,34 @@ async function settingsPage(ctx: Ctx, me: Account, v: Values, error?: string, st
             : ''}
         </section>
 
+        <section class="stack">
+          <h2 class="text-base">${t('settings.timeline')}</h2>
+          <div class="settings-checks">
+            ${check('boost_hide_name', t('settings.boostHideName'), v.boostHideName)}
+            <p class="muted text-sm">${t('settings.boostHideNameHint')}</p>
+          </div>
+        </section>
+
         ${error ? html`<p class="error" role="alert">${error}</p>` : ''}
         <div class="hstack" style="--gap: var(--space-3)">
           <button type="submit" class="btn primary px-6 py-2">${t('settings.save')}</button>
         </div>
       </form>
+
+      <section class="settings-form stack-tight" x-data="pushToggle" x-show="state !== 'unconfigured'" x-cloak>
+        <h2 class="text-base">${t('push.title')}</h2>
+        <p class="muted text-sm">${t('push.hint')}</p>
+        <p class="muted text-sm" x-show="state === 'working'">${t('push.working')}</p>
+        <p class="muted text-sm" x-show="state === 'unsupported'" x-cloak>${t('push.unsupported')}</p>
+        <p class="muted text-sm" x-show="state === 'denied'" x-cloak>${t('push.denied')}</p>
+        <p class="muted text-sm" x-show="state === 'reauth'" x-cloak>${t('push.reauth')} <a href="/login?again=true">${t('push.reauthLink')}</a></p>
+        <p class="muted text-sm" x-show="state === 'on'" x-cloak>${t('push.enabled')}</p>
+        <p class="error" role="alert" x-show="failed" x-cloak>${t('push.failed')}</p>
+        <div class="hstack" style="--gap: var(--space-2)">
+          <button type="button" class="btn primary px-6 py-2" x-show="state === 'off'" x-cloak @click="enable()">${t('push.on')}</button>
+          <button type="button" class="btn px-6 py-2" x-show="state === 'on'" x-cloak @click="disable()">${t('push.off')}</button>
+        </div>
+      </section>
 
       <form class="settings-form" method="post" action="/lang">
         <input type="hidden" name="next" value="/settings" />
@@ -180,7 +221,7 @@ async function settingsPage(ctx: Ctx, me: Account, v: Values, error?: string, st
 }
 
 route('GET', '/settings', async (ctx) => {
-  const me = await needMe(ctx);
+  const me = await needMe(ctx, { fresh: true });
   return settingsPage(ctx, me, valuesOf(me));
 });
 
@@ -210,7 +251,8 @@ route('POST', '/settings', async (ctx) => {
     discoverable: on('discoverable'),
     indexable: on('indexable'),
     hold,
-    grouping: on('grouping')
+    grouping: on('grouping'),
+    boostHideName: on('boost_hide_name')
   };
 
   // 画像は、選ばれたときだけ送る(空のままなら、いまのまま)。
@@ -233,15 +275,12 @@ route('POST', '/settings', async (ctx) => {
   for (const k of ['locked', 'bot', 'discoverable', 'indexable'] as const) fd.set(k, String(v[k]));
   fd.set('notification_hold_minutes', String(v.hold));
   fd.set('notification_grouping', String(v.grouping));
+  fd.set('boost_hide_name', String(v.boostHideName));
   if (avatarFile) fd.set('avatar', avatarFile);
   if (headerFile) fd.set('header', headerFile);
 
   try {
-    const updated = await gwJson<Account>(ctx, 'PATCH', '/api/v1/accounts/update_credentials', { form: fd });
-    // 返ってきた自分を手元にひかえ直す(ナビのアイコンも、これを読む)。
-    const s = ctx.sess();
-    s.me = updated;
-    saveSession(s);
+    await updateMe(ctx, fd);
     ctx.flash('notice', t('settings.saved'));
     return redirect('/settings');
   } catch (e) {

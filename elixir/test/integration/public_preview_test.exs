@@ -6,8 +6,8 @@ defmodule SukhiFedi.Integration.PublicPreviewTest do
     * an ActivityPub consumer (Accept: application/activity+json) still gets
       the actor / note JSON, regardless of the preview setting;
     * a crawler GET with PUBLIC_PREVIEW=meta gets OG / Twitter-card tags;
-    * with PUBLIC_PREVIEW=off the same crawler GET is not a preview — it
-      falls through to the SPA shell path.
+    * with PUBLIC_PREVIEW=off the same crawler GET is not a preview — the
+      page is the web front's, so the gateway has nothing to answer.
 
   Visibility is honest: a followers-only note never renders here.
   """
@@ -19,8 +19,8 @@ defmodule SukhiFedi.Integration.PublicPreviewTest do
 
   @moduletag :integration
 
-  alias SukhiFedi.Repo
-  alias SukhiFedi.Schema.{Account, Note}
+  alias SukhiFedi.Schema.Account
+  alias SukhiFedi.Views.Note
   alias SukhiFedi.Web.Router
 
   @opts Router.init([])
@@ -29,10 +29,6 @@ defmodule SukhiFedi.Integration.PublicPreviewTest do
     # Read at request time, so set per test and restore after.
     prev = Application.get_env(:sukhi_fedi, :public_preview, :off)
     on_exit(fn -> Application.put_env(:sukhi_fedi, :public_preview, prev) end)
-
-    # `/@alice` `/@alice/123` は sukhi の SPA の道。natadeco の画面
-    # (`/people/<id>`)へ案内するのは SSR の有るときだけなので、SSR_URL の
-    # 無いここでは素通りする。
 
     n = System.unique_integer([:positive])
     account = create_account!("alice_#{n}")
@@ -54,12 +50,12 @@ defmodule SukhiFedi.Integration.PublicPreviewTest do
 
   defp create_account!(username) do
     %Account{username: username, display_name: "Alice #{username}", summary: "<p>a bio</p>"}
-    |> Repo.insert!()
+    |> insert_account!()
   end
 
   defp insert_note!(account_id, content, visibility) do
     %Note{account_id: account_id, content: content, visibility: visibility}
-    |> Repo.insert!()
+    |> insert_note!()
   end
 
   # ── AP consumers are untouched ───────────────────────────────────────────
@@ -130,9 +126,9 @@ defmodule SukhiFedi.Integration.PublicPreviewTest do
     assert conn.resp_body =~ "hello public world"
   end
 
-  # ── off = SPA shell (not a preview) ──────────────────────────────────────
+  # ── off = not a preview (a page is the web front's) ──────────────────────
 
-  test "with preview off a crawler GET is not a preview (falls through to SPA)",
+  test "with preview off a crawler GET is not a preview",
        %{account: account} do
     set_level(:off)
 
@@ -142,11 +138,12 @@ defmodule SukhiFedi.Integration.PublicPreviewTest do
     refute conn.resp_body =~ "og:title"
   end
 
-  test "with preview off `/@alice` falls through to the SPA shell path", %{account: account} do
+  test "with preview off `/@alice` is left to the web front: 404 here", %{account: account} do
     set_level(:off)
 
     conn = get("/@#{account.username}", [{"accept", "text/html"}])
 
+    assert conn.status == 404
     refute conn.resp_body =~ "og:title"
   end
 
@@ -160,5 +157,33 @@ defmodule SukhiFedi.Integration.PublicPreviewTest do
 
     assert conn.status == 404
     refute conn.resp_body =~ "secret followers note"
+  end
+
+  # ── the forms of an ID in the address ──────────────────────────────────
+
+  test "a note's address answers to its UUID, its s1 form and its number from before UUIDv7",
+       %{account: account, public: note} do
+    {:ok, bin} = Ecto.UUID.dump(note.id)
+
+    SukhiFedi.AccountRepo.insert_all("legacy_ids", [
+      %{kind: "notes", old_id: 123_456_789, id: bin},
+      %{kind: "accounts", old_id: 7, id: bin}
+    ])
+
+    s1 = SukhiFedi.Views.Ids.s1(bin, "on")
+    ap = [{"accept", "application/activity+json"}]
+
+    for form <- [note.id, s1, "123456789"] do
+      conn = get("/users/#{account.username}/notes/#{form}", ap)
+      assert conn.status == 200, "#{form}: #{conn.status}"
+      assert conn.resp_body =~ note.id
+    end
+
+    # a number is looked up among the notes' numbers only; one nobody gave is no note
+    assert get("/users/#{account.username}/notes/7", ap).status == 404
+    assert get("/users/#{account.username}/notes/42", ap).status == 404
+
+    assert SukhiFedi.Views.Ids.to_uuids([{"123456789", :status}, {"7", :account}, {"x", :note}]) ==
+             [note.id, note.id, nil]
   end
 end

@@ -17,7 +17,8 @@ defmodule SukhiFedi.Integration.MirrorBoomerangTest do
   alias SukhiFedi.AP.Instructions.Mirror
   alias SukhiFedi.{Notes, Polls}
   alias SukhiFedi.Repo
-  alias SukhiFedi.Schema.{Account, Note, Poll}
+  alias SukhiFedi.Schema.Account
+  alias SukhiFedi.Views.{Note, Poll}
 
   test "our own Create delivered back to our inbox does not mint a second row" do
     alice = create_account!("boomerang_alice")
@@ -182,12 +183,12 @@ defmodule SukhiFedi.Integration.MirrorBoomerangTest do
 
   defp create_account!(username) do
     %Account{username: username, display_name: username, summary: ""}
-    |> Repo.insert!()
+    |> insert_account!()
   end
 
   defp remote_poll_note!(ap_id) do
     author =
-      Repo.insert!(%Account{
+      insert_account!(%Account{
         username: "rq_#{System.unique_integer([:positive])}",
         display_name: "rq",
         summary: "",
@@ -196,7 +197,7 @@ defmodule SukhiFedi.Integration.MirrorBoomerangTest do
       })
 
     note =
-      Repo.insert!(%Note{
+      insert_note!(%Note{
         account_id: author.id,
         content: "q",
         visibility: "public",

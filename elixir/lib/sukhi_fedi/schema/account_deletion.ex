@@ -6,8 +6,11 @@ defmodule SukhiFedi.Schema.AccountDeletion do
   """
   use Ecto.Schema
 
+  @primary_key {:id, Ecto.UUID, autogenerate: [version: 7, precision: :monotonic]}
+  @foreign_key_type Ecto.UUID
+
   schema "account_deletions" do
-    field(:account_id, :integer)
+    field(:account_id, Ecto.UUID)
     field(:requested_at, :utc_datetime)
     field(:scheduled_for, :utc_datetime)
     field(:cancelled_at, :utc_datetime)

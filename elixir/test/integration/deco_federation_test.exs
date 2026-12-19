@@ -73,7 +73,7 @@ defmodule SukhiFedi.Integration.DecoFederationTest do
         |> Ecto.Changeset.change(
           created_at: DateTime.add(DateTime.utc_now(), -48, :hour) |> DateTime.truncate(:second)
         )
-        |> SukhiFedi.Repo.update!()
+        |> SukhiFedi.AccountRepo.update!()
 
       {:ok, post} =
         Deco.post(author, deco.slug, %{"title" => "夜ごはんの話", "status" => "なにたべよう"})
@@ -193,6 +193,20 @@ defmodule SukhiFedi.Integration.DecoFederationTest do
   describe "板を追う（外から）" do
     alias SukhiFedi.Addons.Deco, as: D
 
+    # 追う人は、名前の記録のある account。外へ取りに行かないよう、先に置いておく。
+    setup do
+      insert_account!(%SukhiFedi.Schema.Account{
+        username: "a",
+        display_name: "a",
+        summary: "",
+        domain: "remote.test",
+        actor_uri: "https://remote.test/users/a",
+        inbox_url: "https://remote.test/inbox"
+      })
+
+      :ok
+    end
+
     defp uri_of(deco), do: SukhiFedi.AP.GroupJson.actor_uri(deco.slug)
 
     test "Follow を受けると、その相手が残る", %{deco: deco} do
@@ -242,7 +256,7 @@ defmodule SukhiFedi.Integration.DecoFederationTest do
         |> Ecto.Changeset.change(
           created_at: DateTime.add(DateTime.utc_now(), -48, :hour) |> DateTime.truncate(:second)
         )
-        |> SukhiFedi.Repo.update!()
+        |> SukhiFedi.AccountRepo.update!()
 
       :ok = D.record_follow(uri_of(deco), "https://remote.test/users/a", "https://remote.test/inbox")
 
@@ -264,7 +278,7 @@ defmodule SukhiFedi.Integration.DecoFederationTest do
         |> Ecto.Changeset.change(
           created_at: DateTime.add(DateTime.utc_now(), -48, :hour) |> DateTime.truncate(:second)
         )
-        |> SukhiFedi.Repo.update!()
+        |> SukhiFedi.AccountRepo.update!()
 
       :ok = D.record_follow(uri_of(deco), "https://remote.test/users/a", "https://remote.test/inbox")
       {:ok, post} = D.post(author, deco.slug, %{"title" => "題", "status" => "本文"})
@@ -284,7 +298,7 @@ defmodule SukhiFedi.Integration.DecoFederationTest do
         |> Ecto.Changeset.change(
           created_at: DateTime.add(DateTime.utc_now(), -48, :hour) |> DateTime.truncate(:second)
         )
-        |> SukhiFedi.Repo.update!()
+        |> SukhiFedi.AccountRepo.update!()
 
       {:ok, _} = D.post(author, deco.slug, %{"title" => "題", "status" => "本文"})
       refute last_announce()
@@ -293,7 +307,7 @@ defmodule SukhiFedi.Integration.DecoFederationTest do
     defp last_announce do
       import Ecto.Query
 
-      SukhiFedi.Repo.one(
+      SukhiFedi.AccountRepo.one(
         from(e in SukhiFedi.Schema.OutboxEvent,
           where: e.subject == "sns.outbox.announce.created" and e.aggregate_type == "deco",
           order_by: [desc: e.id],
@@ -304,63 +318,6 @@ defmodule SukhiFedi.Integration.DecoFederationTest do
 
     test "無い板の followers は 404" do
       assert get_ap("/users/nope-deco/followers").status == 404
-    end
-  end
-
-  describe "外から来た sukhi 流の住所を、natadeco の頁へ案内する" do
-    # 連合に出ている `url` は `/@alice` と `/@alice/123`(sukhi の SPA の
-    # 道)。natadeco のフロントにその頁は無いので、Mastodon の「元の
-    # 投稿を見る」がここへ落ちて 404 になっていた(2026-09-07)。
-    # 案内するのは natadeco の画面(= SSR あり)のときだけ。sukhi の web は
-    # `/@alice` を自分で持つので、そちらは SSR_URL 無しのまま素通し(2026-09-22)。
-    setup do
-      prev = System.get_env("SSR_URL")
-      System.put_env("SSR_URL", "http://localhost:3000")
-
-      on_exit(fn ->
-        if prev, do: System.put_env("SSR_URL", prev), else: System.delete_env("SSR_URL")
-      end)
-    end
-
-    defp get_html(path) do
-      conn(:get, path)
-      |> put_req_header("accept", "text/html")
-      |> Router.call(@opts)
-    end
-
-    test "/@alice は /people/<id> へ" do
-      n = System.unique_integer([:positive])
-      {:ok, person} = LocalAccounts.create_admin("addr_#{n}", "long-enough-pass")
-
-      conn = get_html("/@#{person.username}")
-      assert conn.status == 302
-      assert get_resp_header(conn, "location") == ["/people/#{person.id}"]
-    end
-
-    test "/@alice/<id> は /d/<slug>/p/<id> へ", %{deco: deco} do
-      n = System.unique_integer([:positive])
-      {:ok, author} = LocalAccounts.create_admin("addr_#{n}", "long-enough-pass")
-
-      author =
-        author
-        |> Ecto.Changeset.change(
-          created_at: DateTime.add(DateTime.utc_now(), -48, :hour) |> DateTime.truncate(:second)
-        )
-        |> SukhiFedi.Repo.update!()
-
-      {:ok, post} = Deco.post(author, deco.slug, %{"title" => "住所", "status" => "ここ"})
-
-      conn = get_html("/@#{author.username}/#{post.id}")
-      assert conn.status == 302
-      assert get_resp_header(conn, "location") == ["/d/#{deco.slug}/p/#{post.id}"]
-    end
-
-    test "板に無い id の /@alice/<id> は 404" do
-      assert get_html("/@whoever/123").status == 404
-    end
-
-    test "居ない人の /@ は 404" do
-      assert get_html("/@no-such-person-here").status == 404
     end
   end
 

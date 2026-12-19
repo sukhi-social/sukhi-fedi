@@ -34,7 +34,7 @@ files are complementary: TODO is "do this", OPEN_QUESTIONS is
       から `Federation.OutboxBackfill` を enqueue し、相手 outbox を
       **signed fetch** で辿って `public`/`unlisted` の Create を
       `notes` に取り込む。既存の follow は起動のたび
-      `pending_existing/0` が拾い直す。進行状態は `/admin/backfill`。
+      `pending_existing/0` が拾い直す。進行状態は gov の「サーバーの様子」(`GET /api/admin/backfill`)。
       手で今すぐ流すなら `SukhiFedi.Release.run_script("backfill_followed_outboxes")`
 - [ ] **Inbound `manuallyApprovesFollowers` の保存.**
       `RemoteAccounts.upsert_from_actor_json/1` で
@@ -122,12 +122,27 @@ endpoint surface is mapped out in [`docs/MISSKEY_API.md`](docs/MISSKEY_API.md).
       capability that returns `{upload_url, fields}`. Design in
       [OPEN_QUESTIONS Q5](OPEN_QUESTIONS.md#q5-メディア-8-mib--presigned-url-の-capability-形).
 
+- [ ] **メディアプロキシ (`/proxy/avatar|header/*`) を Rust の別サービスに分ける.**
+      動機は「動作がわかりやすくなる」こと。いまは `MediaProxyController` が
+      本体の中で相手の URL を取りにいっていて、失敗の場所が見えにくい
+      (2026-10-31: `upstream/2` が Req に `:finch` と `:connect_options` を
+      両方渡して `ArgumentError`、リモートの avatar/header が全部 504 になった。
+      ログを見るまで原因が分からなかった)。
+      案: 本体が `HMAC(url, size, 期限)` つきの URL を作り、Rust 側は鍵だけ持つ
+      状態なしの形にする(DB は持たせない)。付随して、取りにいく先の遮断
+      (UrlGuard 相当)・タイムアウト・サイズ上限は Rust 側に一本化する。
+      Quadlet / GHCR combined の流れに一つ足りるかは要確認。
+      軽い代案: nginx `proxy_cache` + Cloudflare のキャッシュで足りるなら、
+      Elixir は取りにいくだけ残す。
+      **先にやる:** 分離とは別に、`:finch` / `:connect_options` の衝突は
+      本番の版で直す(1 行)。
+
 - [ ] **混んでいるときの表示を、正直に、ゆったりと (クライアント)。**
       (1) **SPA の白紙を解く。** 混雑のときだけでなく、ふだんも白紙の状態が長い
       (ひなたさんの報告)。原因は未調査 (SSR の遅さか、JS の読み込み待ちか、API の
       待ちか)。混雑で 503 / 429 になったときも、画面が白紙のまま何も言わないことがある。何が起きているか (混んでいる、少し待てば戻る) を
       そのまま画面に出し、白紙にしない。待機列の番号は人には見せず
-      (`web/src/lib/api.ts` の `sendQueued` が静かに待つ)、見せるのは「混んでいる」
+      (旧 SPA の `sendQueued` は静かに待っていた。web-next の `gateway.ts` には、まだ無い)、見せるのは「混んでいる」
       という事実と、いつ戻すかだけ。
       (2) **表示に遅れを入れて、早すぎる転換を減らす。** 読み込み中 → 内容 →
       エラーが一瞬で入れ替わると、せわしなく感じる。表示の切り替えに短い遅れ
@@ -238,6 +253,11 @@ PEM modulus も bit-identical。手前のヘッダ最小化 (v0.1.72) も効か�
         5. 通ったら本番
 
 ## Admin frontend (work in progress — paused mid-implementation)
+
+> **Superseded.** The admin screens moved to web-gov (`gov.<domain>`, over
+> `/api/admin/*`); see [docs/GOV_PLAN.ja.md](docs/GOV_PLAN.ja.md). `/admin`
+> now points every page at gov and closes in the next release. The notes
+> below are kept as history.
 
 Server-rendered HTML admin UI for the gateway. Stack chosen: **htmx +
 Plug.Router + EEx** (not Phoenix LiveView — Phoenix/Endpoint isn't in
@@ -470,27 +490,34 @@ git status
       - 決めること: Postgres のスキーマを正本のままにして Datalevin 側だけ作り直すか、
         どちらからも導ける「論理スキーマ」を一つ持つか(CODE_STYLE §1 の「一か所」)。
       - 先に: 計測(タイムライン 1 回の往復数、書き込み 1 行の往復数 ≒ いま 2〜3 ms)。
-- [ ] **グラフストア(`SukhiFedi.Graph`、docs/DATALEVIN_SCHEMA.md)の続き。** 本体・読み取り・
-      ミラー・掃除・ベンチは入った。残り:
-      - 読み取りの速さ。1.5k 件で、書き込みの直後(キャッシュが冷えた状態)に 公開 約 18ms、
-        ホーム 約 45ms、検索 約 50ms、投稿の少ない著者 約 70ms(窓を 6 回広げるため)。件数に
-        比例して伸びる。`dtlv mcp` には範囲検索の道具が無く(`datoms` は完全一致)、
-        いまは `sid` の範囲述語で窓を絞っている。進めるなら: 窓の広げ方(著者ごとに最終投稿の
-        時刻を持つ)、`not deleted-at` を述語から外す(Tombstone を別 attr の範囲に)、
-        ホームの書き込み時 fan-out(`entry/*` は用意済み)。まず 10 万件で測る(`graph-bench`)。
-      - API の読み取りの続き: ホーム(ミュート・ブロック・リストのゲート・キーワード・ブーストを
-        Datalog に移す。または `Moderation` の除外集合を述語に渡す)、リスト、通知、スレッド(`context`)。
-        規則の移植が先(ミュート・ブロック・排他リスト・ゲート・キーワード・ブースト)。通知は ID と既読の切り替えも要る。決めるのは ひなた。
-        公開とタグは `SUKHI_GRAPH_READ` で入った。既存データの取り込みが済むまでは、足りないページは関係 DB に戻る。
-      - 既存データの取り込み(Postgres → グラフ)。入ってくる分(受信のミラー)と、
-        スイッチを入れた後のローカル操作(`Graph.Local`)は入った。それ以前の行が空。
-        `Graph.Project` は行 → ActivityPub を作る純粋関数なので、そのまま使える(全件を
-        束ねて書き、`sync/*` に進み具合を持つ)。
+- [ ] **Datalevin の残り(グラフストアは畳んだ。投稿・タイムラインの役目は hosigraph(`ecto_hosi`)へ)。**
       - Postgres → Datalevin(正本のほう)のデータ移行。新しいインスタンスは Datalevin
         だけで立つ(`docker-compose.datalevin.yml`、docs/DATALEVIN.md)。既存の Postgres
         インスタンスから持ってくる道具は無い。あわせて、Alpine イメージで `dtlv`(glibc 版)
         を `gcompat` 越しに動かす点は CI で確かめていない。
       - 韓国語の分かち書き。Sudachi サーバーの選定(`Tokenizer.Sudachi` の契約は決めてある)。
-      - 掃除は `SUKHI_GRAPH_SWEEP=execute` にするまで dry-run。ログの報告を見てから切り替える。
+        `Tokenizer` はいま呼ぶところが無い(docs/DATALEVIN_SCHEMA.md)。
       - LMDB は retract してもファイルが縮まない。`dtlv copy -c` の詰め直しを運用に入れる。
+- [ ] **Pull Federation の一括取得(フォロー分 + リレー分)** — 下書きは
+      `docs/PULL_FEDERATION_BULK.md`。相手のサーバーに、こちらがフォローしている actor を
+      アクター別 ETag で照合して一度に頼み、リレーの証があれば相手のフォロー分も取る。
+      先に `docs/FEDERATION_REDUCER.md` の状態(`:object/ver`、`:pending/*`、`:stream/*`)を
+      Datalevin に置くところから。決め待ちは両文書の末尾の Q。
 
+## spec.sukhi.social
+sukhi の仕様は [sukhi-social/spec-sukhi](https://github.com/sukhi-social/spec-sukhi) に移した
+(`sukhi-1` から `sukhi-4`)。名前・URL・題材・ライセンスの決めごとは、あちらの README にある。
+- [ ] **サイトとして配信する。** 名前は `https://spec.sukhi.social/sukhi-<番号>/<版>`、
+      人に見せる URL は `/<言語>/sukhi-<番号>-<英語の飾り>/<版>`(飾りが古ければ 301)。
+      一覧のページ(番号・題・状態・題材)、題材ごとの一覧(`/topics/<題材>`)、仕様ごとの固定ページ。
+      元は仕様ファイルの先頭の欄(`topics` / `authors` / `translators` / `assisted-by`)。
+- [ ] 規範は STE-100 の英文。日本語の「こんな意図で書いたよ」欄を横に置く
+      (規範ではない、と見た目で分かる形。畳める)。いまの 4 本は、まだ STE-100 に直していない。
+- [ ] 宣言(FEP-844e の `implements`、NodeInfo `metadata.implements`)を、サイトの一覧と
+      同じ元データから出す(`docs/spec-declaration-notes.md`)。
+- [ ] `docs/specs/check/`(`make check-specs`)を spec-sukhi へ移す。sukhi-3 の `#QuoteNote` の
+      例は、いまどこでも検査されていない。コードのライセンスは、移すときに決める。
+- [ ] HTCPCP(RFC 2324)と HTCPCP-TEA(RFC 7168)を実装する。`BREW` / `WHEN` / `PROPFIND`、
+      茶の `Accept-Additions`、`418 I'm a teapot`。遊びなので本体の経路から切り離し、
+      `docs/specs/README.md` の「実装している仕様」には、実装後に `partial` または `yes` の
+      根拠つきで足す。

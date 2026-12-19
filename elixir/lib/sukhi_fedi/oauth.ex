@@ -13,10 +13,13 @@ defmodule SukhiFedi.OAuth do
   `SukhiApi.GatewayRpc.call(SukhiFedi.OAuth, :fun, [args])`.
   """
 
+  import SukhiShared.Uuid, only: [is_uuid: 1]
+
   import Ecto.Query
 
+  alias SukhiFedi.Accounts
   alias Ecto.Multi
-  alias SukhiFedi.{Outbox, Repo}
+  alias SukhiFedi.{Outbox, AccountRepo}
   alias SukhiFedi.Schema.{OauthAccessToken, OauthApp, OauthAuthorizationCode}
 
   # 10-minute lifetime per RFC 6749 §4.1.2
@@ -49,6 +52,41 @@ defmodule SukhiFedi.OAuth do
       owner_account_id: params[:owner_account_id]
     }
 
+    with {:ok, app} <- insert_app(attrs), do: {:ok, %{app: app, client_secret: client_secret}}
+  end
+
+  @doc """
+  Register a public client (RFC 6749 §2.1): an app on the person's own device
+  that can keep no secret, such as a Matrix client registering itself
+  (RFC 7591, through `SukhiFedi.Matrix.ClientRegistration`, which decides
+  what metadata is acceptable). No secret is handed out; the app proves each
+  code with PKCE instead (`create_authorization_code/3` insists on it).
+
+  `redirect_uris` is the list the caller has already checked; `scopes` the
+  ceiling the app may ask for.
+  """
+  @spec register_public_app(%{
+          name: String.t(),
+          redirect_uris: [String.t()],
+          scopes: String.t(),
+          website: String.t() | nil
+        }) :: {:ok, OauthApp.t()} | {:error, term()}
+  def register_public_app(%{name: name, redirect_uris: uris, scopes: scopes} = params)
+      when is_list(uris) do
+    insert_app(%{
+      client_id: generate_token(),
+      # Nobody is ever given this; it only fills the column. A public app is
+      # let in by `authenticate_client/2` on its client_id alone.
+      client_secret_hash: hash(generate_token()),
+      name: name,
+      redirect_uri: Enum.join(uris, " "),
+      scopes: normalize_scopes(scopes),
+      website: params[:website],
+      public_client: true
+    })
+  end
+
+  defp insert_app(attrs) do
     Multi.new()
     |> Multi.insert(:app, OauthApp.changeset(%OauthApp{}, attrs))
     |> Outbox.enqueue_multi(
@@ -60,9 +98,9 @@ defmodule SukhiFedi.OAuth do
         %{app_id: app.id, name: app.name, owner_account_id: app.owner_account_id}
       end
     )
-    |> Repo.transaction()
+    |> AccountRepo.transaction()
     |> case do
-      {:ok, %{app: app}} -> {:ok, %{app: app, client_secret: client_secret}}
+      {:ok, %{app: app}} -> {:ok, app}
       {:error, :app, %Ecto.Changeset{} = cs, _} -> {:error, {:validation, SukhiFedi.Changeset.errors(cs)}}
       {:error, _step, reason, _} -> {:error, reason}
     end
@@ -70,7 +108,7 @@ defmodule SukhiFedi.OAuth do
 
   @spec find_app_by_client_id(String.t()) :: {:ok, OauthApp.t()} | {:error, :not_found}
   def find_app_by_client_id(client_id) when is_binary(client_id) do
-    case Repo.get_by(OauthApp, client_id: client_id) do
+    case AccountRepo.get_by(OauthApp, client_id: client_id) do
       nil -> {:error, :not_found}
       app -> {:ok, app}
     end
@@ -86,6 +124,19 @@ defmodule SukhiFedi.OAuth do
     end
   end
 
+  def verify_app_secret(_app, _no_secret), do: {:error, :invalid_client}
+
+  @doc """
+  The one check of who is calling the token and revoke endpoints
+  (RFC 6749 §2.3). A confidential app shows its secret. A public app has
+  none to show, so its client_id is all it sends; one that sends a secret
+  anyway is refused rather than ignored, so a confused client finds out.
+  """
+  @spec authenticate_client(OauthApp.t(), String.t() | nil) :: :ok | {:error, :invalid_client}
+  def authenticate_client(%OauthApp{public_client: true}, secret) when secret in [nil, ""], do: :ok
+  def authenticate_client(%OauthApp{public_client: true}, _secret), do: {:error, :invalid_client}
+  def authenticate_client(%OauthApp{} = app, secret), do: verify_app_secret(app, secret)
+
   # ── authorization codes ──────────────────────────────────────────────────
 
   @doc """
@@ -95,14 +146,19 @@ defmodule SukhiFedi.OAuth do
   """
   @spec create_authorization_code(OauthApp.t(), SukhiFedi.Schema.Account.t(), map()) ::
           {:ok, %{code: String.t(), state: String.t() | nil}}
-          | {:error, :invalid_redirect_uri | :invalid_scope}
+          | {:error, :invalid_redirect_uri | :invalid_scope | :invalid_request | :admin_required}
   def create_authorization_code(%OauthApp{} = app, %{id: account_id}, %{} = params) do
     redirect_uri = params[:redirect_uri] || params["redirect_uri"]
     scopes = normalize_scopes(params[:scopes] || params["scopes"] || app.scopes)
     state = params[:state] || params["state"]
 
     with :ok <- check_redirect_uri(app, redirect_uri),
-         :ok <- check_scope_subset(scopes, app.scopes) do
+         :ok <- check_scope_subset(scopes, app.scopes),
+         :ok <- check_admin_scope(scopes, app, account_id),
+         {:ok, challenge} <- check_challenge(params),
+         # A public app has no secret to prove the code with later: the
+         # verifier is all there is, so the challenge cannot be left out.
+         :ok <- if(app.public_client and is_nil(challenge), do: {:error, :invalid_request}, else: :ok) do
       code = generate_token()
       expires_at = utc_now() |> DateTime.add(@code_ttl_seconds, :second)
 
@@ -114,9 +170,10 @@ defmodule SukhiFedi.OAuth do
           account_id: account_id,
           redirect_uri: redirect_uri,
           scopes: scopes,
-          expires_at: expires_at
+          expires_at: expires_at,
+          code_challenge: challenge
         })
-        |> Repo.insert()
+        |> AccountRepo.insert()
 
       {:ok, %{code: code, state: state}}
     end
@@ -135,16 +192,95 @@ defmodule SukhiFedi.OAuth do
   def exchange_code_for_token(%{} = params) do
     client_id = params[:client_id] || params["client_id"]
     client_secret = params[:client_secret] || params["client_secret"]
+    verifier = params[:code_verifier] || params["code_verifier"]
     code = params[:code] || params["code"]
     redirect_uri = params[:redirect_uri] || params["redirect_uri"]
 
     with {:ok, app} <- find_app_by_client_id(client_id),
-         :ok <- verify_app_secret(app, client_secret),
+         # A code asked with a PKCE challenge is proven by the verifier (a client
+         # with no secret, like a static page, cannot hold one). Any other code
+         # is proven by the client secret, as before — and a verifier sent for
+         # a code that had no challenge is refused (RFC 9700 §2.1.1).
+         challenge = challenge_of(code, app.id),
+         :ok <- if(challenge, do: :ok, else: verify_secret_and_no_verifier(app, client_secret, verifier)),
          {:ok, code_row} <- claim_code(code, app.id),
+         :ok <- if(challenge, do: verify_pkce(verifier, challenge), else: :ok),
          :ok <- check_redirect_uri_equals(redirect_uri, code_row.redirect_uri) do
       mint_token(app.id, code_row.account_id, code_row.scopes, refresh: true)
     end
   end
+
+  defp verify_secret_and_no_verifier(_app, _secret, verifier) when is_binary(verifier),
+    do: {:error, :invalid_grant}
+
+  defp verify_secret_and_no_verifier(app, secret, _), do: verify_app_secret(app, secret)
+
+  # The challenge of a live code, or nil (unknown / spent code: `claim_code` then refuses it).
+  defp challenge_of(code, app_id) when is_binary(code) do
+    case AccountRepo.get_by(OauthAuthorizationCode, code_hash: hash(code), app_id: app_id) do
+      %OauthAuthorizationCode{code_challenge: c} when is_binary(c) -> c
+      _ -> nil
+    end
+  end
+
+  defp challenge_of(_, _), do: nil
+
+  # S256: BASE64URL(SHA256(verifier)) == challenge. The verifier is 43..128 of
+  # the unreserved characters (RFC 7636 §4.1).
+  defp verify_pkce(verifier, challenge) when is_binary(verifier) do
+    if Regex.match?(~r/\A[A-Za-z0-9\-._~]{43,128}\z/, verifier) and
+         Plug.Crypto.secure_compare(
+           :crypto.hash(:sha256, verifier) |> Base.url_encode64(padding: false),
+           challenge
+         ) do
+      :ok
+    else
+      {:error, :invalid_grant}
+    end
+  end
+
+  defp verify_pkce(_, _), do: {:error, :invalid_grant}
+
+  # No challenge is fine (the client then proves itself with its secret). One
+  # that is sent must be S256 and well-formed: `plain` gives nothing a leaked
+  # URL would not already give away.
+  defp check_challenge(params) do
+    challenge = params[:code_challenge] || params["code_challenge"]
+    method = params[:code_challenge_method] || params["code_challenge_method"]
+
+    cond do
+      challenge in [nil, ""] and method in [nil, ""] -> {:ok, nil}
+      method == "S256" and is_binary(challenge) and Regex.match?(~r/\A[A-Za-z0-9_-]{43}\z/, challenge) -> {:ok, challenge}
+      true -> {:error, :invalid_request}
+    end
+  end
+
+  # `admin` / `admin:*` tokens open the operator's doors. A code carrying one is
+  # minted only for an admin account, through an app that an admin owns (apps can
+  # be registered by anyone, so the app's own say is not enough). This is the one
+  # place that is checked: every route behind `admin:*` sees only what is minted here.
+  defp check_admin_scope(scopes, %OauthApp{} = app, account_id) do
+    if Enum.any?(split_scopes(scopes), &(&1 == "admin" or String.starts_with?(&1, "admin:"))) do
+      cond do
+        # このアカウントは管理者ではない(人に「権限がありません」と言える理由)。
+        not admin?(account_id) -> {:error, :admin_required}
+        # app の持ち主が管理者でない(運営の登録の誤り。人の側では直せない)。
+        not admin?(app.owner_account_id) -> {:error, :invalid_scope}
+        true -> :ok
+      end
+    else
+      :ok
+    end
+  end
+
+  defp admin?(id) when is_uuid(id) do
+    case Accounts.get(id) do
+      %{is_admin: true} -> true
+      _ -> false
+    end
+  end
+
+  defp admin?(_), do: false
 
   @doc """
   Refresh-token grant (RFC 6749 §6). The refresh token rotates: a new
@@ -158,12 +294,12 @@ defmodule SukhiFedi.OAuth do
     refresh_token = params[:refresh_token] || params["refresh_token"]
 
     with {:ok, app} <- find_app_by_client_id(client_id),
-         :ok <- verify_app_secret(app, client_secret),
+         :ok <- authenticate_client(app, client_secret),
          {:ok, old} <- find_refresh_token(refresh_token, app.id) do
       _ =
         OauthAccessToken
         |> where([t], t.id == ^old.id)
-        |> Repo.update_all(set: [revoked_at: utc_now()])
+        |> AccountRepo.update_all(set: [revoked_at: utc_now()])
 
       mint_token(app.id, old.account_id, old.scopes, refresh: true)
     end
@@ -204,9 +340,23 @@ defmodule SukhiFedi.OAuth do
           {:ok, %{account: term(), app: OauthApp.t(), scopes: [String.t()]}}
           | {:error, :invalid_token | :expired | :revoked}
   def verify_bearer(token) when is_binary(token) do
+    with {:ok, %{token_id: id} = found} <- peek_bearer(token) do
+      touch_token(id)
+      {:ok, Map.delete(found, :token_id)}
+    end
+  end
+
+  @doc """
+  `verify_bearer/1` without marking the token as used, for a caller that has
+  more to check first. It gives the token's `token_id` for `touch_token/1`.
+  """
+  @spec peek_bearer(String.t()) ::
+          {:ok, %{account: term(), app: OauthApp.t(), scopes: [String.t()], token_id: String.t()}}
+          | {:error, :invalid_token | :expired | :revoked}
+  def peek_bearer(token) when is_binary(token) do
     h = hash(token)
 
-    case Repo.get_by(OauthAccessToken, token_hash: h) do
+    case AccountRepo.get_by(OauthAccessToken, token_hash: h) do
       nil ->
         {:error, :invalid_token}
 
@@ -225,6 +375,16 @@ defmodule SukhiFedi.OAuth do
     end
   end
 
+  @doc "Mark the token as used now (best effort)."
+  @spec touch_token(String.t()) :: :ok
+  def touch_token(token_id) do
+    OauthAccessToken
+    |> where([t], t.id == ^token_id)
+    |> AccountRepo.update_all(set: [last_used_at: utc_now()])
+
+    :ok
+  end
+
   # ── revoke ───────────────────────────────────────────────────────────────
 
   @doc """
@@ -239,7 +399,7 @@ defmodule SukhiFedi.OAuth do
     token = params[:token] || params["token"]
 
     with {:ok, app} <- find_app_by_client_id(client_id),
-         :ok <- verify_app_secret(app, client_secret),
+         :ok <- authenticate_client(app, client_secret),
          token when is_binary(token) <- token do
       h = hash(token)
 
@@ -247,7 +407,7 @@ defmodule SukhiFedi.OAuth do
         from(t in OauthAccessToken,
           where: t.app_id == ^app.id and (t.token_hash == ^h or t.refresh_token_hash == ^h)
         )
-        |> Repo.update_all(set: [revoked_at: utc_now()])
+        |> AccountRepo.update_all(set: [revoked_at: utc_now()])
     end
 
     :ok
@@ -260,14 +420,14 @@ defmodule SukhiFedi.OAuth do
   the user into the timeline without a second redirect through
   `/oauth/authorize`.
   """
-  @spec issue_initial_token(integer(), integer(), String.t()) ::
+  @spec issue_initial_token(String.t(), String.t(), String.t()) ::
           {:ok, map()} | {:error, term()}
   def issue_initial_token(app_id, account_id, scopes)
-      when is_integer(app_id) and is_integer(account_id) and is_binary(scopes) do
+      when is_uuid(app_id) and is_uuid(account_id) and is_binary(scopes) do
     # Enforce the app's scope ceiling here too (the other grants already
     # do), so signup can't mint a token with scopes beyond what the app
     # registered.
-    case Repo.get(OauthApp, app_id) do
+    case AccountRepo.get(OauthApp, app_id) do
       nil ->
         {:error, :invalid_client}
 
@@ -287,9 +447,34 @@ defmodule SukhiFedi.OAuth do
   that an admin holds the ring — `revoke_account_tokens/1` plus a new
   mint is how the key turns (`LocalAccounts.rotate_bot_token/2`).
   """
-  @spec issue_bot_token(integer(), integer()) :: {:ok, map()}
-  def issue_bot_token(app_id, account_id) when is_integer(app_id) and is_integer(account_id) do
+  @spec issue_bot_token(String.t(), String.t()) :: {:ok, map()}
+  def issue_bot_token(app_id, account_id) when is_uuid(app_id) and is_uuid(account_id) do
     mint_token(app_id, account_id, "read write", refresh: false, expires: false)
+  end
+
+  @doc """
+  Mint a token-only account's key for one Matrix device
+  (`LocalAccounts.issue_bot_matrix_token/3`): the Matrix API and that
+  device, no refresh token and no expiry, as `issue_bot_token/2`. The app's
+  ceiling is checked here as for every other grant, so the device id goes
+  through the same rule a Matrix client's own sign-in does.
+  """
+  @spec issue_bot_matrix_token(String.t(), String.t(), String.t()) ::
+          {:ok, map()} | {:error, :invalid_client | :invalid_scope}
+  def issue_bot_matrix_token(app_id, account_id, device_id)
+      when is_uuid(app_id) and is_uuid(account_id) and is_binary(device_id) do
+    # the two Matrix scopes, spelled as `check_scope_subset/2` below reads them
+    scopes = "urn:matrix:client:api:* urn:matrix:client:device:" <> device_id
+
+    case AccountRepo.get(OauthApp, app_id) do
+      nil ->
+        {:error, :invalid_client}
+
+      %OauthApp{} = app ->
+        with :ok <- check_scope_subset(scopes, app.scopes) do
+          mint_token(app_id, account_id, scopes, refresh: false, expires: false)
+        end
+    end
   end
 
   @doc """
@@ -299,7 +484,7 @@ defmodule SukhiFedi.OAuth do
   """
   @spec issue_personal_token(integer(), integer(), pos_integer()) :: {:ok, map()}
   def issue_personal_token(app_id, account_id, ttl_seconds)
-      when is_integer(app_id) and is_integer(account_id) and is_integer(ttl_seconds) and
+      when is_uuid(app_id) and is_uuid(account_id) and is_integer(ttl_seconds) and
              ttl_seconds > 0 do
     mint_token(app_id, account_id, "read write", refresh: false, ttl: ttl_seconds)
   end
@@ -307,13 +492,73 @@ defmodule SukhiFedi.OAuth do
   @doc """
   Revoke every live token bound to an account. Returns how many turned.
   """
-  @spec revoke_account_tokens(integer()) :: non_neg_integer()
-  def revoke_account_tokens(account_id) when is_integer(account_id) do
+  @spec revoke_account_tokens(String.t()) :: non_neg_integer()
+  def revoke_account_tokens(account_id) when is_uuid(account_id) do
     {n, _} =
       from(t in OauthAccessToken, where: t.account_id == ^account_id and is_nil(t.revoked_at))
-      |> Repo.update_all(set: [revoked_at: utc_now()])
+      |> AccountRepo.update_all(set: [revoked_at: utc_now()])
 
     n
+  end
+
+  @doc """
+  The sessions an account holds whose scopes carry `prefix` (a fixed scope
+  prefix, such as a Matrix device's): each token not revoked that is still
+  live or can still be refreshed, with its scopes, its app's name and when
+  it was last used. A refresh revokes the token it replaces, so one
+  sign-in is one row here.
+  """
+  @spec scoped_sessions(String.t(), String.t()) :: [
+          %{scopes: [String.t()], app_name: String.t() | nil, last_used_at: DateTime.t() | nil}
+        ]
+  def scoped_sessions(account_id, prefix) when is_uuid(account_id) and is_binary(prefix) do
+    now = utc_now()
+    # the prefix is ours, not a caller's: escape LIKE's own characters all the same
+    pattern = "%" <> String.replace(prefix, ~r/[\\%_]/, "\\\\\\0") <> "%"
+
+    from(t in OauthAccessToken,
+      join: a in OauthApp,
+      on: a.id == t.app_id,
+      where:
+        t.account_id == ^account_id and is_nil(t.revoked_at) and
+          (is_nil(t.expires_at) or t.expires_at > ^now or not is_nil(t.refresh_token_hash)) and
+          like(t.scopes, ^pattern),
+      select: %{scopes: t.scopes, app_name: a.name, last_used_at: t.last_used_at}
+    )
+    |> AccountRepo.all()
+    |> Enum.map(&%{&1 | scopes: split_scopes(&1.scopes)})
+  end
+
+  @doc """
+  Revoke every token of the account that carries `scope` exactly (one of
+  its scopes is `scope`), such as all sign-ins of one Matrix device.
+  Answers how many were revoked.
+  """
+  @spec revoke_scoped(String.t(), String.t()) :: non_neg_integer()
+  def revoke_scoped(account_id, scope) when is_uuid(account_id) and is_binary(scope) and scope != "" do
+    pattern = "%" <> String.replace(scope, ~r/[\\%_]/, "\\\\\\0") <> "%"
+
+    ids =
+      from(t in OauthAccessToken,
+        where: t.account_id == ^account_id and is_nil(t.revoked_at) and like(t.scopes, ^pattern),
+        select: {t.id, t.scopes}
+      )
+      |> AccountRepo.all()
+      # LIKE finds `scope` inside a longer one too; only an exact scope counts
+      |> Enum.filter(fn {_, scopes} -> scope in split_scopes(scopes) end)
+      |> Enum.map(&elem(&1, 0))
+
+    case ids do
+      [] ->
+        0
+
+      ids ->
+        {n, _} =
+          from(t in OauthAccessToken, where: t.id in ^ids and is_nil(t.revoked_at))
+          |> AccountRepo.update_all(set: [revoked_at: utc_now()])
+
+        n
+    end
   end
 
   # ── internals ────────────────────────────────────────────────────────────
@@ -349,7 +594,7 @@ defmodule SukhiFedi.OAuth do
     {:ok, _row} =
       %OauthAccessToken{}
       |> OauthAccessToken.changeset(attrs)
-      |> Repo.insert()
+      |> AccountRepo.insert()
 
     {:ok,
      %{
@@ -376,7 +621,7 @@ defmodule SukhiFedi.OAuth do
             c.expires_at > ^now,
         select: c
       )
-      |> Repo.update_all(set: [used_at: now])
+      |> AccountRepo.update_all(set: [used_at: now])
 
     case {n, rows} do
       {1, [row]} -> {:ok, row}
@@ -389,7 +634,7 @@ defmodule SukhiFedi.OAuth do
   defp find_refresh_token(token, app_id) when is_binary(token) do
     h = hash(token)
 
-    case Repo.get_by(OauthAccessToken, refresh_token_hash: h, app_id: app_id) do
+    case AccountRepo.get_by(OauthAccessToken, refresh_token_hash: h, app_id: app_id) do
       nil -> {:error, :invalid_grant}
       %OauthAccessToken{revoked_at: %DateTime{}} -> {:error, :invalid_grant}
       tok -> {:ok, tok}
@@ -399,21 +644,15 @@ defmodule SukhiFedi.OAuth do
   defp find_refresh_token(_, _), do: {:error, :invalid_grant}
 
   defp load_token(%OauthAccessToken{} = tok) do
-    app = Repo.get(OauthApp, tok.app_id)
+    app = AccountRepo.get(OauthApp, tok.app_id)
 
     account =
       case tok.account_id do
         nil -> nil
-        id -> Repo.get(SukhiFedi.Schema.Account, id)
+        id -> Accounts.get(id)
       end
 
-    # best-effort touch
-    _ =
-      OauthAccessToken
-      |> where([t], t.id == ^tok.id)
-      |> Repo.update_all(set: [last_used_at: utc_now()])
-
-    {:ok, %{account: account, app: app, scopes: split_scopes(tok.scopes)}}
+    {:ok, %{account: account, app: app, scopes: split_scopes(tok.scopes), token_id: tok.id}}
   end
 
   defp check_redirect_uri(%OauthApp{redirect_uri: registered}, requested)
@@ -430,12 +669,28 @@ defmodule SukhiFedi.OAuth do
   defp check_redirect_uri_equals(a, b) when is_binary(a) and is_binary(b) and a == b, do: :ok
   defp check_redirect_uri_equals(_, _), do: {:error, :invalid_redirect_uri}
 
+  # The one place that says whether an app may ask for a scope. A scope is
+  # granted when the app registered it — with one family that cannot be
+  # listed ahead: Matrix names the device in the scope itself
+  # (`urn:matrix:client:device:<id>`, Client-Server API "OAuth 2.0 API" →
+  # Scope), and the client picks the id. An app that may use the Matrix API
+  # (`urn:matrix:client:api:*`) may name any well-formed device id: at least
+  # 10 unreserved characters, as the spec asks.
+  @matrix_api "urn:matrix:client:api:*"
+  @matrix_device "urn:matrix:client:device:"
+
   defp check_scope_subset(requested, granted) do
-    req = MapSet.new(split_scopes(requested))
     grant = MapSet.new(split_scopes(granted))
 
-    if MapSet.subset?(req, grant), do: :ok, else: {:error, :invalid_scope}
+    if Enum.all?(split_scopes(requested), &granted?(&1, grant)),
+      do: :ok,
+      else: {:error, :invalid_scope}
   end
+
+  defp granted?(@matrix_device <> device_id, grant),
+    do: MapSet.member?(grant, @matrix_api) and Regex.match?(~r/\A[A-Za-z0-9\-._~]{10,}\z/, device_id)
+
+  defp granted?(scope, grant), do: MapSet.member?(grant, scope)
 
   defp normalize_scopes(nil), do: "read"
   defp normalize_scopes(""), do: "read"

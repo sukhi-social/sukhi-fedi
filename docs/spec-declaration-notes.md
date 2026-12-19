@@ -60,7 +60,7 @@ A test SHOULD fail when a declared identifier has no matching "implemented" row 
   "implements": [
     { "href": "https://w3id.org/fep/8b32", "name": "Object Integrity Proofs", "status": "stable" },
     { "href": "https://w3id.org/fep/044f", "name": "Quote posts", "status": "partial" },
-    { "href": "https://sukhi.social/spec/sukhi-0001/1", "name": "Signature scheme fallback", "status": "stable" }
+    { "href": "https://spec.sukhi.social/sukhi-1/1", "name": "Signature scheme fallback", "status": "stable" }
   ]
 }
 ```

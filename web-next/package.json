@@ -7,13 +7,16 @@
     "node": ">=24"
   },
   "scripts": {
-    "dev": "node --watch server/main.ts",
+    "build:sw": "node scripts/build-sw.mjs",
+    "dev": "node scripts/build-sw.mjs && node --watch server/main.ts",
     "start": "node server/main.ts",
     "mock:api": "node mock/api-server.mjs",
-    "dev:mock": "node mock/dev.mjs",
-    "test": "node --test --test-concurrency=1 \"test/*.test.ts\""
+    "dev:mock": "node scripts/build-sw.mjs && node mock/dev.mjs",
+    "test": "node --test --test-concurrency=1 \"test/*.test.ts\"",
+    "bench": "vitest bench --run"
   },
   "dependencies": {
+    "@fontsource-variable/source-sans-3": "^5.3.1",
     "@fontsource/gothic-a1": "^5.3.0",
     "@fontsource/nunito": "^5.3.0",
     "@fontsource/zen-maru-gothic": "^5.3.1",
@@ -23,5 +26,11 @@
     "budoux": "^0.10.1",
     "unpoly": "^3.15.0",
     "uqr": "^0.1.3"
+  },
+  "devDependencies": {
+    "@codspeed/vitest-plugin": "^6.1.1",
+    "esbuild": "^0.28.2",
+    "serwist": "^9.5.13",
+    "vitest": "^4.1.12"
   }
 }

@@ -18,12 +18,13 @@ defmodule SukhiFedi.PullFederation.Puller do
 
   use GenServer
 
+  alias SukhiFedi.Schema.{PullHost, PullPending}
   require Logger
 
   import Ecto.Query
 
   alias SukhiFedi.PullFederation.{Notify, Pull}
-  alias SukhiFedi.Repo
+  alias SukhiFedi.AccountRepo
   alias SukhiShared.Capability
 
   @default_tick 1_000
@@ -34,6 +35,10 @@ defmodule SukhiFedi.PullFederation.Puller do
 
   @doc "Look for work now rather than at the next tick."
   def wake, do: GenServer.cast(__MODULE__, :wake)
+
+  @doc "Is no pull running right now? (The drain waits for this once intake is closed.)"
+  @spec idle?() :: boolean()
+  def idle?, do: GenServer.call(__MODULE__, :idle?)
 
   @doc "Seconds-scale exponential backoff with full jitter, capped."
   @spec backoff_ms(pos_integer()) :: pos_integer()
@@ -57,6 +62,9 @@ defmodule SukhiFedi.PullFederation.Puller do
          %{tick: tick, max: Keyword.get(cfg, :max_concurrent, @default_concurrent), running: %{}}}
     end
   end
+
+  @impl true
+  def handle_call(:idle?, _from, state), do: {:reply, map_size(state.running) == 0, state}
 
   @impl true
   def handle_cast(:wake, state), do: {:noreply, start_due(state)}
@@ -85,7 +93,10 @@ defmodule SukhiFedi.PullFederation.Puller do
   defp start_due(%{running: running, max: max} = state) do
     free = max - map_size(running)
 
-    if free <= 0 or not Capability.advertised?() do
+    # A closed door (SukhiShared.Intake) starts nothing new: a pull writes
+    # what it fetches. The ones already running finish; the rest wait in the
+    # table, exactly as when we are busy.
+    if free <= 0 or SukhiShared.Intake.closed?() or not Capability.advertised?() do
       state
     else
       busy = MapSet.new(Map.values(running))
@@ -110,18 +121,18 @@ defmodule SukhiFedi.PullFederation.Puller do
     now = NaiveDateTime.utc_now()
 
     waiting =
-      from(p in "pull_pending",
+      from(p in PullPending,
         group_by: p.host,
         select: {p.host, min(p.received_at)}
       )
-      |> Repo.all()
+      |> AccountRepo.all()
 
     next =
-      from(h in "pull_hosts",
+      from(h in PullHost,
         where: h.host in ^Enum.map(waiting, &elem(&1, 0)),
         select: {h.host, type(h.next_pull_at, :naive_datetime_usec)}
       )
-      |> Repo.all()
+      |> AccountRepo.all()
       |> Map.new()
 
     waiting
@@ -157,10 +168,10 @@ defmodule SukhiFedi.PullFederation.Puller do
   def record(host, {:error, reason}) do
     ensure_host(host)
 
-    from(h in "pull_hosts", where: h.host == ^host)
-    |> Repo.update_all(inc: [failures: 1], set: [last_error: String.slice(inspect(reason), 0, 300)])
+    from(h in PullHost, where: h.host == ^host)
+    |> AccountRepo.update_all(inc: [failures: 1], set: [last_error: String.slice(inspect(reason), 0, 300)])
 
-    failures = Repo.one(from(h in "pull_hosts", where: h.host == ^host, select: h.failures))
+    failures = AccountRepo.one(from(h in PullHost, where: h.host == ^host, select: h.failures))
     set_next(host, backoff_ms(failures))
     :ok
   end
@@ -169,17 +180,17 @@ defmodule SukhiFedi.PullFederation.Puller do
     ensure_host(host)
     now = NaiveDateTime.utc_now()
 
-    from(h in "pull_hosts", where: h.host == ^host)
-    |> Repo.update_all(set: [next_pull_at: now, failures: 0, last_ok_at: now, last_error: nil])
+    from(h in PullHost, where: h.host == ^host)
+    |> AccountRepo.update_all(set: [next_pull_at: now, failures: 0, last_ok_at: now, last_error: nil])
 
     :ok
   end
 
   # A row for `host` to update; one that is already there is left as it is.
   defp ensure_host(host) do
-    Repo.insert_all(
-      "pull_hosts",
-      [%{host: host, next_pull_at: NaiveDateTime.utc_now(), failures: 0}],
+    AccountRepo.insert_all(
+      PullHost,
+      [%{id: new_id(), host: host, next_pull_at: NaiveDateTime.utc_now(), failures: 0}],
       on_conflict: :nothing,
       conflict_target: [:host]
     )
@@ -188,10 +199,13 @@ defmodule SukhiFedi.PullFederation.Puller do
   defp set_next(host, delay_ms) do
     at = NaiveDateTime.add(NaiveDateTime.utc_now(), delay_ms, :millisecond)
 
-    from(h in "pull_hosts", where: h.host == ^host)
-    |> Repo.update_all(set: [next_pull_at: at])
+    from(h in PullHost, where: h.host == ^host)
+    |> AccountRepo.update_all(set: [next_pull_at: at])
   end
 
   @doc false
   def pending_count, do: length(Notify.pending_hosts(10_000))
+
+  # `insert_all` does not make the UUIDv7 key the schema autogenerates on `insert`.
+  defp new_id, do: Ecto.UUID.generate(version: 7, precision: :monotonic)
 end

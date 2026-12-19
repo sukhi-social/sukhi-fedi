@@ -36,7 +36,7 @@ defmodule SukhiFedi.Web.Admin.RelaysController do
   end
 
   def remove(conn, id) do
-    case Relays.unsubscribe(id) do
+    case Relays.unsubscribe(id, conn.assigns.admin.id) do
       {:ok, relay} ->
         conn
         |> Render.put_flash(:info, "Left #{relay.actor_uri}. The Undo is on its way.")

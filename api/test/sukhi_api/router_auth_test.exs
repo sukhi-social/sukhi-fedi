@@ -13,6 +13,9 @@ defmodule SukhiApi.RouterAuthTest do
 
   use ExUnit.Case, async: false
 
+  @u1 "019a0000-0000-7000-8000-000000000001"
+  @u42 "019a0000-0000-7000-8000-000000000042"
+
   alias SukhiApi.Router
 
   defmodule FakeRpc do
@@ -94,7 +97,7 @@ defmodule SukhiApi.RouterAuthTest do
         {:ok,
          %{
            account: %{
-             id: 42,
+             id: @u42,
              username: "alice",
              display_name: "Alice",
              summary: "hi",
@@ -117,7 +120,7 @@ defmodule SukhiApi.RouterAuthTest do
 
     assert resp.status == 200
     body = JSON.decode!(resp.body)
-    assert body["id"] == "42"
+    assert body["id"] == @u42
     assert body["username"] == "alice"
   end
 
@@ -127,7 +130,7 @@ defmodule SukhiApi.RouterAuthTest do
         {:ok,
          %{
            account: %{
-             id: 1,
+             id: @u1,
              username: "x",
              display_name: "X",
              summary: "",
@@ -160,7 +163,7 @@ defmodule SukhiApi.RouterAuthTest do
       "narrow" =>
         {:ok,
          %{
-           account: %{id: 1, username: "x"},
+           account: %{id: @u1, username: "x"},
            app: %{id: 1, name: "a"},
            scopes: ["read"]
          }}
@@ -223,7 +226,7 @@ defmodule SukhiApi.RouterAuthTest do
   # ── the first-party cookie ────────────────────────────────────────────
 
   @alice %{
-    id: 42,
+    id: @u42,
     username: "alice",
     display_name: "Alice",
     summary: "hi",

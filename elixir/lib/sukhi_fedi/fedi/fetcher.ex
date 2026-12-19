@@ -19,13 +19,19 @@ defmodule SukhiFedi.Fedi.Fetcher do
 
   alias SukhiFedi.Cache.Ets
   alias SukhiShared.UrlGuard
-  alias SukhiFedi.Fedi.{HttpFetch, HttpSignature, JWK}
+  alias SukhiFedi.Fedi.HttpFetch
+  alias SukhiShared.{HttpSignature, JWK}
 
   @accept ~s(application/activity+json, application/ld+json; profile="https://www.w3.org/ns/activitystreams")
   @max_redirects 5
   @receive_timeout 15_000
   @cache_table :fedi_documents
   @cache_ttl_seconds 6 * 3600
+  # A `:fresh` fetch of one document at most this often. A signature that
+  # fails against the cached key asks for one (`Fedi.Verifier`), so without
+  # this a sender could make us fetch a key document on every request just
+  # by signing badly.
+  @fresh_every_seconds 60
 
   @doc """
   Fetches an AP document. `sign_as` is `nil` or a
@@ -44,7 +50,8 @@ defmodule SukhiFedi.Fedi.Fetcher do
   Like `fetch_document/2` but cached — used for signing-key lookups during
   inbound verification, where the same actor document is needed for every
   activity a peer delivers. `:fresh` bypasses the cache (the stale-key
-  retry in `Fedi.Verifier`).
+  retry in `Fedi.Verifier`), at most once a minute per document: a second
+  `:fresh` within the minute is served like a plain cached fetch.
 
   Unsigned by default; `sign_as` is the *receiving* account's signing
   identity (only known for a user-scoped inbox — shared inbox has none).
@@ -54,13 +61,25 @@ defmodule SukhiFedi.Fedi.Fetcher do
   """
   @spec fetch_cached(String.t(), [:fresh], map() | nil) :: {:ok, map()} | {:error, term()}
   def fetch_cached(uri, opts \\ [], sign_as \\ nil) do
-    if :fresh in opts do
+    if :fresh in opts and fresh_allowed?(uri) do
       refresh(uri, sign_as)
     else
       case Ets.get(@cache_table, uri) do
         {:ok, document} -> {:ok, document}
         :miss -> refresh(uri, sign_as)
       end
+    end
+  end
+
+  # True the first time in a minute for `uri`, and marks it.
+  defp fresh_allowed?(uri) do
+    case Ets.get(@cache_table, {:fresh, uri}) do
+      {:ok, _} ->
+        false
+
+      :miss ->
+        Ets.put(@cache_table, {:fresh, uri}, true, @fresh_every_seconds)
+        true
     end
   end
 
@@ -109,7 +128,7 @@ defmodule SukhiFedi.Fedi.Fetcher do
   def get_raw(url, sign_as \\ nil) when is_binary(url) do
     with :ok <- guard(url),
          {:ok, %{status: status, headers: headers, body: body}} <-
-           request(url, signer(sign_as), retry: false) do
+           request(url, signer(sign_as)) do
       {:ok, %{status: status, headers: headers, body: body}}
     end
   end
@@ -129,7 +148,7 @@ defmodule SukhiFedi.Fedi.Fetcher do
           end
 
         %{status: 200, body: body} when is_binary(body) ->
-          JSON.decode(body)
+          HttpFetch.decode_json(body)
 
         %{status: status} ->
           {:error, {:http_status, status}}
@@ -137,17 +156,14 @@ defmodule SukhiFedi.Fedi.Fetcher do
     end
   end
 
-  defp request(url, signer, extra \\ []) do
+  defp request(url, signer) do
     headers =
       case signer do
         nil -> %{"accept" => @accept}
         {private_key, key_id} -> HttpSignature.sign_get(url, private_key, key_id) |> Map.put("accept", @accept)
       end
 
-    HttpFetch.capped_get(
-      url,
-      [headers: headers, redirect: false, finch: SukhiFedi.Finch, receive_timeout: @receive_timeout] ++ extra
-    )
+    HttpFetch.capped_get(url, headers: headers, receive_timeout: @receive_timeout)
   end
 
   defp guard(url) do

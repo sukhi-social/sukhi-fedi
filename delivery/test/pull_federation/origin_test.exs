@@ -1,18 +1,32 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 defmodule SukhiDelivery.PullFederation.OriginTest do
-  # Needs the shared test database (docs/TESTING.md, `--only integration`): the migrations are
-  # the gateway's, so they run with the stack up, not under a bare `mix test`.
+  # Needs the hosigraph store the gateway owns (reached through
+  # `SukhiDelivery.Store`) and PostgreSQL, so it runs against the combined
+  # stack (docs/TESTING.md, `--only integration`), not under a bare `mix test`.
   use ExUnit.Case, async: false
 
   @moduletag :integration
 
+  import Ecto.Query
+
   alias SukhiDelivery.PullFederation.{Fallback, Log, NotifyWorker, Route}
-  alias SukhiDelivery.Repo
+  alias SukhiDelivery.{QueueRepo, Store}
+  alias SukhiDelivery.Schema.Account
   alias SukhiShared.{Capability, PeerCapabilities}
 
+  # The gateway's, which this app does not compile against: named, not aliased.
+  @compile {:no_warn_undefined,
+            [SukhiFedi.Repo, SukhiFedi.Views.Follow, SukhiFedi.Views.PullHead]}
+  @store SukhiFedi.Repo
+  @follow SukhiFedi.Views.Follow
+  @store_views [@follow, SukhiFedi.Views.PullEntry, SukhiFedi.Views.PullHead]
+
   setup do
-    :ok = Ecto.Adapters.SQL.Sandbox.checkout(Repo)
-    Ecto.Adapters.SQL.Sandbox.mode(Repo, {:shared, self()})
+    for view <- @store_views, do: @store.delete_all(view)
+    # TRUNCATE: a row of `accounts` cannot be deleted (its trigger refuses), and CASCADE reaches
+    # what points at it.
+    QueueRepo.query!("TRUNCATE pull_peers, peer_capabilities, accounts CASCADE")
+
     Application.put_env(:sukhi_delivery, :domain, "origin.example")
 
     on_exit(fn ->
@@ -23,25 +37,34 @@ defmodule SukhiDelivery.PullFederation.OriginTest do
     :ok
   end
 
-  defp account(name) do
-    %{rows: [[id]]} =
-      Repo.query!("INSERT INTO accounts (username) VALUES ($1) RETURNING id", [name])
+  defp account(name),
+    do: QueueRepo.insert!(%Account{id: Ecto.UUID.generate(version: 7), username: name}).id
 
-    id
+  # A follow is owned by its follower, so the follower has an account of its own.
+  defp follow(account_id, follower_uri) do
+    follower_id = account("follower#{System.unique_integer([:positive])}")
+
+    attrs = %{
+      follower_uri: follower_uri,
+      follower_id: follower_id,
+      followee_id: account_id,
+      state: "accepted"
+    }
+
+    @follow |> struct() |> @follow.changeset(attrs) |> @store.insert!()
   end
 
-  defp follow(account_id, follower_uri) do
-    Repo.query!(
-      "INSERT INTO follows (follower_uri, followee_id, state) VALUES ($1, $2, 'accepted')",
-      [
-        follower_uri,
-        account_id
-      ]
+  defp peer(host) do
+    QueueRepo.one(
+      from(p in "pull_peers",
+        where: p.host == ^host,
+        select: %{failures: p.failures, notified_through: p.notified_through}
+      )
     )
   end
 
   defp capable(host) do
-    PeerCapabilities.learn(Repo, %{
+    PeerCapabilities.learn(QueueRepo, %{
       "id" => "https://#{host}/users/x",
       "endpoints" => Capability.endpoints(host),
       "generator" => %{"implements" => [%{"href" => Capability.pull_federation()}]}
@@ -80,10 +103,14 @@ defmodule SukhiDelivery.PullFederation.OriginTest do
       capable("flaky.example")
       now = DateTime.utc_now()
 
-      Repo.query!(
-        "INSERT INTO pull_peers (host, failures, notified_at) VALUES ('flaky.example', $1, $2)",
-        [Route.trip(), DateTime.to_naive(now)]
-      )
+      QueueRepo.insert_all("pull_peers", [
+        %{
+          id: Ecto.UUID.dump!(Ecto.UUID.generate(version: 7)),
+          host: "flaky.example",
+          failures: Route.trip(),
+          notified_at: DateTime.to_naive(now)
+        }
+      ])
 
       assert {["https://flaky.example/inbox"], []} =
                Route.split(["https://flaky.example/inbox"], now)
@@ -102,10 +129,9 @@ defmodule SukhiDelivery.PullFederation.OriginTest do
       assert {:ok, %{seq: 2}} = Log.append(a, "a2", activity(2))
       assert {:ok, %{seq: 1}} = Log.append(b, "b1", activity(3))
       assert {:ok, %{seq: 2, id: id}} = Log.append(a, "a2", activity(2))
-      assert is_integer(id)
+      assert is_binary(id)
 
-      assert %{rows: [[2]]} =
-               Repo.query!("SELECT count(*) FROM pull_log WHERE account_id = $1", [a])
+      assert Enum.count(Store.pull_after(nil), &(&1.account_id == a)) == 2
     end
 
     test "retract removes the Create a Delete retracts" do
@@ -115,21 +141,19 @@ defmodule SukhiDelivery.PullFederation.OriginTest do
       assert Log.retract("gone") == 0
     end
 
-    test "prune drops rows past the age limit" do
+    test "prune drops entries past the age limit" do
       a = account("alice")
       {:ok, _} = Log.append(a, "old", activity(1))
       {:ok, _} = Log.append(a, "new", activity(2))
 
-      Repo.query!(
-        "UPDATE pull_log SET inserted_at = now() - interval '30 days' WHERE activity_id = 'old'"
-      )
+      later = DateTime.add(DateTime.utc_now(), (Log.keep_days() + 1) * 86_400, :second)
+      assert Log.prune(later) == 2
+      assert Store.pull_after(nil) == []
 
-      assert Log.prune() == 1
-      assert %{rows: [["new"]]} = Repo.query!("SELECT activity_id FROM pull_log")
-
-      # The gateway is told how far pruning reached, so a puller behind it can
-      # be sent to resync rather than silently missing rows.
-      assert %{rows: [[1]]} = Repo.query!("SELECT pruned_through FROM pull_heads WHERE account_id = $1", [a])
+      # The gateway is told how far pruning reached (a puller behind it is sent to
+      # resync rather than silently missing entries), and the numbers go on from there.
+      assert @store.get_by(SukhiFedi.Views.PullHead, account_id: a).pruned_through == 2
+      assert {:ok, %{seq: 3}} = Log.append(a, "next", activity(3))
     end
   end
 
@@ -174,8 +198,7 @@ defmodule SukhiDelivery.PullFederation.OriginTest do
       # Nothing new: no second request (Bypass would fail on an unexpected call).
       assert :ok = run("pull.example")
 
-      assert %{rows: [[0]]} =
-               Repo.query!("SELECT failures FROM pull_peers WHERE host = 'pull.example'")
+      assert %{failures: 0} = peer("pull.example")
     end
 
     test "an actor the host does not follow is not mentioned", %{bypass: bypass} do
@@ -197,7 +220,7 @@ defmodule SukhiDelivery.PullFederation.OriginTest do
       end)
 
       assert {:snooze, 7} = run("pull.example")
-      assert %{rows: []} = Repo.query!("SELECT 1 FROM pull_peers WHERE failures > 0")
+      assert QueueRepo.all(from(p in "pull_peers", where: p.failures > 0, select: p.host)) == []
     end
 
     test "a host that does not serve the endpoint is pushed to at once", %{
@@ -209,12 +232,8 @@ defmodule SukhiDelivery.PullFederation.OriginTest do
 
       assert :ok = run("pull.example")
 
-      assert %{rows: [[1, through]]} =
-               Repo.query!(
-                 "SELECT failures, notified_through FROM pull_peers WHERE host = 'pull.example'"
-               )
-
-      assert through > 0
+      assert %{failures: 1, notified_through: through} = peer("pull.example")
+      assert is_binary(through)
     end
 
     test "transient failure errors for a retry, and the last attempt falls back to push", %{
@@ -238,8 +257,7 @@ defmodule SukhiDelivery.PullFederation.OriginTest do
                  max_attempts: 6
                })
 
-      assert %{rows: [[2]]} =
-               Repo.query!("SELECT failures FROM pull_peers WHERE host = 'pull.example'")
+      assert %{failures: 2} = peer("pull.example")
     end
   end
 
@@ -254,10 +272,8 @@ defmodule SukhiDelivery.PullFederation.OriginTest do
       # still moves so the backlog is not retried forever.
       assert Fallback.push("pull.example") >= 0
 
-      assert %{rows: [[through]]} =
-               Repo.query!("SELECT notified_through FROM pull_peers WHERE host = 'pull.example'")
-
-      assert through > 0
+      assert %{notified_through: through} = peer("pull.example")
+      assert is_binary(through)
     end
   end
 end

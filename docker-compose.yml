@@ -68,9 +68,22 @@ services:
       RELEASE_COOKIE: ${ERLANG_COOKIE:?set ERLANG_COOKIE to a random secret — openssl rand -hex 32}
       PLUGIN_NODES: api@api
       DOMAIN: ${DOMAIN:-localhost:4000}
+      # Where the admin screens (web-gov) live. Empty → https://gov.<DOMAIN>.
+      GOV_URL: ${GOV_URL:-}
+      # Bundled legal set: sukhi or natadeco. No default — unset refuses to start
+      # unless legal.dir is set. See docs/ENV.md.
+      LEGAL_FLAVOR: ${LEGAL_FLAVOR:-}
+      # Token introspection for sukhi-matrix; both empty → off. See docs/ENV.md.
+      OAUTH_INTROSPECTION_CLIENT_ID: ${OAUTH_INTROSPECTION_CLIENT_ID:-}
+      OAUTH_INTROSPECTION_CLIENT_SECRET: ${OAUTH_INTROSPECTION_CLIENT_SECRET:-}
       # Addon selection. Comma list of ids, or "all". See docs/ADDONS.md.
       ENABLED_ADDONS: ${ENABLED_ADDONS:-all}
       DISABLE_ADDONS: ${DISABLE_ADDONS:-}
+      # The server's own translator. Empty = none (people can still bring a
+      # DeepL key). With `--profile translate`, set it to http://translate:5000.
+      LIBRETRANSLATE_URL: ${LIBRETRANSLATE_URL:-}
+      # `closed` stops new applications to join. See docs/JOIN.md.
+      JOIN_APPLICATIONS: ${JOIN_APPLICATIONS:-open}
     labels:
       com.centurylinklabs.watchtower.enable: "true"
     depends_on:
@@ -80,24 +93,20 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
-  # Retired in production (v0.3.0). The native SukhiFedi.Fedi service inside
-  # the gateway answers all fedify.*.v1 subjects now, so this container is
-  # not started. Kept behind the `disabled` profile as a rollback path and
-  # as the oracle for golden fixtures — bring it back with
-  # `docker-compose --profile disabled up bun` if ever needed.
-  bun:
-    profiles: ["disabled"]
-    image: ghcr.io/${SUKHI_REPO_OWNER:-nyanrus}/sukhi-fedi-bun:${SUKHI_VERSION:-v1}
+  # ── The server's own translator (opt-in) ─────────────────────────────────
+  # `docker compose --profile translate up -d`, and put
+  #   LIBRETRANSLATE_URL=http://translate:5000
+  # in `.env` so the gateway finds it. Only the languages sukhi offers are
+  # loaded (ja, en, ko). Not published: the gateway is the only caller.
+  # Expect on the order of 1–2 GB of RAM with two workers — measure on your
+  # box before relying on it (docs/TRANSLATION.md); too big for the small
+  # free-tier boxes, where people can use their own DeepL key instead.
+  translate:
+    profiles: ["translate"]
+    image: ghcr.io/${SUKHI_REPO_OWNER:-nyanrus}/sukhi-fedi-translate:${SUKHI_VERSION:-v1}
     logging: *logging
-    environment:
-      NATS_URL: nats://nats:4222
-      ENABLED_ADDONS: ${ENABLED_ADDONS:-all}
-      DISABLE_ADDONS: ${DISABLE_ADDONS:-}
     labels:
       com.centurylinklabs.watchtower.enable: "true"
-    depends_on:
-      nats:
-        condition: service_healthy
     restart: unless-stopped
 
   # ── Delivery node ────────────────────────────────────────────────────────
@@ -155,7 +164,7 @@ services:
   # Sits between the edge and the gateway. Only `/login` is challenged —
   # everything else (federation, API, OAuth, static) is ALLOW-listed in
   # config/anubis/botPolicies.yaml so SPA fetches and ActivityPub
-  # delivery keep working. See docs/anubis.md for the rationale.
+  # delivery keep working. See docs/anubis.ja.md for the rationale.
   #
   # The edge (Coolify, nginx, host) should now route HTTP traffic to
   # this service on port 8080 instead of `gateway:4000`. Anubis itself

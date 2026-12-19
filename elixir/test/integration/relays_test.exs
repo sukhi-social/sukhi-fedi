@@ -22,7 +22,11 @@ defmodule SukhiFedi.Integration.RelaysTest do
   alias SukhiFedi.AP.Instructions
   alias SukhiFedi.AP.Instructions.{Follows, Relayed}
   alias SukhiFedi.Relays
-  alias SukhiFedi.Schema.{Account, InstanceBlock, Note, Notification, Relay}
+  alias SukhiFedi.AccountRepo
+  alias SukhiFedi.Schema.{Account, AdminAudit}
+  alias SukhiFedi.Views.Note
+  alias SukhiFedi.Views.Notification
+  alias SukhiFedi.Views.Relay
 
   @public "https://www.w3.org/ns/activitystreams#Public"
   @relay_actor "https://relay.example/actor"
@@ -41,11 +45,66 @@ defmodule SukhiFedi.Integration.RelaysTest do
     test "Accept opens the subscription; Reject closes it" do
       relay = pending_relay!()
 
-      Follows.maybe_handle_relay_reply(%{"type" => "Accept", "actor" => @relay_actor})
+      Follows.maybe_handle_relay_reply(%{
+        "type" => "Accept",
+        "actor" => @relay_actor,
+        "object" => relay.follow_activity_id
+      })
+
       assert Repo.get!(Relay, relay.id).state == "accepted"
 
-      Follows.maybe_handle_relay_reply(%{"type" => "Reject", "actor" => @relay_actor})
+      Follows.maybe_handle_relay_reply(%{
+        "type" => "Reject",
+        "actor" => @relay_actor,
+        "object" => relay.follow_activity_id
+      })
+
       assert Repo.get!(Relay, relay.id).state == "rejected"
+    end
+
+    test "an answer that echoes our Follow without its id still counts" do
+      relay = pending_relay!()
+
+      Follows.maybe_handle_relay_reply(%{
+        "type" => "Accept",
+        "actor" => @relay_actor,
+        "object" => %{"type" => "Follow", "actor" => relay.follow_actor_uri, "object" => @public}
+      })
+
+      assert Repo.get!(Relay, relay.id).state == "accepted"
+    end
+
+    test "the relay actor's answer to something else leaves the subscription alone" do
+      relay = accepted_relay!()
+
+      for object <- [
+            "https://#{SukhiFedi.Config.domain!()}/follows/someone-else",
+            %{"type" => "Follow", "object" => "https://relay.example/users/bob"},
+            %{"type" => "QuoteRequest", "id" => "https://#{SukhiFedi.Config.domain!()}/q/1"},
+            nil
+          ] do
+        Follows.maybe_handle_relay_reply(%{
+          "type" => "Reject",
+          "actor" => @relay_actor,
+          "object" => object
+        })
+
+        assert Repo.get!(Relay, relay.id).state == "accepted",
+               "#{inspect(object)} must not close the subscription"
+      end
+    end
+
+    test "a row from before the Follow's id was kept still takes a bare id" do
+      relay =
+        Repo.insert!(%Relay{actor_uri: @relay_actor, inbox_uri: @relay_inbox, state: "pending"})
+
+      Follows.maybe_handle_relay_reply(%{
+        "type" => "Accept",
+        "actor" => @relay_actor,
+        "object" => "https://#{SukhiFedi.Config.domain!()}/activities/follow/old"
+      })
+
+      assert Repo.get!(Relay, relay.id).state == "accepted"
     end
 
     test "an Accept from someone who is not a relay we asked settles nothing" do
@@ -53,7 +112,8 @@ defmodule SukhiFedi.Integration.RelaysTest do
 
       Follows.maybe_handle_relay_reply(%{
         "type" => "Accept",
-        "actor" => "https://stranger.example/users/bob"
+        "actor" => "https://stranger.example/users/bob",
+        "object" => relay.follow_activity_id
       })
 
       assert Repo.get!(Relay, relay.id).state == "pending"
@@ -75,11 +135,12 @@ defmodule SukhiFedi.Integration.RelaysTest do
     end
   end
 
-  describe "unsubscribe/1" do
+  describe "unsubscribe/2" do
     test "sends the Undo that echoes our Follow, then drops the row" do
       relay = accepted_relay!()
+      admin = local!("relay_admin")
 
-      assert {:ok, _} = manual(fn -> Relays.unsubscribe(relay.id) end)
+      assert {:ok, _} = manual(fn -> Relays.unsubscribe(relay.id, admin.id) end)
 
       assert [job] = delivered_jobs()
       assert job.args["inbox_url"] == @relay_inbox
@@ -94,20 +155,30 @@ defmodule SukhiFedi.Integration.RelaysTest do
       assert undo["object"]["object"] == @public
 
       assert Repo.get(Relay, relay.id) == nil
+
+      audit = AccountRepo.get_by!(AdminAudit, action: "relay_unsubscribed")
+      assert audit.admin_account_id == admin.id
+      assert audit.target_domain == "relay.example"
+      assert audit.metadata["actor_uri"] == @relay_actor
     end
 
     test "a row from before we recorded the Follow leaves locally, quietly" do
       relay =
-        Repo.insert!(%Relay{actor_uri: @relay_actor, inbox_uri: @relay_inbox, state: "accepted"})
+        Repo.insert!(Relay.changeset(%Relay{}, %{actor_uri: @relay_actor, inbox_uri: @relay_inbox, state: "accepted"}))
 
-      assert {:ok, _} = manual(fn -> Relays.unsubscribe(relay.id) end)
+      admin = local!("relay_admin")
+
+      assert {:ok, _} = manual(fn -> Relays.unsubscribe(relay.id, admin.id) end)
 
       assert delivered_jobs() == []
       assert Repo.get(Relay, relay.id) == nil
     end
 
-    test "an unknown id is not found" do
-      assert {:error, :not_found} = Relays.unsubscribe(999_999)
+    test "an unknown id is not found, and writes no audit" do
+      admin = local!("relay_admin")
+
+      assert {:error, :not_found} = Relays.unsubscribe(999_999, admin.id)
+      refute AccountRepo.exists?(from(a in AdminAudit, where: a.admin_account_id == ^admin.id))
     end
   end
 
@@ -170,6 +241,40 @@ defmodule SukhiFedi.Integration.RelaysTest do
       assert :not_public = Relayed.maybe_ingest(followers, "relay.example")
     end
 
+    test "Public on the activity does not open a followers-only note inside it" do
+      # The note's own audience is what would be stored, so it is the one
+      # that is read: a relay (or anyone) wrapping a followers-only note
+      # in a public-looking Create does not make it public.
+      uri = remote_note!("https://origin.example/notes/7")
+
+      wrapped = %{
+        "type" => "Create",
+        "actor" => "https://origin.example/users/a",
+        "to" => [@public],
+        "object" => %{
+          "type" => "Note",
+          "id" => uri,
+          "attributedTo" => "https://origin.example/users/a",
+          "to" => ["https://origin.example/users/a/followers"]
+        }
+      }
+
+      assert :not_public = Relayed.maybe_ingest(wrapped, "relay.example")
+      assert :not_public = Relayed.maybe_ingest(wrapped, "relay.example", true)
+    end
+
+    test "a note the origin keeps to followers is not taken on a relay's word" do
+      # The relay's Announce says Public; the note we hold (as its origin
+      # serves it) says followers. The note wins.
+      uri = remote_note!("https://origin.example/notes/8", "followers")
+
+      announce = %{"type" => "Announce", "actor" => @relay_actor, "object" => uri, "to" => [@public]}
+      assert :not_public = Relayed.maybe_ingest(announce, "relay.example")
+
+      bare = %{"type" => "Create", "actor" => "https://origin.example/users/a", "object" => uri, "to" => [@public]}
+      assert :not_public = Relayed.maybe_ingest(bare, "relay.example")
+    end
+
     test "our own post bounced back by the relay is not mirrored again" do
       alice = local!("relay_boomerang")
       uri = "https://#{SukhiFedi.Config.domain!()}/users/#{alice.username}/notes/1"
@@ -178,7 +283,7 @@ defmodule SukhiFedi.Integration.RelaysTest do
     end
 
     test "a suspended instance cannot walk in through the relay" do
-      Repo.insert!(%InstanceBlock{domain: "blocked.example", severity: "suspend"})
+      SukhiFedi.Servers.put("blocked.example", %{block_severity: "suspend"}) |> Repo.insert_or_update!()
       uri = remote_note!("https://blocked.example/notes/1")
 
       assert :blocked = Relayed.maybe_ingest(create(uri), "relay.example")
@@ -282,7 +387,7 @@ defmodule SukhiFedi.Integration.RelaysTest do
 
       assert :not_public = Relayed.maybe_ingest(followers_only, "relay.example", true)
 
-      Repo.insert!(%InstanceBlock{domain: "blocked.example", severity: "suspend"})
+      SukhiFedi.Servers.put("blocked.example", %{block_severity: "suspend"}) |> Repo.insert_or_update!()
       remote_author!("blocked.example")
 
       assert :blocked =
@@ -347,7 +452,7 @@ defmodule SukhiFedi.Integration.RelaysTest do
           inbox_uri: @relay_inbox,
           state: state,
           follow_actor_uri: "https://#{SukhiFedi.Config.domain!()}/users/admin",
-          inserted_at: ~U[2026-08-21 00:00:00Z]
+          registered_at: ~U[2026-08-21 00:00:00Z]
         }
       end
 
@@ -365,7 +470,7 @@ defmodule SukhiFedi.Integration.RelaysTest do
   # ── helpers ──────────────────────────────────────────────────────────────
 
   defp local!(username) do
-    Repo.insert!(%Account{username: username, display_name: username, summary: ""})
+    insert_account!(%Account{username: username, display_name: username, summary: ""})
   end
 
   defp pending_relay! do
@@ -390,9 +495,9 @@ defmodule SukhiFedi.Integration.RelaysTest do
 
   # A note already in the mirror: `fetch_and_mirror/1` returns it without
   # reaching for the network, so the ingest path is testable end to end.
-  defp remote_note!(ap_id) do
+  defp remote_note!(ap_id, visibility \\ "public") do
     author =
-      Repo.insert!(%Account{
+      insert_account!(%Account{
         username: "rn_#{System.unique_integer([:positive])}",
         display_name: "rn",
         summary: "",
@@ -400,10 +505,10 @@ defmodule SukhiFedi.Integration.RelaysTest do
         actor_uri: "https://#{URI.parse(ap_id).host}/users/a"
       })
 
-    Repo.insert!(%Note{
+    insert_note!(%Note{
       account_id: author.id,
       content: "relayed",
-      visibility: "public",
+      visibility: visibility,
       ap_id: ap_id
     })
 
@@ -413,7 +518,7 @@ defmodule SukhiFedi.Integration.RelaysTest do
   # The shadow Account a mirrored note hangs off. Without it `Mirror`
   # would ingest the actor over the network, which this env cannot do.
   defp remote_author!(host) do
-    Repo.insert!(%Account{
+    insert_account!(%Account{
       username: "ra_#{System.unique_integer([:positive])}",
       display_name: "ra",
       summary: "",

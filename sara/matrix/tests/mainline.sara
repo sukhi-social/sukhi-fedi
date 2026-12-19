@@ -1,0 +1,16 @@
+(* 出力: main = (<(("m.room.create" | "") | "CREATE"), (("m.room.join_rules" | "") | "IJR"), (("m.room.member" | "@alice") | "IMA"), (("m.room.member" | "@bob") | "IMB"), (("m.room.member" | "@charlie") | "IMC"), (("m.room.member" | "@zara") | "IMZ"), (("m.room.power_levels" | "") | "PA2"), (("m.room.topic" | "") | "TY")> | <>) *)
+(* SPDX-License-Identifier: AGPL-3.0-or-later *)
+(* 力に関係ないイベントは、時刻ではなく mainline の順で並ぶ。
+   TX のほうが新しい時刻だが、古い power_levels(PA1)の上で書かれたので先に照らされ、
+   新しい power_levels(PA2)の上の TY があとから上書きする *)
+use matrix.event;
+use matrix.auth;
+use matrix.build;
+use matrix.stateres;
+
+pa1 := 8 -> power "PA1" "@alice" <("@alice" | 100), ("@bob" | 50)> <"CREATE", "IMA", "IPOWER">;
+pa2 := 9 -> power "PA2" "@alice" <("@alice" | 100), ("@bob" | 60)> <"CREATE", "IMA", "PA1">;
+tx := 30 -> topic "TX" "@alice" <"CREATE", "IMA", "PA1">;
+ty := 20 -> topic "TY" "@alice" <"CREATE", "IMA", "PA2">;
+
+main := <<pa1, pa2, tx> -> withEvents, <pa1, pa2, ty> -> withEvents> -> resolve (initialEvents ++ <pa1, pa2, tx, ty>) tryAuthorize;

@@ -3,15 +3,16 @@ defmodule SukhiFedi.Schema.Announcement do
   use Ecto.Schema
   import Ecto.Changeset
 
-  schema "announcements" do
-    field :content, :string
-    field :published, :boolean, default: false
-    field :all_day, :boolean, default: false
-    field :starts_at, :utc_datetime
-    field :ends_at, :utc_datetime
-    field :published_at, :utc_datetime
+  @primary_key {:id, Ecto.UUID, autogenerate: [version: 7, precision: :monotonic]}
 
-    has_many :dismissals, SukhiFedi.Schema.AnnouncementDismissal
+  schema "announcements" do
+    field(:content, :string)
+    field(:published, :boolean, default: false)
+    field(:all_day, :boolean, default: false)
+    field(:starts_at, :utc_datetime)
+    field(:ends_at, :utc_datetime)
+    field(:published_at, :utc_datetime)
+
 
     timestamps(type: :utc_datetime, inserted_at: :created_at, updated_at: :updated_at)
   end

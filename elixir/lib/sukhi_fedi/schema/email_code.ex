@@ -9,14 +9,17 @@ defmodule SukhiFedi.Schema.EmailCode do
   (account, purpose) — requesting again replaces it.
   """
 
-  schema "email_codes" do
-    field :email, :string
-    field :purpose, :string
-    field :code_hash, :string
-    field :attempts, :integer, default: 0
-    field :expires_at, :utc_datetime
+  @primary_key {:id, Ecto.UUID, autogenerate: [version: 7, precision: :monotonic]}
+  @foreign_key_type Ecto.UUID
 
-    belongs_to :account, SukhiFedi.Schema.Account
+  schema "email_codes" do
+    field(:email, :string)
+    field(:purpose, :string)
+    field(:code_hash, :string)
+    field(:attempts, :integer, default: 0)
+    field(:expires_at, :utc_datetime)
+
+    belongs_to(:account, SukhiFedi.Schema.Account)
 
     timestamps(type: :utc_datetime, inserted_at: :created_at, updated_at: false)
   end

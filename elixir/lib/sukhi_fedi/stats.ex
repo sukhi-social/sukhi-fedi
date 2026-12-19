@@ -11,16 +11,10 @@ defmodule SukhiFedi.Stats do
 
   import Ecto.Query
 
-  alias SukhiFedi.{HotCache, Repo}
+  alias SukhiFedi.{HotCache, AccountRepo, Repo}
 
-  alias SukhiFedi.Schema.{
-    Account,
-    Follow,
-    InstanceBlock,
-    Note,
-    OauthAccessToken,
-    Report
-  }
+  alias SukhiFedi.Schema.{Account, OauthAccessToken}
+  alias SukhiFedi.Views.{Follow, Note, Report, Server}
 
   @doc """
   Return a dashboard-shaped map. A call within 30 seconds of the last one
@@ -37,13 +31,13 @@ defmodule SukhiFedi.Stats do
     minus_7d = DateTime.add(now, -7 * 86_400, :second)
     minus_30d = DateTime.add(now, -30 * 86_400, :second)
 
-    accounts_total = Repo.aggregate(Account, :count, :id)
+    accounts_total = AccountRepo.aggregate(Account, :count, :id)
 
     accounts_suspended =
-      Repo.aggregate(from(a in Account, where: not is_nil(a.suspended_at)), :count, :id)
+      AccountRepo.aggregate(from(a in Account, where: not is_nil(a.suspended_at)), :count, :id)
 
     accounts_admins =
-      Repo.aggregate(from(a in Account, where: a.is_admin == true), :count, :id)
+      AccountRepo.aggregate(from(a in Account, where: a.is_admin == true), :count, :id)
 
     active_7d = count_active_since(minus_7d)
     active_30d = count_active_since(minus_30d)
@@ -51,14 +45,15 @@ defmodule SukhiFedi.Stats do
     statuses_total = Repo.aggregate(Note, :count, :id)
 
     statuses_last_24h =
-      Repo.aggregate(from(n in Note, where: n.created_at > ^minus_1d), :count, :id)
+      Repo.aggregate(from(n in Note, where: n.registered_at > ^minus_1d), :count, :id)
 
     statuses_last_7d =
-      Repo.aggregate(from(n in Note, where: n.created_at > ^minus_7d), :count, :id)
+      Repo.aggregate(from(n in Note, where: n.registered_at > ^minus_7d), :count, :id)
 
     known_domains = count_known_domains()
 
-    blocked_domains = Repo.aggregate(InstanceBlock, :count, :id)
+    blocked_domains =
+      Repo.aggregate(from(s in Server, where: not is_nil(s.block_severity)), :count, :id)
 
     open_reports =
       Repo.aggregate(from(r in Report, where: r.status == "open"), :count, :id)
@@ -66,7 +61,8 @@ defmodule SukhiFedi.Stats do
     resolved_reports_7d =
       Repo.aggregate(
         from(r in Report,
-          where: r.status == "resolved" and not is_nil(r.resolved_at) and r.resolved_at > ^minus_7d
+          where:
+            r.status == "resolved" and not is_nil(r.resolved_at) and r.resolved_at > ^minus_7d
         ),
         :count,
         :id
@@ -104,12 +100,14 @@ defmodule SukhiFedi.Stats do
     # Distinct accounts that touched an access token recently (the OAuth
     # layer refreshes `last_used_at` on every `verify_bearer`).
     query =
-      from t in OauthAccessToken,
-        where: not is_nil(t.account_id) and not is_nil(t.last_used_at) and t.last_used_at > ^since,
+      from(t in OauthAccessToken,
+        where:
+          not is_nil(t.account_id) and not is_nil(t.last_used_at) and t.last_used_at > ^since,
         distinct: t.account_id,
         select: t.account_id
+      )
 
-    Repo.aggregate(subquery(query), :count, :account_id)
+    query |> AccountRepo.all() |> length()
   end
 
   defp count_known_domains do
@@ -117,10 +115,11 @@ defmodule SukhiFedi.Stats do
     # remote domains we know about is the set of distinct hosts across
     # those URIs (plus local, minus nil parses).
     query =
-      from f in Follow,
+      from(f in Follow,
         where: not is_nil(f.follower_uri),
         select: f.follower_uri,
         distinct: true
+      )
 
     query
     |> Repo.all()

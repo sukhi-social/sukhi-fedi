@@ -1,10 +1,11 @@
 # Misskey API — planned surface
 
-> **Status: not implemented.** This is a design map, not a contract.
-> No Misskey REST routes exist yet — `bun/addons/misskey_api/manifest.ts`
-> is a placeholder shell and the `api/` plugin node carries only
-> `mastodon_*` capabilities. This document records the intended shape
-> so the work can be picked up without re-deciding it. See
+> **Status: mostly not implemented.** This is a design map, not a contract.
+> The only Misskey-shaped routes are the compose draft
+> (`/api/i/notes/drafts`) and the custom emoji directory (`/api/emojis`,
+> `/api/emoji`); none of the planned routes below exist yet. This document
+> records the intended shape so the work can be picked up without
+> re-deciding it. See
 > [`TODO.md`](../TODO.md) for the punch-list and
 > [`OPEN_QUESTIONS.md`](../OPEN_QUESTIONS.md) Q3 for the addon-granularity
 > decision.
@@ -89,6 +90,6 @@ before writing the auth capability (OPEN_QUESTIONS Q3).
 - **Quote notes.** No quote storage today (`quote_of_ap_id` was
   retired). `/api/notes/create` with `renoteId` + text would need the
   column reinstated first.
-- **IDs.** Internally bigserial, rendered as decimal strings — the
-  same as the Mastodon surface. Misskey clients expecting aid/aidx
+- **IDs.** As on the Mastodon surface: an account has a UUIDv7, a
+  store record an integer rendered as a decimal string. Misskey clients expecting aid/aidx
   ordering may see non-chronological ids.

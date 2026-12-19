@@ -30,6 +30,9 @@ defmodule SukhiFedi.Web.WebSurfaceTest do
     "post /login/passkey/options",
     "post /login/passkey",
     "post /logout",
+    # the browser's accounts, one at a time (switch / sign one out); cookie only
+    "post /auth/sessions/primary",
+    "post /auth/sessions/remove",
     "post /signup/email/request",
     "post /signup/email/confirm",
     "post /signup/session",
@@ -61,6 +64,11 @@ defmodule SukhiFedi.Web.WebSurfaceTest do
     "post /settings/passkeys/:id/delete",
     "get /settings/sessions",
     "post /settings/sessions/:id/revoke",
+    # the Matrix account page's calls: the same cookie and re-proof as the
+    # ones above, and 404 while the addon is off
+    "get /settings/matrix/state",
+    "post /settings/matrix/devices/:device_id/sign_out",
+    "post /settings/matrix/reset",
 
     # ── Self-cleanup (archive own old posts; cookie-gated, reauth on execute)
     "post /settings/cleanup/preview",
@@ -71,16 +79,12 @@ defmodule SukhiFedi.Web.WebSurfaceTest do
     "post /settings/close/request",
     "post /settings/close/cancel",
 
-    # ── Static assets for the SPA + login page
+    # ── The few files the gateway hands out itself (custom emoji, the
+    #    placeholder avatar) — no page, icon or manifest: those are the web front's
     "get /static/*path",
 
-    # ── The SPA's own pages (/signup, /lists/:id, ...) have no route of their
-    #    own: this one answers them with the shell, for exactly the paths the
-    #    build lists in routes.json (SukhiFedi.Web.SpaRoutes). A page is a
-    #    static shell with no data in it, so there is nothing to decide per page.
-    #
-    # ── SvelteKit's client-side navigation data (`<path>/__data.json`),
-    #    answered by the SSR renderer when SSR_URL is set; 404 otherwise
+    # ── Anything no route above names: a page of a web front (WEB_UPSTREAMS)
+    #    when one claims it, the `/@alice` preview for a crawler, else 404
     "get /*path",
 
     # ── ActivityPub / well-known (handled natively by Elixir)
@@ -120,18 +124,6 @@ defmodule SukhiFedi.Web.WebSurfaceTest do
 
     # ── Human-facing HTML + JSON proxy for nodeinfo lookup
     "get /",
-    "get /_app/*path",
-    "get /twemoji/*path",
-    "get /favicon.ico",
-    "get /favicon.png",
-    "get /apple-touch-icon.png",
-    "get /icon-512.png",
-    "get /icon-192.png",
-    "get /icon-maskable-512.png",
-    "get /manifest.webmanifest",
-    "get /hinata.png",
-    "get /hinata-signup.png",
-    "get /service-worker.js",
     "get /posts/:id",
     "get /d/:slug/p/:id",
     "get /api/nodeinfo",
@@ -143,6 +135,11 @@ defmodule SukhiFedi.Web.WebSurfaceTest do
     # `/up` says only "the BEAM answers". Deliberately no version, no
     # counts — a load balancer needs one bit, and one bit is all it gets.
     "get /up",
+
+    # `/.sukhi/intake.json` is the same shape: open or closed since when,
+    # why, and when to come back (SukhiShared.Intake.public/1). No path,
+    # no count, no backup location; it never touches the store.
+    "get /.sukhi/intake.json",
 
     # ── Mastodon/Misskey REST API — dispatched to plugin nodes
     "get /api/v1/streaming",
@@ -161,10 +158,32 @@ defmodule SukhiFedi.Web.WebSurfaceTest do
     # changeset, and storage that keeps no IP. Reading it is admin-only
     # (`/api/v1/admin/feedback`, behind the `match` below).
     "post /api/v1/feedback",
+    # Asking to join: no account yet, so open; held by a per-peer limit
+    # (10 / 15 min, one bucket for the family) at the route, a per-address
+    # mail limit in the context, and a changeset on every field. Applications
+    # nobody confirmed are deleted after three hours.
+    "post /api/v1/join",
+    "post /api/v1/join/*_",
     "match /api/v1/*_",
+    "match /api/v1-bonfire/*_",
+    "match /api/i/*_",
+    "match /api/emojis",
+    "match /api/emoji",
     "match /api/admin/*_",
     "match /api/v2/*_",
-    "match /oauth/*_"
+    # Where the authorization server is (RFC 8414): public by its nature,
+    # endpoint addresses only.
+    "get /.well-known/oauth-authorization-server",
+    # Matrix clients register themselves before anyone signs in (RFC 7591);
+    # ClientRegistration decides what is accepted. 404 while the addon is off.
+    "match /oauth/register",
+    # Token, revoke and authorize; introspect answers only its one client's
+    # credentials, and is 404 while none is set.
+    "match /oauth/*_",
+
+    # ── Matrix (the :matrix addon; 404 unless instance.json turns it on)
+    "match /_matrix/*_",
+    "get /.well-known/matrix/*_"
   ]
 
   # Must not answer a stranger. Each one says why, and how it is held shut.

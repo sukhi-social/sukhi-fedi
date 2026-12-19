@@ -30,7 +30,7 @@ does **only** its own job:
 | --- | --- | --- | --- |
 | Transport | `api/capabilities/`, `elixir/web/` controllers | HTTP parsing, status codes, content-type, pagination params | business rules, queries, visibility |
 | Verify | inbox signature verify, `Router` bearer auth | *who is speaking* | parsing the payload it guards |
-| Normalize | `bun/handlers/inbox.ts` parsers, `decode_*_attrs` | raw bytes → typed instruction/attrs | DB access, side effects |
+| Normalize | `SukhiFedi.Fedi.Inbox` parsers, `decode_*_attrs` | raw bytes → typed instruction/attrs | DB access, side effects |
 | Context | `elixir/lib/sukhi_fedi/*.ex` (Notes, Social, Timelines, …) | business rules, authorization, queries | HTTP shapes, JSON rendering |
 | Schema | `schema/*.ex` changesets | field validation, coercion, **sanitization** | queries, network |
 | Egress | `UrlGuard`, delivery worker, fedify sign | *who we speak to* | building the payload it sends |
@@ -48,10 +48,10 @@ The inbox is the model for any untrusted entry point
    the payload (`inbox_controller.ex`, the `raw_body` assign). No parse before proof.
 2. **Bind identity to content** — the signer's host travels with the
    activity, and `Instructions.trusted_inline_origin?/2`
-   (`ap/instructions.ex:96`) refuses inline data whose claimed actor
+   (`ap/instructions.ex:180`) refuses inline data whose claimed actor
    lives elsewhere. Forwarded activities get the narrow path only
    (independent re-fetch), never the trusting one.
-3. **Classify at the edge, once** — `bun/handlers/inbox.ts` turns raw
+3. **Classify at the edge, once** — `SukhiFedi.Fedi.Inbox` turns raw
    JSON-LD into a small typed *instruction*. Everything after the
    classifier handles instructions, not raw maps. Deep code never
    re-digs into remote JSON "just to grab one more field" — if a
@@ -73,8 +73,13 @@ definition. The current set:
 | Who may see a note | `Notes.Read.visible_to?/2` (`notes/read.ex:61`) | single read, thread context, polls, interactions |
 | Which rows a viewer's query may return | `WHERE` clauses + `scope_profile_statuses/3` (`notes/read.ex:87`, `timelines.ex:76,117`) | every timeline |
 | Which hosts we may fetch/POST | `SukhiShared.UrlGuard.safe?/1` (`shared/lib/sukhi_shared/url_guard.ex`; checked at `delivery/worker.ex:51`) — one copy, a path dependency of the gateway and delivery | every outbound HTTP |
+| How a request is signed and a signature checked | `SukhiShared.HttpSignature` + `SukhiShared.JWK` (`shared/lib/sukhi_shared/`) — pure `:crypto`, no DB, no network; the delivery worker signs with it in process, so the private key stays on the node | outbound delivery, authorized fetch, inbox verification |
 | Which HTML may be stored | `HTML.sanitize/1` + `HTML.Scrubber` (`html.ex:20`) | every content/bio changeset |
-| Which inline AP data is trustworthy | `trusted_inline_origin?/2` (`ap/instructions.ex:96`) | every inbox instruction |
+| Which inline AP data is trustworthy | `trusted_inline_origin?/2` (`ap/instructions.ex:180`) | every inbox instruction |
+| Which handlers an inbound activity reaches | `Instructions.Route` (`ap/instructions/route.ex`) — also the list of kinds `Fedi.Inbox` accepts as `save` | the inbox classifier and executor |
+| Which notes other servers may see | `Visibility.shown_to_peers?/1` (`visibility.ex`) — public and not local-only | AP note URL, outbox and replies collections, follow backfill, quote approval |
+| Which remote notes may lose their body, and whether a note is a shell | `RemoteRetention.hollowable/2` and `hollow?/1` (`remote_retention.ex`) — old, public or unlisted, remote, not held by an open report or a `retention_holds` row | the nightly `Maintenance.HollowRemote` |
+| Whether a follow may happen | `RelationGate.decide/1` (`relation_gate.ex`) — pure; `RelationGate.facts/3` gathers what it weighs: a block either way, a domain block, a locked account | `Social.request_follow/2`, the inbound Follow (`ap/instructions/follows.ex`) |
 
 Rules for the set:
 
@@ -134,9 +139,21 @@ Rules for the set:
   fetch, media fetch, inbox POST. New egress path ⇒ new `safe?` call
   before the client call, plus a logged drop on `false`
   (`delivery/worker.ex:51` is the template).
-- HTTP Signatures are produced only by `fedify.sign.v1` and verified
-  only by `fedify.verify.v1`. No hand-rolled signature-base strings
-  outside Bun.
+- A **document** fetch (AP document, WebFinger, NodeInfo, preview HTML)
+  goes through `Fedi.HttpFetch`, which also does what `safe?/1` alone
+  cannot: it connects to the addresses `UrlGuard.public_addrs/1` just
+  checked (a second lookup is the DNS-rebinding window), caps the body
+  at 1 MiB, and `decode_json/1` refuses nesting past 32 levels on the
+  bytes before a decoder runs. No redirect, no hidden retry, no pool.
+  The delivery node fetches no actor document: it reads the inboxes the
+  gateway kept on `accounts`. The media proxy and the delivery node's
+  followers-collection read (FEP-8fcf) still use their own client and
+  do not pin yet.
+- HTTP Signatures are produced and checked only by
+  `SukhiShared.HttpSignature` (with `SukhiShared.JWK` for the keys): the
+  delivery worker calls it to sign, `Fedi.Verifier` to verify (`fedify.verify.v1`
+  is the wire form of the latter). No hand-rolled signature-base strings
+  anywhere else, and no private key is sent over NATS.
 - The ojak-ex NIF is reached only through `SukhiFedi.Fedi.Ojak`: key and
   error shapes are converted there, and its two switches (`OJAK_SHADOW`,
   `OJAK_LD_BACKEND`) are read there. `OjakShadow.compare/3` sits at the
@@ -193,7 +210,7 @@ warning or a loud `MatchError`, never a silently-wrong branch.
   (`ap/instructions/dms.ex:157`); anything else is `false`. Inside
   the boundary, booleans are booleans.
 - **No dead clauses.** A clause the type system proves unreachable
-  is recorded drift. `scripts/test-pglite.sh` compiles with
+  is recorded drift. `scripts/test-pgrust.sh` compiles with
   `--warnings-as-errors`, so these fail the suite instead of
   scrolling past.
 - **Match every RPC result.** `GatewayRpc.call` answers `{:ok, inner}`
@@ -215,20 +232,36 @@ and don't copy their shape:
 - `inbox_controller.ex` intake mixes URL reconstruction, verify,
   archive and dispatch — acceptable for an intake handler because
   each step is a guarded, ordered gate, but it should not grow.
+- `Moderation.block/2` writes the block, then cuts follows
+  (`Social.sever/2`) outside that write: the block is a store record and
+  the `Undo(Follow)` goes through the PG outbox. A follow written while
+  the block lands is caught by the other side: both follow paths ask
+  `RelationGate` again after their own write and sever if it now refuses,
+  so whichever commits last sees the other. Blocking again cuts whatever
+  is left.
+- `Outbox.enqueue_multi/6` writes the PG `outbox` row as the last step of a
+  store write (§4's "one `Ecto.Multi`" is step by step here, not one
+  transaction across the two):
+  a node that stops between them leaves the store row with no event.
+  `Outbox.CatchUp` queues a local post's `note.created` again; nothing picks
+  up the other events yet. Keep the outbox step last, so a later step
+  cannot fail after the event is out (docs/ARCHITECTURE.md §5.2). A payload
+  that a catch-up must make again is built in one function from what the
+  row keeps (`Notes.Create.created_payload/2`), not in the Multi's closure.
 
 ## 10. Web client: the same rule, in CSS
 
-The SPA (`web/`) obeys §0 in its own medium — every visual property in
+The web client (`web-next/`) obeys §0 in its own medium — every visual property in
 one place, structure routing all elements through it. The analogue of a
 copied predicate (§3) is a literal hex/px/rem in a component: it drifts,
 and the drift is invisible until two screens disagree.
 
 Which HTML/CSS features are allowed (and which are banned because they
-force overrides) is `docs/CSS_SUBSET.md`; `pnpm run css-check` in `web/`
-holds the line with a ratchet baseline.
+force overrides) is `docs/CSS_SUBSET.md`. Its mechanical check (`css-check`,
+a ratchet baseline) lived in the deleted SPA; nothing runs it now.
 
 - **Tokens are the one place for value.** Colour, space, type and shape
-  live in `web/src/styles/tokens.css` and nowhere else. Functional
+  live in `web-next/public/css/tokens.css` and nowhere else. Functional
   colour included: the single danger red is `--color-danger`
   (`tokens.css`), defined once — destructive actions and the `.error`
   box both derive from it, none re-type `#dc2626`.
@@ -257,13 +290,13 @@ holds the line with a ratchet baseline.
 ## 11. Web client: the same rule, in behaviour
 
 What a press, a key or a back gesture does follows §0 as well: one place,
-structure routing every component through it. That place is
-`web/src/lib/ux/`; the contract it keeps, with sources, is
-[`UX_CONTRACT.md`](UX_CONTRACT.md).
+structure routing every component through it. The contract, with sources,
+is [`UX_CONTRACT.md`](UX_CONTRACT.md). The code that was its one place
+(`web/src/lib/ux/`) went with the SPA; web-next has the press size and the
+platform hint so far, and `UX_CONTRACT.md` says what it does not.
 
 - **No literal press size.** A component reads `--tap-min` (`tokens.css`);
   it never writes `44px`.
-- **No private Esc handler.** A modal calls `useOverlay`, a small menu
-  takes `{@attach dismissable(…)}`; both go through the one Esc stack.
-- **No `ctrlKey` / `metaKey` in a component.** Ask `isPrimaryMod` (and
-  `shortcutOf` for `aria-keyshortcuts`) in `ux/platform.ts`.
+- **No private Esc handler, no `ctrlKey` / `metaKey` in a component.** One
+  Esc path, one primary-modifier check, each in one place. When web-next
+  needs them, that is where they go.

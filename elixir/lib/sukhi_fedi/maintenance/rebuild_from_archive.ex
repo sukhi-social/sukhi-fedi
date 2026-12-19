@@ -5,7 +5,7 @@ defmodule SukhiFedi.Maintenance.RebuildFromArchive do
 
   Some fields were historically dropped on ingest and only fixed going
   forward: the content warning (AP `summary` → `cw`, fixed v0.2.4), the
-  publish time (AP `published` → `created_at`, fixed v0.2.2), and the
+  publish time (AP `published` → `published_at`, fixed v0.2.2), and the
   media `attachment` (images / video, fixed v0.2.22). Notes mirrored
   before those fixes still show no spoiler, a fetch-time date, and no
   images. The bytes the remote signed are kept verbatim in the `inbound`
@@ -16,10 +16,10 @@ defmodule SukhiFedi.Maintenance.RebuildFromArchive do
   The `inbound_events` index keys on the *activity* id, not the inner
   note's id, so we walk every archived `Create` / `Update`, decompress
   the body, pull the embedded note, and match it to a local row by
-  `ap_id`. We only ever set `cw`, `created_at`, and `emojis`, and only
+  `ap_id`. We only ever set `cw`, `published_at`, and `emojis`, and only
   when the archive has a value that differs — content and everything else
-  were captured correctly at ingest and are left untouched. The numeric
-  id stays put, so reactions / boosts / threading are unaffected.
+  were captured correctly at ingest and are left untouched. The id stays
+  put, so reactions / boosts / threading are unaffected.
 
   Run on the live gateway (needs its Repo + rustfs credentials):
 
@@ -31,9 +31,11 @@ defmodule SukhiFedi.Maintenance.RebuildFromArchive do
   require Logger
 
   alias SukhiFedi.AP.{Emojis, Instructions, MediaIngest, Published}
+  alias SukhiFedi.AP.Instructions.Extract
   alias SukhiFedi.Maintenance.Progress
   alias SukhiFedi.{Polls, Repo}
-  alias SukhiFedi.Schema.{InboundEvent, Note}
+  alias SukhiFedi.Views.InboundEvent
+  alias SukhiFedi.Views.Note
 
   @note_activities ~w(Create Update)
 
@@ -108,16 +110,24 @@ defmodule SukhiFedi.Maintenance.RebuildFromArchive do
   @spec recreate_for_actor(String.t(), :dry_run | :execute, keyword()) :: map()
   def recreate_for_actor(actor_uri, mode \\ :execute, opts \\ []) when is_binary(actor_uri) do
     limit = Keyword.get(opts, :limit, 300)
-    deleted = deleted_ap_ids_for(actor_uri)
 
-    from(e in InboundEvent,
-      where: e.activity_type == "Create" and e.actor_uri == ^actor_uri,
-      order_by: [desc: e.received_at],
-      limit: ^limit
-    )
-    |> Repo.all()
-    |> Enum.map(&recreate_one(&1, deleted, mode))
-    |> tally()
+    # The archive names its sender by record: an actor we never held has nothing archived.
+    case SukhiFedi.Accounts.by_actor_uri(actor_uri) do
+      nil ->
+        tally([])
+
+      %{id: actor_id} ->
+        deleted = deleted_ap_ids_for(actor_id)
+
+        from(e in InboundEvent,
+          where: e.activity_type == "Create" and e.actor_id == ^actor_id,
+          order_by: [desc: e.received_at],
+          limit: ^limit
+        )
+        |> Repo.all()
+        |> Enum.map(&recreate_one(&1, deleted, mode))
+        |> tally()
+    end
   end
 
   defp recreate_one(ev, deleted, mode) do
@@ -162,18 +172,56 @@ defmodule SukhiFedi.Maintenance.RebuildFromArchive do
   # `Delete`s *by this actor*. A deletion is signed by the author, so
   # scoping to the same actor is both correct and far cheaper than
   # downloading every Delete in the archive.
-  defp deleted_ap_ids_for(actor_uri) do
-    from(e in InboundEvent,
-      where: e.activity_type == "Delete" and e.actor_uri == ^actor_uri
-    )
-    |> Repo.all()
-    |> Enum.flat_map(fn ev ->
-      case fetch_activity(ev) do
-        {:ok, %{"object" => obj}} -> List.wrap(object_ap_id(obj))
+  defp deleted_ap_ids_for(actor_id) do
+    indexed =
+      from(e in InboundEvent,
+        where: e.activity_type == "Delete" and e.actor_id == ^actor_id
+      )
+      |> Repo.all()
+      |> Enum.flat_map(fn ev ->
+        case fetch_activity(ev) do
+          {:ok, %{"object" => obj}} -> List.wrap(object_ap_id(obj))
+          _ -> []
+        end
+      end)
+
+    # A Delete still waiting to be packed is as good as an indexed one.
+    staged =
+      for {actor_uri, target} <- staged_delete_targets(),
+          match?(%{id: ^actor_id}, SukhiFedi.Accounts.by_actor_uri(actor_uri)),
+          do: target
+
+    MapSet.new(indexed ++ staged)
+  end
+
+  @doc """
+  `{actor_uri, target ap_id}` of the `Delete`s that are staged and not yet in
+  `inbound_events` (`SukhiFedi.Federation.InboundPacker` indexes them within
+  minutes). A rebuild reads them too, or a note deleted a minute ago would
+  come back. Exposed for testing.
+  """
+  @spec staged_delete_targets() :: [{String.t() | nil, String.t()}]
+  def staged_delete_targets do
+    %{rows: rows} =
+      SukhiFedi.QueueRepo.query!(
+        "SELECT actor, body FROM inbound_staging WHERE activity_type = 'Delete'"
+      )
+
+    Enum.flat_map(rows, fn [actor, frame] ->
+      with {:ok, json} <- decode_frame(frame),
+           %{"object" => obj} <- json,
+           target when is_binary(target) <- object_ap_id(obj) do
+        [{actor, target}]
+      else
         _ -> []
       end
     end)
-    |> MapSet.new()
+  end
+
+  defp decode_frame(frame) do
+    frame |> :zstd.decompress() |> IO.iodata_to_binary() |> JSON.decode()
+  rescue
+    _ -> :error
   end
 
   @doc """
@@ -225,8 +273,7 @@ defmodule SukhiFedi.Maintenance.RebuildFromArchive do
             :refreshed
 
           true ->
-            Polls.ingest_remote_poll(nid, note)
-            :attached
+            attached(Polls.ingest_remote_poll(nid, note))
         end
 
       nil ->
@@ -296,15 +343,17 @@ defmodule SukhiFedi.Maintenance.RebuildFromArchive do
   # ap_ids the archive says were deleted — download each `Delete` and read
   # its target. These must never be recreated.
   defp deleted_ap_ids do
-    from(e in InboundEvent, where: e.activity_type == "Delete")
-    |> Repo.all()
-    |> Enum.flat_map(fn ev ->
-      case fetch_activity(ev) do
-        {:ok, %{"object" => obj}} -> List.wrap(object_ap_id(obj))
-        _ -> []
-      end
-    end)
-    |> MapSet.new()
+    indexed =
+      from(e in InboundEvent, where: e.activity_type == "Delete")
+      |> Repo.all()
+      |> Enum.flat_map(fn ev ->
+        case fetch_activity(ev) do
+          {:ok, %{"object" => obj}} -> List.wrap(object_ap_id(obj))
+          _ -> []
+        end
+      end)
+
+    MapSet.new(indexed ++ Enum.map(staged_delete_targets(), &elem(&1, 1)))
   end
 
   defp object_ap_id(id) when is_binary(id), do: id
@@ -312,38 +361,100 @@ defmodule SukhiFedi.Maintenance.RebuildFromArchive do
   defp object_ap_id(_), do: nil
 
   # Replay archived `Announce` activities through the live boost handler so
-  # past remote boosts surface as reblogs. `materialize_boost/1` is
-  # idempotent and only acts on followed boosters, so a re-run is safe. It
-  # writes, so :dry_run just counts the candidates.
-  defp backfill_boosts(:dry_run) do
-    %{archived: Repo.aggregate(announce_events_query(), :count, :id)}
+  # past remote boosts surface as reblogs.
+  #
+  # The archive keeps the bytes but not who delivered them: an archived
+  # Announce or Undo may be anyone's word about the booster. So no archived
+  # entry decides anything by itself. The booster's server does: each
+  # Announce is `:unproven`, and `materialize_boost/3` writes it only once
+  # that server serves it under its own id (`Boosts.confirmed_by?/2`). An
+  # Announce its booster undid is no longer served, so archived Undos are
+  # not read at all. Of one booster's Announces of one note, the newest the
+  # server still serves is written (`announce_groups/1`, newest first, the
+  # first confirmed wins), so a forged newer receipt cannot hide a genuine
+  # older one.
+  #
+  # A boost row already there was written by the live inbox, which knows
+  # more than the archive (a newer Announce whose archive job is still
+  # pending), so replay never replaces one (`keep_existing: true`). Both
+  # modes download and group; only :execute fetches from origins and writes.
+  defp backfill_boosts(mode) do
+    announces = announce_events_query() |> Repo.all()
+    groups = announces |> read_events() |> announce_groups()
+
+    case mode do
+      :dry_run ->
+        %{archived: length(announces), boosts: length(groups)}
+
+      :execute ->
+        groups
+        |> Enum.map(&replay_group/1)
+        |> tally()
+    end
   end
 
-  defp backfill_boosts(:execute) do
-    announce_events_query()
-    |> Repo.all()
-    |> Enum.map(fn ev ->
-      case fetch_activity(ev) do
-        {:ok, activity} ->
-          Instructions.materialize_boost(activity)
-
-        {:error, reason} ->
-          Logger.warning("  skip boost #{ev.object_key}: #{inspect(reason)}")
-          :error
+  # The newest receipt its booster's server still serves. Only a receipt
+  # that settles the boost (written, already there, or a booster nobody
+  # here follows) ends the group; any other gives way to the next older.
+  defp replay_group(receipts) do
+    Enum.reduce_while(receipts, :skip, fn announce, _ ->
+      case Instructions.materialize_boost(announce, :unproven, keep_existing: true) do
+        settled when settled in [:created, :exists, :not_followed] -> {:halt, settled}
+        other -> {:cont, other}
       end
     end)
-    |> tally()
   end
 
   defp announce_events_query do
     from(e in InboundEvent, where: e.activity_type == "Announce", order_by: e.received_at)
   end
 
-  # Whole activity (not the inner object) — `materialize_boost/1` reads the
-  # Announce's `actor` and `object`.
+  defp read_events(events) do
+    Enum.flat_map(events, fn ev ->
+      case fetch_activity(ev) do
+        {:ok, activity} ->
+          [{ev.received_at, activity}]
+
+        {:error, reason} ->
+          Logger.warning("  skip #{ev.object_key}: #{inspect(reason)}")
+          []
+      end
+    end)
+  end
+
+  @doc """
+  The archived `announces` (`{received_at, activity}`) grouped by booster
+  and boosted note: one list per boost, its receipts newest first, the
+  groups in the order of their newest receipt (oldest first). A receipt
+  with no actor or no note is dropped. Which receipt of a group stands is
+  the booster's server's to say, not the archive's (`backfill_boosts/1`).
+
+  Pure, for testing.
+  """
+  @spec announce_groups([{DateTime.t(), map()}]) :: [[map()]]
+  def announce_groups(announces) do
+    announces
+    |> Enum.filter(fn {_at, a} -> is_binary(boost_actor(a)) and is_binary(boost_object(a)) end)
+    |> Enum.group_by(fn {_at, a} -> {boost_actor(a), boost_object(a)} end)
+    |> Map.values()
+    |> Enum.map(&Enum.sort_by(&1, fn {at, _} -> at end, {:desc, DateTime}))
+    |> Enum.sort_by(fn [{newest, _} | _] -> newest end, DateTime)
+    |> Enum.map(fn receipts -> Enum.map(receipts, &elem(&1, 1)) end)
+  end
+
+  defp boost_actor(announce), do: Extract.extract_uri(announce["actor"])
+  # Read as `materialize_boost/3` reads it, so a receipt it would skip is
+  # not in a group at all.
+  defp boost_object(announce), do: Extract.extract_object_id(announce["object"])
+
+  # Whole activity (not the inner object) — `materialize_boost/3` reads the
+  # Announce's `actor` and `object`. The archive keeps the bytes as they
+  # came, so an embedded actor is read here the way the live executor reads
+  # it (`Extract.with_actor_id/1`) before the boost lookup sees it.
   defp fetch_activity(%InboundEvent{object_key: key}) do
-    with {:ok, body} <- download(key) do
-      JSON.decode(body)
+    with {:ok, body} <- download(key),
+         {:ok, json} <- JSON.decode(body) do
+      {:ok, Extract.with_actor_id(json)}
     end
   end
 
@@ -371,8 +482,9 @@ defmodule SukhiFedi.Maintenance.RebuildFromArchive do
   defp download(key) do
     bucket = Application.get_env(:sukhi_fedi, :s3, [])[:inbound_bucket] || "inbound"
 
-    case bucket |> ExAws.S3.get_object(key) |> ExAws.request() do
-      {:ok, %{body: compressed}} ->
+    # A packed record is a byte range of its pack (InboundPack.fetch_frame/2).
+    case SukhiFedi.Federation.InboundPack.fetch_frame(bucket, key) do
+      {:ok, compressed} ->
         # :zstd.decompress/1 raises on bytes that aren't a zstd frame.
         try do
           {:ok, compressed |> :zstd.decompress() |> IO.iodata_to_binary()}
@@ -392,7 +504,7 @@ defmodule SukhiFedi.Maintenance.RebuildFromArchive do
 
   @doc """
   Backfill the local note matching `note["id"]` from an archived note
-  object. Sets `cw` / `created_at` only when the archive has a value that
+  object. Sets `cw` / `published_at` only when the archive has a value that
   differs from what's stored. Exposed for testing.
   """
   @spec rebuild_note(map(), :dry_run | :execute) :: atom()
@@ -463,8 +575,7 @@ defmodule SukhiFedi.Maintenance.RebuildFromArchive do
             :would_attach
 
           true ->
-            Polls.ingest_remote_poll(existing.id, note)
-            :attached
+            attached(Polls.ingest_remote_poll(existing.id, note))
         end
 
       nil ->
@@ -473,6 +584,10 @@ defmodule SukhiFedi.Maintenance.RebuildFromArchive do
   end
 
   def backfill_poll(_, _), do: :no_object_id
+
+  # A Question with a choice the store refuses made no poll: the summary says so.
+  defp attached(:ok), do: :attached
+  defp attached(:rejected), do: :rejected_poll
 
   defp poll_object?(%{"oneOf" => list}) when is_list(list), do: list != []
   defp poll_object?(%{"anyOf" => list}) when is_list(list), do: list != []
@@ -485,7 +600,7 @@ defmodule SukhiFedi.Maintenance.RebuildFromArchive do
   defp note_changes(note, %Note{} = existing) do
     %{}
     |> put_new_value(:cw, content_warning(note), existing.cw)
-    |> put_new_value(:created_at, Published.at(note), existing.created_at)
+    |> put_new_value(:published_at, Published.at(note), existing.published_at)
     |> put_new_value(:emojis, Emojis.from_tag(note["tag"]), existing.emojis)
     # Only ever set sensitive (never clear it): an archived note without the
     # flag yields nil, which put_new_value skips.

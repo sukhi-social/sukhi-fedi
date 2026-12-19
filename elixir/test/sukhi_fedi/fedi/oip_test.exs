@@ -2,7 +2,8 @@
 defmodule SukhiFedi.Fedi.OipTest do
   use ExUnit.Case, async: true
 
-  alias SukhiFedi.Fedi.{JWK, Oip}
+  alias SukhiFedi.Fedi.Oip
+  alias SukhiShared.JWK
   alias SukhiFedi.FediGolden
 
   # The compatibility proof, both directions at once: the golden proof
@@ -83,12 +84,70 @@ defmodule SukhiFedi.Fedi.OipTest do
       assert {:error, :bad_proof} = Oip.verify_inbound(document, &fetch_golden_actor/2)
     end
 
+    test "an embedded actor is bound by its @id, not skipped" do
+      # The executor reads `{"@id": …}` as the actor, so a valid proof by
+      # someone else's key must not pass as that actor's proof.
+      {public_key, private_key} = :crypto.generate_key(:eddsa, :ed25519)
+      key_id = "https://evil.example/users/mallory#ed25519-key"
+
+      multikey = %{
+        "id" => key_id,
+        "type" => "Multikey",
+        "controller" => "https://evil.example/users/mallory",
+        "publicKeyMultibase" => JWK.ed25519_multibase(public_key)
+      }
+
+      fetch = fn _key_id, _opts -> {:ok, multikey} end
+
+      sign_as = fn actor ->
+        {:ok, signed} =
+          Oip.sign(
+            %{
+              "@context" => ["https://www.w3.org/ns/activitystreams"],
+              "id" => "https://evil.example/likes/1",
+              "type" => "Like",
+              "actor" => actor,
+              "object" => "https://sukhi.test/notes/1"
+            },
+            private_key,
+            key_id
+          )
+
+        signed
+      end
+
+      own = sign_as.(%{"@id" => "https://evil.example/users/mallory"})
+      assert :ok = Oip.verify_inbound(own, fetch)
+
+      assert {:error, :bad_proof} =
+               Oip.verify_inbound(sign_as.(%{"@id" => "https://victim.example/users/v"}), fetch)
+    end
+
     test "a tampered document is rejected, not passed through" do
       document =
         FediGolden.oip()["announce_with_proof"]
         |> Map.put("object", "https://evil.example/notes/1")
 
       assert {:error, :bad_proof} = Oip.verify_inbound(document, &fetch_golden_actor/2)
+    end
+
+    test "owner: names the member that holds the owner, and a document without it fails" do
+      document = FediGolden.oip()["announce_with_proof"]
+
+      assert :ok = Oip.verify_inbound(document, &fetch_golden_actor/2, owner: "actor")
+
+      # a notice-shaped document has no `actor`: asking for `attributedTo`
+      # finds nothing to compare, which is a refusal, not a pass
+      assert {:error, :bad_proof} =
+               Oip.verify_inbound(document, &fetch_golden_actor/2, owner: "attributedTo")
+    end
+
+    test "without owner: a document that has no actor is not compared (callers must pass owner:)" do
+      document = Map.delete(FediGolden.oip()["announce_with_proof"], "actor")
+      # the proof covers `actor`, so deleting it also breaks the proof; what
+      # this pins is that the missing member is not itself the failure
+      fetch = fn _key_id, _opts -> {:ok, FediGolden.oip()["actor_document"]} end
+      assert {:error, :bad_proof} = Oip.verify_inbound(document, fetch)
     end
 
     test "no proof member → :no_proof (HTTP signature carries the request)" do

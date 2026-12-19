@@ -18,7 +18,7 @@ defmodule SukhiFedi.Metrics do
 
   import Ecto.Query
 
-  alias SukhiFedi.Repo
+  alias SukhiFedi.AccountRepo
   alias SukhiFedi.SystemMetrics
   alias SukhiFedi.Schema.MetricSample
 
@@ -32,7 +32,7 @@ defmodule SukhiFedi.Metrics do
     |> to_row()
     |> Map.put(:outbox_dlq_depth, dlq_depth())
     |> then(&struct(MetricSample, &1))
-    |> Repo.insert!()
+    |> AccountRepo.insert!()
   end
 
   @doc """
@@ -53,24 +53,11 @@ defmodule SukhiFedi.Metrics do
   @spec dlq_depth() :: non_neg_integer() | nil
   def dlq_depth do
     case SukhiFedi.Queue.repo().query("SELECT count(*) FROM oban_jobs WHERE state = 'discarded'", []) do
-      {:ok, %{rows: [[n]]}} when is_integer(n) -> n + extra_dlq_depth()
+      {:ok, %{rows: [[n]]}} when is_integer(n) -> n
       _ -> nil
     end
   rescue
     _ -> nil
-  end
-
-  # The SQLite delivery queue (combined release) keeps its own oban_jobs.
-  defp extra_dlq_depth do
-    Application.get_env(:sukhi_fedi, :extra_job_repos, [])
-    |> Enum.reject(&(&1 == SukhiFedi.Queue.repo()))
-    |> Enum.map(fn repo ->
-      case repo.query("SELECT count(*) FROM oban_jobs WHERE state = 'discarded'", []) do
-        {:ok, %{rows: [[n]]}} when is_integer(n) -> n
-        _ -> 0
-      end
-    end)
-    |> Enum.sum()
   end
 
   @doc """
@@ -94,7 +81,7 @@ defmodule SukhiFedi.Metrics do
       order_by: [asc: s.sampled_at],
       limit: ^limit
     )
-    |> Repo.all()
+    |> AccountRepo.all()
     |> Enum.map(&to_map/1)
   end
 
@@ -102,7 +89,7 @@ defmodule SukhiFedi.Metrics do
   @spec prune(pos_integer()) :: non_neg_integer()
   def prune(retention_days) when is_integer(retention_days) and retention_days > 0 do
     cutoff = DateTime.add(DateTime.utc_now(), -retention_days * 86_400, :second)
-    {deleted, _} = Repo.delete_all(from(s in MetricSample, where: s.sampled_at < ^cutoff))
+    {deleted, _} = AccountRepo.delete_all(from(s in MetricSample, where: s.sampled_at < ^cutoff))
     # The Pull Federation counters share the same retention.
     deleted + SukhiFedi.PullFederation.Stats.prune(retention_days)
   end
@@ -132,6 +119,8 @@ defmodule SukhiFedi.Metrics do
       beam_total: snap.beam.total,
       beam_processes: snap.beam.processes,
       beam_binary: snap.beam.binary,
+      process_rss: snap.process && snap.process.rss,
+      process_hwm: snap.process && snap.process.hwm,
       disk_total: primary_disk && primary_disk.total,
       disk_used_percent: primary_disk && primary_disk.used_percent * 1.0
     }
@@ -139,7 +128,8 @@ defmodule SukhiFedi.Metrics do
 
   @fields ~w(sampled_at cpu_percent load1 load5 load15 mem_total mem_used
              mem_available swap_total swap_free beam_total beam_processes
-             beam_binary disk_total disk_used_percent outbox_dlq_depth)a
+             beam_binary process_rss process_hwm disk_total disk_used_percent
+             outbox_dlq_depth)a
 
   defp to_map(%MetricSample{} = s), do: Map.take(s, @fields)
 end

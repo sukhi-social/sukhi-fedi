@@ -1,0 +1,12 @@
+{"state":[["m.room.create","","CREATE"],["m.room.join_rules","","IJR"],["m.room.member","@alice","MA"],["m.room.member","@bob","MB"],["m.room.member","@charlie","IMC"],["m.room.member","@zara","IMZ"],["m.room.power_levels","","PA"]],"rejected":[["PB","送り手が部屋にいない"]]}
+{"error":"JSON として読めない"}
+{"error":"sender がない: X"}
+{"error":"小数と指数は読めない(整数だけ)"}
+{"state":[["m.room.topic","","ID\"\\né🙂\u0001"]],"rejected":[]}
+{"error":"状態の行は [type, state_key, event_id]"}
+{"state":[["m.room.create","","CREATE"],["m.room.join_rules","","IJR"],["m.room.member","@alice","IMA"],["m.room.member","@bob","LB"],["m.room.member","@zara","IMZ"],["m.room.power_levels","","PB"]],"rejected":[]}
+{"allowed":true,"event_id":"M1"}
+{"rejected":"送り手が部屋にいない"}
+{"allowed":true,"event_id":"MA"}
+{"rejected":"部屋の create がない"}
+{"error":"event_id のない PDU がある"}

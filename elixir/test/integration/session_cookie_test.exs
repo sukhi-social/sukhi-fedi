@@ -199,6 +199,94 @@ defmodule SukhiFedi.Integration.SessionCookieTest do
     assert cookie_pair(conn, "session_token") in [nil, ""]
   end
 
+  test "remove_many/2 takes out several at once, laid out from one read" do
+    a = new_account!()
+    b = new_account!()
+    c = new_account!()
+    {:ok, tok_a} = LocalAccounts.create_session(a)
+    {:ok, tok_b} = LocalAccounts.create_session(b)
+    {:ok, tok_c} = LocalAccounts.create_session(c)
+
+    conn =
+      conn(:get, "/")
+      |> put_req_header(
+        "cookie",
+        "session_token=#{tok_a}; session_tokens=#{SessionCookie.encode_extra([tok_b, tok_c])}"
+      )
+      |> SessionCookie.remove_many([a.id, c.id])
+
+    # The primary went, so the one left steps up; the side list empties.
+    assert cookie_pair(conn, "session_token") == tok_b
+    refute cookie_pair(conn, "session_tokens")
+    assert is_nil(SukhiFedi.Accounts.get_account_by_session_token(tok_a))
+    assert is_nil(SukhiFedi.Accounts.get_account_by_session_token(tok_c))
+    assert SukhiFedi.Accounts.get_account_by_session_token(tok_b)
+  end
+
+  test "remove_many/2 leaves the cookies alone when it holds none of them" do
+    a = new_account!()
+    stranger = new_account!()
+    {:ok, tok_a} = LocalAccounts.create_session(a)
+
+    conn =
+      conn(:get, "/")
+      |> set_cookie("session_token", tok_a)
+      |> SessionCookie.remove_many([stranger.id])
+
+    assert conn.resp_cookies == %{}
+  end
+
+  # ── the doors (POST /auth/sessions/*), through the real router ──────────
+
+  defp post_sessions(path, body, cookie) do
+    conn(:post, path, JSON.encode!(body))
+    |> put_req_header("content-type", "application/json")
+    |> put_req_header("cookie", cookie)
+    |> SukhiFedi.Web.Router.call(SukhiFedi.Web.Router.init([]))
+  end
+
+  defp set_cookie_value(conn, name) do
+    conn
+    |> get_resp_header("set-cookie")
+    |> Enum.find_value(fn c ->
+      case Regex.run(~r/^#{name}=([^;]*)/, c) do
+        [_, v] when v != "" -> v
+        _ -> nil
+      end
+    end)
+  end
+
+  test "POST /auth/sessions/primary makes the named account primary" do
+    a = new_account!()
+    b = new_account!()
+    {:ok, tok_a} = LocalAccounts.create_session(a)
+    {:ok, tok_b} = LocalAccounts.create_session(b)
+    cookie = "session_token=#{tok_a}; session_tokens=#{SessionCookie.encode_extra([tok_b])}"
+
+    conn = post_sessions("/auth/sessions/primary", %{username: b.username}, cookie)
+    assert conn.status == 200
+    assert set_cookie_value(conn, "session_token") == tok_b
+    assert SessionCookie.decode_extra(set_cookie_value(conn, "session_tokens")) == [tok_a]
+
+    missing = post_sessions("/auth/sessions/primary", %{username: "nobody-here"}, cookie)
+    assert missing.status == 404
+    refute set_cookie_value(missing, "session_token")
+  end
+
+  test "POST /auth/sessions/remove signs out just the named accounts" do
+    a = new_account!()
+    b = new_account!()
+    {:ok, tok_a} = LocalAccounts.create_session(a)
+    {:ok, tok_b} = LocalAccounts.create_session(b)
+    cookie = "session_token=#{tok_a}; session_tokens=#{SessionCookie.encode_extra([tok_b])}"
+
+    conn = post_sessions("/auth/sessions/remove", %{usernames: [a.username]}, cookie)
+    assert conn.status == 200
+    assert set_cookie_value(conn, "session_token") == tok_b
+    assert is_nil(SukhiFedi.Accounts.get_account_by_session_token(tok_a))
+    assert SukhiFedi.Accounts.get_account_by_session_token(tok_b)
+  end
+
   test "decode_extra/1 treats malformed values as empty, not a crash" do
     assert SessionCookie.decode_extra(nil) == []
     assert SessionCookie.decode_extra("") == []

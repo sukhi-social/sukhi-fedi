@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 defmodule SukhiFedi.Addons.NodeinfoMonitor.PollCoordinator do
   @moduledoc """
-  Oban cron entry point. Enumerates active `MonitoredInstance`s due
+  Oban cron entry point. Enumerates active watched servers due
   for polling and enqueues one `PollWorker` job per instance.
 
   Each `PollWorker` job is marked `unique` for ~50 minutes to avoid

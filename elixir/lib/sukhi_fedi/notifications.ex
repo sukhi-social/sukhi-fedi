@@ -16,9 +16,9 @@ defmodule SukhiFedi.Notifications do
     * `clear/1`  — soft-bulk-dismiss every row for the viewer.
     * `dismiss/2`— soft-dismiss a single row.
 
-  All three write helpers are short-circuited by `on_conflict: :nothing`
-  so callers don't have to know whether a duplicate would slip through
-  Multi steps.
+  All three write helpers leave a row that is already there as it is
+  (`Views.Upsert`), so callers don't have to know whether a duplicate
+  would slip through Multi steps.
 
   ## Pace
 
@@ -41,18 +41,22 @@ defmodule SukhiFedi.Notifications do
   read after its hour. The row itself is always stored in full.
   """
 
+  import SukhiShared.Uuid, only: [is_uuid: 1]
+
   import Ecto.Query
 
-  alias SukhiFedi.Repo
+  alias SukhiFedi.{Accounts, AccountRepo, Repo}
   alias SukhiFedi.Addons.Moderation
   alias SukhiFedi.Addons.WebPush
-  alias SukhiFedi.Schema.{Account, Notification}
+  alias SukhiFedi.Federation.NoteRefill
+  alias SukhiFedi.Schema.Account
+  alias SukhiFedi.Views.{Note, Notification}
 
   @default_limit 15
   @max_limit 30
 
   @doc """
-  Insert a notification, idempotent on (recipient, actor, type, note).
+  Insert a notification, idempotent on (recipient, actor, kind, note).
 
   Returns `{:ok, %Notification{}}` for both fresh inserts and conflicts.
   No-op when `account_id == from_account_id` (you don't notify
@@ -67,23 +71,23 @@ defmodule SukhiFedi.Notifications do
 
     # Don't notify the recipient about an account they've blocked or muted.
     # (Mastodon's mute hides notifications by default.)
-    if is_integer(rid) and is_integer(aid) and
+    if is_uuid(rid) and is_uuid(aid) and
          (Moderation.blocked?(rid, aid) or Moderation.muted?(rid, aid)) do
       {:ok, :blocked_skip}
     else
       %Notification{}
       |> Notification.changeset(attrs)
-      |> Repo.insert(
-        on_conflict: :nothing,
-        conflict_target: [:account_id, :from_account_id, :type, :note_id]
-      )
-      |> tap_stream()
+      |> SukhiFedi.Views.Upsert.put([:account_id, :from_account_id, :kind, :note_id], :nothing)
+      |> case do
+        # already notified: a re-delivered favourite/follow does not fire again
+        {:exists, notification} -> {:ok, notification}
+        written -> tap_stream(written)
+      end
     end
   end
 
   # Push to the recipient's `user` stream — but only on a genuinely new
-  # row. `on_conflict: :nothing` returns `id: nil` when the insert hit the
-  # idempotency index, so a re-delivered favourite/follow doesn't re-fire.
+  # row (`create/1` does not come here for one that was already there).
   #
   # The doorbell hangs here too, behind the same guard: that idempotency
   # is already paid for, and it is exactly the idempotency a doorbell
@@ -104,15 +108,15 @@ defmodule SukhiFedi.Notifications do
   `%{hold_minutes: non_neg_integer(), grouping: boolean()}`. Never chosen
   (NULL) and unknown accounts are `0` / `false`: nothing is held.
   """
-  @spec pace(integer(), keyword() | map()) :: %{hold_minutes: non_neg_integer(), grouping: boolean()}
-  def pace(account_id, ask \\ []) when is_integer(account_id) do
+  @spec pace(String.t(), keyword() | map()) :: %{hold_minutes: non_neg_integer(), grouping: boolean()}
+  def pace(account_id, ask \\ []) when is_uuid(account_id) do
     ask = normalize(ask)
 
     from(a in Account,
       where: a.id == ^account_id,
       select: {a.notification_hold_minutes, a.notification_grouping}
     )
-    |> Repo.one()
+    |> AccountRepo.one()
     |> case do
       {hold, grouping} -> %{hold_minutes: hold || 0, grouping: grouping == true}
       nil -> %{hold_minutes: 0, grouping: false}
@@ -136,14 +140,14 @@ defmodule SukhiFedi.Notifications do
     if hold > 0 do
       cutoff = DateTime.add(now, -hold * 60, :second)
       direct = WebPush.direct_types()
-      where(base, [n], n.type in ^direct or n.created_at <= ^cutoff)
+      where(base, [n], n.kind in ^direct or n.registered_at <= ^cutoff)
     else
       base
     end
   end
 
-  defp held_on_arrival?(%Notification{type: type, account_id: id}) do
-    type not in WebPush.direct_types() and pace(id).hold_minutes > 0
+  defp held_on_arrival?(%Notification{kind: kind, account_id: id}) do
+    kind not in WebPush.direct_types() and pace(id).hold_minutes > 0
   end
 
   defp now, do: DateTime.utc_now() |> DateTime.truncate(:second)
@@ -162,24 +166,24 @@ defmodule SukhiFedi.Notifications do
   first) and `cursor_id` = the oldest member's id, which is the id a client
   pages from (the API puts it in `Link`). A group does not span pages.
   """
-  @spec list(Account.t() | integer(), keyword() | map()) :: [Notification.t()]
+  @spec list(Account.t() | String.t(), keyword() | map()) :: [Notification.t()]
   def list(%Account{id: id}, opts), do: list(id, opts)
 
-  def list(account_id, opts) when is_integer(account_id) do
+  def list(account_id, opts) when is_uuid(account_id) do
     opts = normalize(opts)
     pace = pace(account_id, opts)
 
     account_id
     |> scope(pace, now())
-    |> maybe_in(:type, opts[:types])
-    |> maybe_not_in(:type, opts[:exclude_types])
+    |> maybe_in(:kind, opts[:types])
+    |> maybe_not_in(:kind, opts[:exclude_types])
     |> maybe_max_id(opts[:max_id])
     |> maybe_since_id(opts[:since_id])
     |> maybe_min_id(opts[:min_id])
     |> order_by([n], desc: n.id)
     |> limit(^clamp(opts[:limit] || @default_limit))
     |> Repo.all()
-    |> Repo.preload([:from_account, note: [:account, :media, :tags]])
+    |> with_names()
     |> group(pace.grouping)
   end
 
@@ -192,7 +196,7 @@ defmodule SukhiFedi.Notifications do
 
     keyed =
       Enum.map(rows, fn n ->
-        if n.type in direct, do: {{:single, n.id}, n}, else: {{n.type, n.note_id}, n}
+        if n.kind in direct, do: {{:single, n.id}, n}, else: {{n.kind, n.note_id}, n}
       end)
 
     members = keyed |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
@@ -209,14 +213,42 @@ defmodule SukhiFedi.Notifications do
     end)
   end
 
+  @doc """
+  A notification holds only ids. Put on its sender (PostgreSQL) and its note (the store), read
+  once for the whole page. Takes a list or one notification.
+  """
+  def with_names(%Notification{} = row), do: [row] |> with_names() |> hd()
+  def with_names([]), do: []
+
+  def with_names(rows) do
+    accounts = rows |> Enum.map(& &1.from_account_id) |> Enum.reject(&is_nil/1) |> Accounts.map_by_ids()
+
+    notes =
+      case rows |> Enum.map(& &1.note_id) |> Enum.reject(&is_nil/1) |> Enum.uniq() do
+        [] ->
+          %{}
+
+        ids ->
+          found = from(n in Note, where: n.id in ^ids) |> Repo.all()
+          # A shell (an old remote reply or mention) shows as a link now and is filled for later.
+          NoteRefill.refill_later(found)
+
+          found
+          |> SukhiFedi.Notes.Parts.load()
+          |> Map.new(&{&1.id, &1})
+      end
+
+    Enum.map(rows, &%{&1 | from_account: accounts[&1.from_account_id], note: notes[&1.note_id]})
+  end
+
   @doc "Scoped single fetch — won't return rows owned by other accounts."
-  @spec get(Account.t() | integer(), integer() | String.t(), keyword() | map()) ::
+  @spec get(Account.t() | String.t(), String.t(), keyword() | map()) ::
           Notification.t() | nil
   def get(account, notif_id, ask \\ [])
   def get(%Account{id: id}, notif_id, ask), do: get(id, notif_id, ask)
 
-  def get(account_id, notif_id, ask) when is_integer(account_id) do
-    nid = SukhiFedi.Coercion.parse_id(notif_id)
+  def get(account_id, notif_id, ask) when is_uuid(account_id) do
+    nid = SukhiFedi.Views.Ids.held(notif_id)
 
     if is_nil(nid) do
       nil
@@ -227,17 +259,17 @@ defmodule SukhiFedi.Notifications do
       |> Repo.one()
       |> case do
         nil -> nil
-        n -> Repo.preload(n, [:from_account, note: [:account, :media, :tags]])
+        n -> n |> List.wrap() |> with_names() |> hd()
       end
     end
   end
 
   @doc "Bulk dismiss — Mastodon's `POST /clear` semantics. Held rows are not yet seen, so not cleared."
-  @spec clear(Account.t() | integer()) :: :ok
+  @spec clear(Account.t() | String.t()) :: :ok
   def clear(account, ask \\ [])
   def clear(%Account{id: id}, ask), do: clear(id, ask)
 
-  def clear(account_id, ask) when is_integer(account_id) do
+  def clear(account_id, ask) when is_uuid(account_id) do
     now = now()
 
     account_id
@@ -248,12 +280,12 @@ defmodule SukhiFedi.Notifications do
   end
 
   @doc "Single-row dismiss — Mastodon's `POST /:id/dismiss`."
-  @spec dismiss(Account.t() | integer(), integer() | String.t()) :: :ok
+  @spec dismiss(Account.t() | String.t(), String.t()) :: :ok
   def dismiss(account, notif_id, ask \\ [])
   def dismiss(%Account{id: id}, notif_id, ask), do: dismiss(id, notif_id, ask)
 
-  def dismiss(account_id, notif_id, ask) when is_integer(account_id) do
-    nid = SukhiFedi.Coercion.parse_id(notif_id)
+  def dismiss(account_id, notif_id, ask) when is_uuid(account_id) do
+    nid = SukhiFedi.Views.Ids.held(notif_id)
     now = now()
 
     if nid do
@@ -278,19 +310,13 @@ defmodule SukhiFedi.Notifications do
   defp maybe_not_in(q, field, list) when is_list(list),
     do: where(q, [n], field(n, ^field) not in ^list)
 
-  defp maybe_max_id(q, nil), do: q
-  defp maybe_max_id(q, v), do: where(q, [n], n.id < ^to_int(v))
-
-  defp maybe_since_id(q, nil), do: q
-  defp maybe_since_id(q, v), do: where(q, [n], n.id > ^to_int(v))
-
-  defp maybe_min_id(q, nil), do: q
-  defp maybe_min_id(q, v), do: where(q, [n], n.id > ^to_int(v))
+  # a cursor from outside is read in one place
+  defp maybe_max_id(q, v), do: SukhiFedi.Views.Ids.after_cursor(q, :lt, v)
+  defp maybe_since_id(q, v), do: SukhiFedi.Views.Ids.after_cursor(q, :gt, v)
+  defp maybe_min_id(q, v), do: SukhiFedi.Views.Ids.after_cursor(q, :gt, v)
 
   defp clamp(n) when is_integer(n) and n > 0 and n <= @max_limit, do: n
   defp clamp(_), do: @default_limit
-
-  defp to_int(v), do: SukhiFedi.Coercion.to_int!(v)
 
   defp normalize(opts) when is_list(opts), do: Map.new(opts)
   defp normalize(opts) when is_map(opts), do: opts

@@ -13,17 +13,17 @@ defmodule SukhiFedi.LocalAccounts do
     3. insert the account row with `domain: nil` and `password_hash`
 
   If any step fails the whole transaction rolls back, so a failed
-  insert won't leave a half-spent invite. Keypair generation uses the
-  same `NodeinfoMonitor.KeyGen` helper that seeds bot actors, since
-  the shape (`%{public_pem, public_jwk, private_jwk}`) matches what
-  the AP actor controller already publishes.
+  insert won't leave a half-spent invite. The keypair comes from
+  `SukhiFedi.Keys.new_attrs/0`, the one place a local actor's keys are made.
   """
+
+  import SukhiShared.Uuid, only: [is_uuid: 1]
 
   import Ecto.Query, only: [from: 2]
 
+  alias SukhiFedi.Accounts
   alias Ecto.Multi
-  alias SukhiFedi.Addons.NodeinfoMonitor.KeyGen
-  alias SukhiFedi.{InviteCodes, OAuth, Repo}
+  alias SukhiFedi.{InviteCodes, Keys, Names, OAuth, AccountRepo}
   alias SukhiFedi.Schema.{Account, AdminAudit, OauthApp, Session}
 
   require Logger
@@ -38,7 +38,8 @@ defmodule SukhiFedi.LocalAccounts do
           required(:email_proof) => String.t(),
           optional(:password) => String.t() | nil,
           optional(:display_name) => String.t() | nil,
-          optional(:invite_code) => String.t()
+          optional(:invite_code) => String.t(),
+          optional(:entry_key) => String.t()
         }
 
   @spec create(signup_attrs() | map()) ::
@@ -52,19 +53,17 @@ defmodule SukhiFedi.LocalAccounts do
           | {:error, {:validation, map()}}
   def create(attrs) when is_map(attrs) do
     with {:ok, normalized} <- normalize(attrs),
-         {:ok, hash} <- maybe_hash_password(normalized.password),
-         keys = KeyGen.generate() do
-      account_attrs = %{
-        username: normalized.username,
-        display_name: normalized.display_name || normalized.username,
-        email: normalized.email,
-        password_hash: hash,
-        public_key_pem: keys.public_pem,
-        public_key_jwk: keys.public_jwk,
-        private_key_jwk: keys.private_jwk,
-        ed25519_private_key_jwk: keys.ed25519_private_jwk,
-        ed25519_public_multibase: keys.ed25519_public_multibase
-      }
+         {:ok, hash} <- maybe_hash_password(normalized.password) do
+      account_attrs =
+        Map.merge(
+          %{
+            username: normalized.username,
+            display_name: normalized.display_name || normalized.username,
+            email: normalized.email,
+            password_hash: hash
+          },
+          Keys.new_attrs()
+        )
 
       changeset =
         %Account{}
@@ -79,14 +78,17 @@ defmodule SukhiFedi.LocalAccounts do
       Multi.new()
       |> Multi.insert(:account, changeset)
       |> consume_invite(normalized.invite_code)
-      |> Repo.transaction()
+      |> consume_entry(normalized.entry_key)
+      |> AccountRepo.transaction()
       |> case do
         {:ok, %{account: a, invite: invite}} ->
+          {:ok, _} = Names.ensure(a)
           follow_inviter(a, invite)
           {:ok, a}
 
         # No code was given, and none was asked for.
         {:ok, %{account: a}} ->
+          {:ok, _} = Names.ensure(a)
           {:ok, a}
 
         {:error, :account, %Ecto.Changeset{} = cs, _} ->
@@ -123,26 +125,26 @@ defmodule SukhiFedi.LocalAccounts do
     display_name = Keyword.get(opts, :display_name) || username
 
     with {:ok, hash} <- hash_password(password) do
-      keys = KeyGen.generate()
-
-      attrs = %{
-        username: username,
-        display_name: display_name,
-        email: Keyword.get(opts, :email),
-        password_hash: hash,
-        public_key_pem: keys.public_pem,
-        public_key_jwk: keys.public_jwk,
-        private_key_jwk: keys.private_jwk,
-        ed25519_private_key_jwk: keys.ed25519_private_jwk,
-        ed25519_public_multibase: keys.ed25519_public_multibase
-      }
+      attrs =
+        Map.merge(
+          %{
+            username: username,
+            display_name: display_name,
+            email: Keyword.get(opts, :email),
+            password_hash: hash
+          },
+          Keys.new_attrs()
+        )
 
       %Account{}
       |> Account.changeset_local(attrs)
       |> Ecto.Changeset.put_change(:is_admin, true)
-      |> Repo.insert()
+      |> AccountRepo.insert()
       |> case do
-        {:ok, a} -> {:ok, a}
+        {:ok, a} ->
+          {:ok, _} = Names.ensure(a)
+          {:ok, a}
+
         {:error, cs} -> {:error, {:validation, SukhiFedi.Changeset.errors(cs)}}
       end
     end
@@ -159,28 +161,20 @@ defmodule SukhiFedi.LocalAccounts do
   app owned by the bot itself — that app is how `rotate_bot_token/2`
   finds its way back. The plaintext token is returned exactly once.
   """
-  @spec create_bot(integer(), map()) ::
+  @spec create_bot(String.t(), map()) ::
           {:ok, %{account: Account.t(), token: String.t()}}
           | {:error, {:validation, map()}}
           | {:error, term()}
-  def create_bot(admin_id, attrs) when is_integer(admin_id) and is_map(attrs) do
+  def create_bot(admin_id, attrs) when is_uuid(admin_id) and is_map(attrs) do
     username =
       (attrs["username"] || attrs[:username] || "") |> String.trim() |> String.downcase()
 
     display_name = trim_or_nil(attrs["display_name"] || attrs[:display_name]) || username
-    keys = KeyGen.generate()
-
     changeset =
       %Account{}
-      |> Account.changeset_local(%{
-        username: username,
-        display_name: display_name,
-        public_key_pem: keys.public_pem,
-        public_key_jwk: keys.public_jwk,
-        private_key_jwk: keys.private_jwk,
-        ed25519_private_key_jwk: keys.ed25519_private_jwk,
-        ed25519_public_multibase: keys.ed25519_public_multibase
-      })
+      |> Account.changeset_local(
+        Map.merge(%{username: username, display_name: display_name}, Keys.new_attrs())
+      )
       # put_change, not cast: an ordinary signup can't declare itself a bot.
       |> Ecto.Changeset.put_change(:is_bot, true)
 
@@ -207,9 +201,10 @@ defmodule SukhiFedi.LocalAccounts do
         target_account_id: a.id
       })
     end)
-    |> Repo.transaction()
+    |> AccountRepo.transaction()
     |> case do
       {:ok, %{account: a, token: %{access_token: token}}} ->
+        {:ok, _} = Names.ensure(a)
         {:ok, %{account: a, token: token}}
 
       {:error, :account, %Ecto.Changeset{} = cs, _} ->
@@ -229,11 +224,11 @@ defmodule SukhiFedi.LocalAccounts do
   actors have `is_bot` too, but no app of their own, and answer
   `:not_found` here.
   """
-  @spec rotate_bot_token(integer(), integer()) ::
+  @spec rotate_bot_token(String.t(), String.t()) ::
           {:ok, %{account: Account.t(), token: String.t()}} | {:error, :not_found | term()}
-  def rotate_bot_token(admin_id, bot_id) when is_integer(admin_id) and is_integer(bot_id) do
-    with %Account{is_bot: true, domain: nil} = bot <- Repo.get(Account, bot_id),
-         %OauthApp{} = app <- Repo.get_by(OauthApp, owner_account_id: bot.id) do
+  def rotate_bot_token(admin_id, bot_id) when is_uuid(admin_id) and is_uuid(bot_id) do
+    with %Account{is_bot: true, domain: nil} = bot <- Accounts.get(bot_id),
+         %OauthApp{} = app <- bot_app(bot) do
       Multi.new()
       |> Multi.run(:revoked, fn _repo, _ -> {:ok, OAuth.revoke_account_tokens(bot.id)} end)
       |> Multi.run(:token, fn _repo, _ -> OAuth.issue_bot_token(app.id, bot.id) end)
@@ -245,7 +240,7 @@ defmodule SukhiFedi.LocalAccounts do
           target_account_id: bot.id
         })
       )
-      |> Repo.transaction()
+      |> AccountRepo.transaction()
       |> case do
         {:ok, %{token: %{access_token: token}}} -> {:ok, %{account: bot, token: token}}
         {:error, _step, reason, _} -> {:error, reason}
@@ -254,6 +249,138 @@ defmodule SukhiFedi.LocalAccounts do
       _ -> {:error, :not_found}
     end
   end
+
+  # A token-only account owns one app per door: `bot:<name>` for the
+  # Mastodon key (`create_bot/2`), `bot-matrix:<name>` for a Matrix device
+  # (`issue_bot_matrix_token/3`). Find each by its name, never by owner alone.
+  defp bot_app(%Account{id: id, username: username}),
+    do: AccountRepo.get_by(OauthApp, owner_account_id: id, name: "bot:" <> username)
+
+  # The oldest of that name: nothing in the table keeps the name to one row,
+  # and two first calls at once could once make two.
+  defp bot_matrix_app(%Account{id: id, username: username}) do
+    name = "bot-matrix:" <> username
+
+    AccountRepo.one(
+      from a in OauthApp,
+        where: a.owner_account_id == ^id and a.name == ^name,
+        order_by: [asc: a.id],
+        limit: 1
+    )
+  end
+
+  # Held to the end of the transaction, so keys for one bot are issued one at a
+  # time: one `bot-matrix:` app, and one live key for a device.
+  defp lock_bot_app(%OauthApp{id: id}),
+    do: AccountRepo.one(from a in OauthApp, where: a.id == ^id, lock: "FOR UPDATE")
+
+  @doc """
+  Give a token-only account (`create_bot/2`) a key for the Matrix
+  Client-Server API: one device, named in the token's scopes
+  (`urn:matrix:client:api:*` and `urn:matrix:client:device:<id>`), which is
+  what `SukhiFedi.Matrix.Client.Auth` lets in. The account's Mastodon key
+  cannot do this: its scopes are `read write`, and a token-only account has
+  no consent screen to pass through.
+
+  The key rides on an app of the bot's own, `bot-matrix:<name>`, whose
+  ceiling is the Matrix API alone, so the device scope is checked by the
+  same predicate as every other grant (`SukhiFedi.OAuth.issue_bot_matrix_token/3`).
+  It has no refresh token and no expiry, like the bot's other key.
+
+  `attrs["device_id"]` names the device (10 to 64 unreserved characters);
+  without it one is made. Asking again for the same device turns its key:
+  the old one is revoked in the same transaction. The device then shows in
+  the account's `/devices` like any sign-in. `rotate_bot_token/2` revokes
+  every key the account holds, this one too.
+
+  Admin-only; audited as `bot_matrix_token_issued`. Refused while the
+  `:matrix` addon is off, and for a name that cannot be a Matrix ID.
+  """
+  @spec issue_bot_matrix_token(String.t(), String.t(), map()) ::
+          {:ok,
+           %{account: Account.t(), token: String.t(), device_id: String.t(), user_id: String.t()}}
+          | {:error,
+             :not_found | :matrix_disabled | :not_a_matrix_name | {:validation, map()} | term()}
+  def issue_bot_matrix_token(admin_id, bot_id, attrs)
+      when is_uuid(admin_id) and is_uuid(bot_id) and is_map(attrs) do
+    with :ok <- matrix_on(),
+         %Account{is_bot: true, domain: nil} = bot <- Accounts.get(bot_id),
+         %OauthApp{} = base <- bot_app(bot),
+         {:ok, user_id} <- bot_matrix_user_id(bot),
+         {:ok, device_id} <- bot_device_id(attrs["device_id"] || attrs[:device_id]) do
+      Multi.new()
+      |> Multi.run(:lock, fn _repo, _ -> {:ok, lock_bot_app(base)} end)
+      |> Multi.run(:app, fn _repo, _ ->
+        case bot_matrix_app(bot) do
+          %OauthApp{} = app ->
+            {:ok, app}
+
+          nil ->
+            case OAuth.register_app(%{
+                   name: "bot-matrix:" <> bot.username,
+                   redirect_uris: "urn:ietf:wg:oauth:2.0:oob",
+                   scopes: "urn:matrix:client:api:*",
+                   owner_account_id: bot.id
+                 }) do
+              {:ok, %{app: app}} -> {:ok, app}
+              {:error, reason} -> {:error, reason}
+            end
+        end
+      end)
+      |> Multi.run(:revoked, fn _repo, _ ->
+        {:ok, OAuth.revoke_scoped(bot.id, "urn:matrix:client:device:" <> device_id)}
+      end)
+      |> Multi.run(:token, fn _repo, %{app: app} ->
+        OAuth.issue_bot_matrix_token(app.id, bot.id, device_id)
+      end)
+      |> Multi.insert(:audit, fn %{revoked: revoked} ->
+        AdminAudit.changeset(%{
+          action: "bot_matrix_token_issued",
+          admin_account_id: admin_id,
+          target_account_id: bot.id,
+          metadata: %{"device_id" => device_id, "replaced" => revoked}
+        })
+      end)
+      |> AccountRepo.transaction()
+      |> case do
+        {:ok, %{token: %{access_token: token}}} ->
+          {:ok, %{account: bot, token: token, device_id: device_id, user_id: user_id}}
+
+        {:error, _step, reason, _} ->
+          {:error, reason}
+      end
+    else
+      {:error, _} = e -> e
+      _ -> {:error, :not_found}
+    end
+  end
+
+  defp matrix_on do
+    if SukhiFedi.Addon.Registry.enabled?(:matrix), do: :ok, else: {:error, :matrix_disabled}
+  end
+
+  defp bot_matrix_user_id(%Account{username: username}) do
+    case SukhiFedi.Matrix.user_id(username) do
+      nil -> {:error, :not_a_matrix_name}
+      user_id -> {:ok, user_id}
+    end
+  end
+
+  @bot_device_max 64
+
+  # Matrix's own rule for a device named in a scope (10+ unreserved
+  # characters, `SukhiFedi.OAuth` checks it again), with a ceiling so a
+  # device id stays a name and not a payload.
+  defp bot_device_id(nil),
+    do: {:ok, "BOT" <> (:crypto.strong_rand_bytes(10) |> Base.encode32(padding: false))}
+
+  defp bot_device_id(id) when is_binary(id) do
+    if byte_size(id) <= @bot_device_max and Regex.match?(~r/\A[A-Za-z0-9\-._~]{10,}\z/, id),
+      do: {:ok, id},
+      else: {:error, {:validation, %{device_id: ["invalid"]}}}
+  end
+
+  defp bot_device_id(_), do: {:error, {:validation, %{device_id: ["invalid"]}}}
 
   @personal_token_max_days 365
   @personal_token_name_max 40
@@ -268,10 +395,10 @@ defmodule SukhiFedi.LocalAccounts do
   chars) and `"expires_in_days"` (integer, 1..#{@personal_token_max_days}). Both are
   required — there is no never-expires personal token.
   """
-  @spec issue_personal_token(integer(), map()) ::
+  @spec issue_personal_token(String.t(), map()) ::
           {:ok, %{name: String.t(), token: String.t(), expires_in_days: pos_integer()}}
           | {:error, term()}
-  def issue_personal_token(account_id, attrs) when is_integer(account_id) and is_map(attrs) do
+  def issue_personal_token(account_id, attrs) when is_uuid(account_id) and is_map(attrs) do
     with {:ok, name} <- personal_token_name(trim_or_nil(attrs["name"])),
          {:ok, days} <- personal_token_days(attrs["expires_in_days"]) do
       Multi.new()
@@ -289,7 +416,7 @@ defmodule SukhiFedi.LocalAccounts do
       |> Multi.run(:token, fn _repo, %{app: app} ->
         OAuth.issue_personal_token(app.id, account_id, days * 86_400)
       end)
-      |> Repo.transaction()
+      |> AccountRepo.transaction()
       |> case do
         {:ok, %{token: %{access_token: token}}} ->
           {:ok, %{name: name, token: token, expires_in_days: days}}
@@ -322,6 +449,7 @@ defmodule SukhiFedi.LocalAccounts do
     username = get.(["username", :username]) |> trim_or_nil()
     password = get.(["password", :password])
     invite = get.(["invite_code", :invite_code, "token", :token]) |> trim_or_nil()
+    entry = get.(["entry_key", :entry_key]) |> trim_or_nil()
     proof = get.(["email_proof", :email_proof])
     display_name = get.(["display_name", :display_name]) |> trim_or_nil()
 
@@ -329,7 +457,7 @@ defmodule SukhiFedi.LocalAccounts do
     # never as a raw address — required regardless of whether a
     # password is set. The password itself is optional/legacy.
     cond do
-      is_nil(invite) and SukhiFedi.Config.invite_required?() ->
+      is_nil(invite) and is_nil(entry) and SukhiFedi.Config.invite_required?() ->
         {:error, :invite_missing}
 
       is_nil(username) ->
@@ -343,6 +471,7 @@ defmodule SukhiFedi.LocalAccounts do
                username: String.downcase(username),
                password: password,
                invite_code: invite,
+               entry_key: entry,
                email: email,
                display_name: display_name
              }}
@@ -449,7 +578,7 @@ defmodule SukhiFedi.LocalAccounts do
         ),
         set: [revoked_at: DateTime.utc_now() |> DateTime.truncate(:second)]
       )
-      |> Repo.transaction()
+      |> AccountRepo.transaction()
       |> case do
         {:ok, %{account: a}} -> {:ok, a}
         {:error, _step, reason, _} -> {:error, reason}
@@ -475,7 +604,7 @@ defmodule SukhiFedi.LocalAccounts do
     with {:ok, hash} <- hash_password(new) do
       account
       |> Ecto.Changeset.change(%{password_hash: hash})
-      |> Repo.update()
+      |> AccountRepo.update()
     end
   end
 
@@ -495,7 +624,7 @@ defmodule SukhiFedi.LocalAccounts do
     # just as it seconded the password one.
     account
     |> Ecto.Changeset.change(%{password_hash: nil})
-    |> Repo.update()
+    |> AccountRepo.update()
   end
 
   def remove_password(%Account{}), do: {:error, :no_verified_email}
@@ -530,7 +659,7 @@ defmodule SukhiFedi.LocalAccounts do
 
   def create_session(%Account{id: id}, context), do: create_session(id, context)
 
-  def create_session(account_id, context) when is_integer(account_id) do
+  def create_session(account_id, context) when is_uuid(account_id) do
     token = :crypto.strong_rand_bytes(32) |> Base.url_encode64(padding: false)
     hash = :crypto.hash(:sha256, token) |> Base.encode16(case: :lower)
     now = DateTime.utc_now() |> DateTime.truncate(:second)
@@ -556,7 +685,7 @@ defmodule SukhiFedi.LocalAccounts do
         },
         [:token_hash, :expires_at, :account_id, :ip_text, :user_agent, :last_seen_at]
       )
-      |> Repo.insert()
+      |> AccountRepo.insert()
 
     if new_device?, do: notify_new_device(account_id, ip)
 
@@ -570,14 +699,14 @@ defmodule SukhiFedi.LocalAccounts do
   @spec list_sessions(Account.t() | integer()) :: [Session.t()]
   def list_sessions(%Account{id: id}), do: list_sessions(id)
 
-  def list_sessions(account_id) when is_integer(account_id) do
+  def list_sessions(account_id) when is_uuid(account_id) do
     now = DateTime.utc_now() |> DateTime.truncate(:second)
 
     from(s in Session,
       where: s.account_id == ^account_id and s.expires_at > ^now,
       order_by: [desc: s.created_at]
     )
-    |> Repo.all()
+    |> AccountRepo.all()
   end
 
   @doc """
@@ -585,14 +714,14 @@ defmodule SukhiFedi.LocalAccounts do
   so the id alone can't reach across owners. `{:error, :not_found}` when
   no such row belongs to this account.
   """
-  @spec revoke_session(Account.t() | integer(), integer()) :: :ok | {:error, :not_found}
+  @spec revoke_session(Account.t() | integer(), String.t()) :: :ok | {:error, :not_found}
   def revoke_session(%Account{id: id}, session_id), do: revoke_session(id, session_id)
 
   def revoke_session(account_id, session_id)
-      when is_integer(account_id) and is_integer(session_id) do
+      when is_uuid(account_id) and is_uuid(session_id) do
     {count, _} =
       from(s in Session, where: s.id == ^session_id and s.account_id == ^account_id)
-      |> Repo.delete_all()
+      |> AccountRepo.delete_all()
 
     if count == 0, do: {:error, :not_found}, else: :ok
   end
@@ -608,7 +737,7 @@ defmodule SukhiFedi.LocalAccounts do
   @spec revoke_session_by_token(String.t()) :: :ok
   def revoke_session_by_token(token) when is_binary(token) and token != "" do
     hash = :crypto.hash(:sha256, token) |> Base.encode16(case: :lower)
-    from(s in Session, where: s.token_hash == ^hash) |> Repo.delete_all()
+    from(s in Session, where: s.token_hash == ^hash) |> AccountRepo.delete_all()
     :ok
   end
 
@@ -630,7 +759,7 @@ defmodule SukhiFedi.LocalAccounts do
 
   defp prior_fingerprints(account_id) do
     from(s in Session, where: s.account_id == ^account_id, select: {s.ip_text, s.user_agent})
-    |> Repo.all()
+    |> AccountRepo.all()
   end
 
   # One plain mail to the account's own verified address — no push, no
@@ -639,7 +768,7 @@ defmodule SukhiFedi.LocalAccounts do
   # there's no verified address to mail (passwordless accounts always
   # have one, but a half-set-up account may not yet).
   defp notify_new_device(account_id, ip) do
-    case Repo.get(Account, account_id) do
+    case Accounts.get(account_id) do
       %Account{email_verified_at: %DateTime{}, email: email} = account when is_binary(email) ->
         _ = SukhiFedi.Auth.LoginNotice.deliver(account, ip)
         :ok
@@ -680,10 +809,26 @@ defmodule SukhiFedi.LocalAccounts do
     end)
   end
 
+  # The key a greeter's welcome mail carried (docs/JOIN.md). Spent in the
+  # same transaction as the account, so a sign-up that fails does not use
+  # it up, and two sign-ups on one key cannot both get in.
+  defp consume_entry(multi, nil), do: multi
+
+  defp consume_entry(multi, key) do
+    Multi.run(multi, :entry, fn _repo, _changes ->
+      case SukhiFedi.JoinApplications.consume_entry(key) do
+        {:ok, app} -> {:ok, app}
+        {:error, :invalid} -> {:error, :entry_invalid}
+        {:error, :used} -> {:error, :entry_used}
+        {:error, :expired} -> {:error, :entry_expired}
+      end
+    end)
+  end
+
   defp follow_inviter(%Account{} = newcomer, invite) do
     inviter_id = Map.get(invite, :on_behalf_of_id) || Map.get(invite, :issued_by_id)
 
-    if is_integer(inviter_id) and inviter_id != newcomer.id do
+    if is_uuid(inviter_id) and inviter_id != newcomer.id do
       # 鍵つきの相手なら pending で止まる ── request_follow がその判断を
       # 持っているので、こちらで follow 行を作らない。冪等でもある。
       case SukhiFedi.Social.request_follow(newcomer, inviter_id) do

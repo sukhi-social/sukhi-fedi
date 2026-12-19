@@ -17,7 +17,10 @@ defmodule SukhiFedi.Integration.NotesTest do
   import Ecto.Query
 
   alias SukhiFedi.{Notes, Timelines}
-  alias SukhiFedi.Schema.{Account, ConversationParticipant, Follow, Media, Note, OutboxEvent}
+  alias SukhiFedi.Schema.{Account, OutboxEvent}
+  alias SukhiFedi.Views.GroupMembership
+  alias SukhiFedi.Views.{Follow, Media, Note}
+  alias SukhiFedi.Views.ConversationParticipant
 
   describe "create_status/2" do
     test "creates a Note + emits sns.outbox.note.created" do
@@ -31,7 +34,7 @@ defmodule SukhiFedi.Integration.NotesTest do
       assert note.account_id == a.id
 
       ev =
-        Repo.one!(
+        SukhiFedi.AccountRepo.one!(
           from(e in OutboxEvent,
             where:
               e.subject == "sns.outbox.note.created" and e.aggregate_id == ^to_string(note.id)
@@ -44,12 +47,100 @@ defmodule SukhiFedi.Integration.NotesTest do
       assert ev.payload["misskey_content"] == "**hello**"
     end
 
+    test "a group post stores and federates its audience once membership is accepted" do
+      author = create_account!("alice_group_post")
+      group = remote_group!("libs_post")
+      member!(author, group, "accepted")
+
+      assert {:ok, note} =
+               Notes.create_status(author, %{
+                 "status" => "hello group",
+                 "visibility" => "public",
+                 "group_id" => group.id
+               })
+
+      assert note.audience == group.actor_uri
+      assert outbox_event!(note).payload["audience"] == group.actor_uri
+      assert outbox_event!(note).payload["audience_cc"] == true
+    end
+
+    test "group posting refuses a nonmember, non-public visibility, and moderator-only posting" do
+      author = create_account!("alice_group_rules")
+      group = remote_group!("libs_rules")
+
+      assert {:error, :group_membership_required} =
+               Notes.create_status(author, %{"status" => "hello", "group_id" => group.id})
+
+      member!(author, group, "accepted")
+
+      assert {:error, :group_visibility_mismatch} =
+               Notes.create_status(author, %{
+                 "status" => "hello",
+                 "visibility" => "unlisted",
+                 "group_id" => group.id
+               })
+
+      group
+      |> Account.changeset_remote(%{group_posting_restricted_to_mods: true})
+      |> SukhiFedi.AccountRepo.update!()
+
+      assert {:error, :group_posting_restricted} =
+               Notes.create_status(author, %{"status" => "hello", "group_id" => group.id})
+    end
+
+    test "題つきの記事: 題は前後を落として置き、outbox には as_article ごと載る" do
+      a = create_account!("alice_article")
+
+      {:ok, note} =
+        Notes.create_status(a, %{
+          "status" => "## 火のこと\n\n弱いほうが、待てる。",
+          "title" => "  ほうじ茶を焙じた日  ",
+          "as_article" => true
+        })
+
+      assert note.title == "ほうじ茶を焙じた日"
+
+      ev = outbox_event!(note)
+      assert ev.payload["title"] == "ほうじ茶を焙じた日"
+      assert ev.payload["as_article"] == true
+      assert ev.payload["content"] =~ "<h2>"
+    end
+
+    test "as_article はフォームの \"false\" / \"0\" を偽と読む" do
+      a = create_account!("alice_article_form")
+
+      for off <- ["false", "0", ""] do
+        {:ok, note} =
+          Notes.create_status(a, %{"status" => "本文", "title" => "題", "as_article" => off})
+
+        assert outbox_event!(note).payload["as_article"] == false
+      end
+
+      {:ok, on} = Notes.create_status(a, %{"status" => "本文", "title" => "題", "as_article" => "true"})
+      assert outbox_event!(on).payload["as_article"] == true
+    end
+
+    test "空の題は題なし、長すぎる題は書く口で断る" do
+      a = create_account!("alice_article_title")
+
+      {:ok, blank} = Notes.create_status(a, %{"status" => "本文", "title" => "   "})
+      assert blank.title == nil
+
+      too_long = String.duplicate("あ", 121)
+
+      assert {:error, {:validation, %{title: [msg]}}} =
+               Notes.create_status(a, %{"status" => "本文", "title" => too_long})
+
+      assert msg =~ "120"
+
+      # 上限ちょうどは通る。
+      assert {:ok, _} = Notes.create_status(a, %{"status" => "本文", "title" => String.duplicate("あ", 120)})
+    end
+
     test "spoiler_text → cw, in_reply_to_id resolves to ap_id" do
       a = create_account!("alice_reply")
 
       {:ok, parent} = Notes.create_status(a, %{"status" => "first", "visibility" => "public"})
-
-      _ = update_ap_id(parent, "https://x.example/notes/parent_42")
 
       {:ok, child} =
         Notes.create_status(a, %{
@@ -60,15 +151,14 @@ defmodule SukhiFedi.Integration.NotesTest do
         })
 
       assert child.cw == "cw text"
-      assert child.in_reply_to_ap_id == "https://x.example/notes/parent_42"
+      assert child.in_reply_to_ap_id == Repo.get(Note, parent.id).ap_id
     end
 
     test "reply to a LOCAL parent stores the parent's synthesized ap_id" do
       a = create_account!("alice_local_reply")
 
-      # Parent is local: its `ap_id` is NULL (left as the schema default).
+      # A local note is given its ap_id when it is written.
       {:ok, parent} = Notes.create_status(a, %{"status" => "first", "visibility" => "public"})
-      assert is_nil(parent.ap_id)
 
       {:ok, child} =
         Notes.create_status(a, %{
@@ -80,11 +170,20 @@ defmodule SukhiFedi.Integration.NotesTest do
       expected =
         "https://#{SukhiFedi.Config.domain!()}/users/#{a.username}/notes/#{parent.id}"
 
-      # Not NULL — otherwise a local→local reply has no threading link.
+      assert parent.ap_id == expected
+      # the local→local reply's threading link
       assert child.in_reply_to_ap_id == expected
       # …and the Mastodon Status view resolves it back to the parent.
       assert child.in_reply_to_id == parent.id
       assert child.in_reply_to_account_id == a.id
+      # …and delivery is told who to send the reply to, not left to guess.
+      assert outbox_event!(child).payload["in_reply_to_author_id"] == a.id
+    end
+
+    test "a status that answers nothing names no reply author" do
+      a = create_account!("alice_no_reply")
+      {:ok, note} = Notes.create_status(a, %{"status" => "alone", "visibility" => "public"})
+      assert outbox_event!(note).payload["in_reply_to_author_id"] == nil
     end
 
     test "direct status with no resolvable mention → :dm_no_recipients" do
@@ -118,7 +217,7 @@ defmodule SukhiFedi.Integration.NotesTest do
       assert %{unread: true} = participant(note.conversation_ap_id, bob.id)
 
       # A purely local DM has nobody to federate to.
-      refute Repo.exists?(
+      refute SukhiFedi.AccountRepo.exists?(
                from(e in OutboxEvent,
                  where:
                    e.subject == "sns.outbox.dm.created" and
@@ -138,7 +237,7 @@ defmodule SukhiFedi.Integration.NotesTest do
                })
 
       ev =
-        Repo.one!(
+        SukhiFedi.AccountRepo.one!(
           from(e in OutboxEvent,
             where:
               e.subject == "sns.outbox.dm.created" and
@@ -166,7 +265,7 @@ defmodule SukhiFedi.Integration.NotesTest do
       # One Create(Note) event for the whole group — threading by
       # conversation, not one event per recipient.
       ev =
-        Repo.one!(
+        SukhiFedi.AccountRepo.one!(
           from(e in OutboxEvent,
             where:
               e.subject == "sns.outbox.dm.created" and
@@ -225,7 +324,7 @@ defmodule SukhiFedi.Integration.NotesTest do
                  "media_ids" => [to_string(m.id)]
                })
 
-      reloaded = Repo.preload(Repo.get!(Note, note.id), :media)
+      reloaded = SukhiFedi.Notes.Parts.load(Repo.get!(Note, note.id), [:media])
       assert Enum.map(reloaded.media, & &1.id) == [m.id]
     end
 
@@ -274,7 +373,7 @@ defmodule SukhiFedi.Integration.NotesTest do
       assert note.quote_of_ap_id == expected
 
       ev =
-        Repo.one!(
+        SukhiFedi.AccountRepo.one!(
           from(e in OutboxEvent,
             where:
               e.subject == "sns.outbox.note.created" and
@@ -310,7 +409,7 @@ defmodule SukhiFedi.Integration.NotesTest do
       refute Repo.get(Note, note.id)
 
       ev =
-        Repo.one!(
+        SukhiFedi.AccountRepo.one!(
           from(e in OutboxEvent,
             where:
               e.subject == "sns.outbox.note.deleted" and e.aggregate_id == ^to_string(note.id)
@@ -340,17 +439,12 @@ defmodule SukhiFedi.Integration.NotesTest do
       a = create_account!("alice_ctx")
 
       {:ok, root} = Notes.create_status(a, %{"status" => "root"})
-      _ = update_ap_id(root, "https://x.example/notes/root")
 
       {:ok, mid} =
         Notes.create_status(a, %{"status" => "mid", "in_reply_to_id" => to_string(root.id)})
 
-      _ = update_ap_id(mid, "https://x.example/notes/mid")
-
       {:ok, leaf} =
         Notes.create_status(a, %{"status" => "leaf", "in_reply_to_id" => to_string(mid.id)})
-
-      _ = update_ap_id(leaf, "https://x.example/notes/leaf")
 
       assert {:ok, %{ancestors: ancestors, descendants: descendants}} = Notes.context(mid.id)
 
@@ -373,7 +467,7 @@ defmodule SukhiFedi.Integration.NotesTest do
           visibility: "public",
           ap_id: "https://remote.example/notes/ctx_root"
         }
-        |> Repo.insert!()
+        |> insert_note!()
 
       {:ok, mid} =
         Notes.create_status(alice, %{
@@ -391,7 +485,7 @@ defmodule SukhiFedi.Integration.NotesTest do
           ap_id: "https://remote.example/notes/ctx_reply",
           in_reply_to_ap_id: mid_uri
         }
-        |> Repo.insert!()
+        |> insert_note!()
 
       # Opening the reply surfaces the whole chain, oldest first — the
       # local mid (NULL ap_id) resolved by its synthesized URL.
@@ -433,7 +527,7 @@ defmodule SukhiFedi.Integration.NotesTest do
       follower = create_account!("vis_follower")
       stranger = create_account!("vis_stranger")
 
-      Repo.insert!(%Follow{
+      insert_view!(%Follow{
         follower_uri: local_uri(follower.username),
         followee_id: author.id,
         state: "accepted"
@@ -502,7 +596,7 @@ defmodule SukhiFedi.Integration.NotesTest do
       follower = create_account!("vis_ls_follower")
       stranger = create_account!("vis_ls_stranger")
 
-      Repo.insert!(%Follow{
+      insert_view!(%Follow{
         follower_uri: local_uri(follower.username),
         followee_id: author.id,
         state: "accepted"
@@ -511,7 +605,7 @@ defmodule SukhiFedi.Integration.NotesTest do
       # Insert one note per visibility directly — exercises the list-level
       # filter regardless of which visibilities the local create path accepts.
       for v <- ["public", "unlisted", "followers", "direct"] do
-        Repo.insert!(%Note{account_id: author.id, content: v, visibility: v})
+        insert_note!(%Note{account_id: author.id, content: v, visibility: v})
       end
 
       vis = fn viewer_id ->
@@ -569,7 +663,7 @@ defmodule SukhiFedi.Integration.NotesTest do
                SukhiFedi.Notifications.create(%{
                  account_id: alice.id,
                  from_account_id: bob.id,
-                 type: "follow"
+                 kind: "follow"
                })
 
       assert SukhiFedi.Notifications.list(alice.id, []) == []
@@ -581,7 +675,7 @@ defmodule SukhiFedi.Integration.NotesTest do
       carol = create_account!("mute_home_carol")
 
       for followee <- [bob, carol] do
-        Repo.insert!(%Follow{
+        insert_view!(%Follow{
           follower_uri: local_uri("mute_home_alice"),
           followee_id: followee.id,
           state: "accepted"
@@ -606,7 +700,7 @@ defmodule SukhiFedi.Integration.NotesTest do
       dave = create_account!("mute_boost_dave")
 
       # alice follows only bob, the booster — not the authors he boosts.
-      Repo.insert!(%Follow{
+      insert_view!(%Follow{
         follower_uri: local_uri("mute_boost_alice"),
         followee_id: bob.id,
         state: "accepted"
@@ -658,7 +752,7 @@ defmodule SukhiFedi.Integration.NotesTest do
       domain = Application.get_env(:sukhi_fedi, :domain, "localhost:4000")
       alice_uri = "https://#{domain}/users/alice_tl_home"
 
-      Repo.insert!(%Follow{
+      insert_view!(%Follow{
         follower_uri: alice_uri,
         followee_id: bob.id,
         state: "accepted"
@@ -760,7 +854,7 @@ defmodule SukhiFedi.Integration.NotesTest do
 
   defp create_account!(username) do
     %Account{username: username, display_name: username, summary: ""}
-    |> Repo.insert!()
+    |> insert_account!()
   end
 
   defp create_remote_account!(username, domain) do
@@ -771,6 +865,27 @@ defmodule SukhiFedi.Integration.NotesTest do
       summary: "",
       actor_uri: "https://#{domain}/users/#{username}"
     }
+    |> insert_account!()
+  end
+
+  defp remote_group!(username) do
+    %Account{
+      username: username,
+      domain: "bonfire.test",
+      display_name: username,
+      summary: "",
+      actor_uri: "https://bonfire.test/pub/group/#{username}",
+      actor_type: "Group",
+      group_openness: "open",
+      group_accepts_joins: true,
+      group_posting_restricted_to_mods: false
+    }
+    |> insert_account!()
+  end
+
+  defp member!(account, group, state) do
+    %GroupMembership{}
+    |> GroupMembership.changeset(%{member_id: account.id, group_id: group.id, state: state})
     |> Repo.insert!()
   end
 
@@ -789,7 +904,7 @@ defmodule SukhiFedi.Integration.NotesTest do
       type: "image",
       account_id: account.id
     }
-    |> Repo.insert!()
+    |> insert_view!()
   end
 
   describe "locality: notes.domain + persisted local ap_id" do
@@ -823,7 +938,7 @@ defmodule SukhiFedi.Integration.NotesTest do
       assert {:ok, _} = Notes.delete_note(a, note.id)
 
       ev =
-        Repo.one!(
+        SukhiFedi.AccountRepo.one!(
           from(e in OutboxEvent,
             where:
               e.subject == "sns.outbox.note.deleted" and e.aggregate_id == ^to_string(note.id)
@@ -861,9 +976,6 @@ defmodule SukhiFedi.Integration.NotesTest do
     end
   end
 
-  defp update_ap_id(%Note{id: id}, ap_id) do
-    Repo.update_all(from(n in Note, where: n.id == ^id), set: [ap_id: ap_id])
-  end
   describe "mention notifications for locally-written notes" do
     # These did not exist. `mention` rows were only ever created in
     # `AP.Instructions.Mirror` — the path a note takes coming in *from
@@ -874,8 +986,8 @@ defmodule SukhiFedi.Integration.NotesTest do
 
     defp mentions_for(account_id) do
       SukhiFedi.Repo.all(
-        from n in SukhiFedi.Schema.Notification,
-          where: n.account_id == ^account_id and n.type == "mention",
+        from n in SukhiFedi.Views.Notification,
+          where: n.account_id == ^account_id and n.kind == "mention",
           select: n.note_id
       )
     end
@@ -932,6 +1044,15 @@ defmodule SukhiFedi.Integration.NotesTest do
 
       assert mentions_for(b.id) == [note.id]
     end
+  end
+
+
+  defp outbox_event!(note) do
+    SukhiFedi.AccountRepo.one!(
+      from(e in OutboxEvent,
+        where: e.subject == "sns.outbox.note.created" and e.aggregate_id == ^to_string(note.id)
+      )
+    )
   end
 
 end

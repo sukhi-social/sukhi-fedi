@@ -3,7 +3,7 @@ defmodule SukhiFedi.Schema.AdminAudit do
   @moduledoc """
   One row per admin / moderation action — the append-only audit trail.
   Write-only from the app's side (insert via `changeset/1`); never updated or
-  deleted (the DB enforces that with triggers, see the migration).
+  deleted (a trigger in the database refuses both).
 
   Keep it minimal: the action, who did it, the subject, an optional reason,
   and small structured `metadata` (severity, report id, role flag) — never
@@ -12,10 +12,13 @@ defmodule SukhiFedi.Schema.AdminAudit do
   use Ecto.Schema
   import Ecto.Changeset
 
+  @primary_key {:id, Ecto.UUID, autogenerate: [version: 7, precision: :monotonic]}
+  @foreign_key_type Ecto.UUID
+
   schema "admin_audits" do
     field(:action, :string)
-    field(:admin_account_id, :integer)
-    field(:target_account_id, :integer)
+    field(:admin_account_id, Ecto.UUID)
+    field(:target_account_id, Ecto.UUID)
     field(:target_domain, :string)
     field(:reason, :string)
     field(:metadata, :map, default: %{})

@@ -56,9 +56,12 @@ defmodule SukhiApi.Capabilities.MastodonAccountsTest do
     :ok
   end
 
-  defp account_fixture(id, username) do
+  # the account numbered n, as a UUIDv7 id
+  defp uuid(n), do: "019a0000-0000-7000-8000-" <> String.pad_leading(Integer.to_string(n), 12, "0")
+
+  defp account_fixture(n, username) do
     %{
-      id: id,
+      id: uuid(n),
       username: username,
       display_name: String.capitalize(username),
       summary: "hi",
@@ -141,7 +144,7 @@ defmodule SukhiApi.Capabilities.MastodonAccountsTest do
       assert resp.status == 200
 
       body = JSON.decode!(resp.body)
-      assert body["id"] == "42"
+      assert body["id"] == uuid(42)
       assert body["username"] == "alice"
       assert body["followers_count"] == 3
       assert body["following_count"] == 5
@@ -170,13 +173,13 @@ defmodule SukhiApi.Capabilities.MastodonAccountsTest do
       {:ok, resp} =
         Router.handle(%{
           method: "GET",
-          path: "/api/v1/accounts/7",
+          path: "/api/v1/accounts/#{uuid(7)}",
           headers: []
         })
 
       assert resp.status == 200
       body = JSON.decode!(resp.body)
-      assert body["id"] == "7"
+      assert body["id"] == uuid(7)
       assert body["username"] == "bob"
       refute Map.has_key?(body, "source")
     end
@@ -189,7 +192,7 @@ defmodule SukhiApi.Capabilities.MastodonAccountsTest do
       {:ok, resp} =
         Router.handle(%{
           method: "GET",
-          path: "/api/v1/accounts/99999",
+          path: "/api/v1/accounts/#{uuid(99999)}",
           headers: []
         })
 
@@ -259,7 +262,7 @@ defmodule SukhiApi.Capabilities.MastodonAccountsTest do
       {:ok, resp} =
         Router.handle(%{
           method: "GET",
-          path: "/api/v1/accounts/2/statuses",
+          path: "/api/v1/accounts/#{uuid(2)}/statuses",
           query: "limit=3",
           headers: []
         })
@@ -288,7 +291,7 @@ defmodule SukhiApi.Capabilities.MastodonAccountsTest do
       Application.put_env(:sukhi_api, :fake_social, %{
         list_relationships: [
           %{
-            id: 2,
+            id: uuid(2),
             following: true,
             followed_by: false,
             requested: false,
@@ -311,14 +314,14 @@ defmodule SukhiApi.Capabilities.MastodonAccountsTest do
           "/api/v1/accounts/relationships",
           viewer,
           ["read:follows"],
-          %{query: "id[]=2"}
+          %{query: "id[]=#{uuid(2)}"}
         )
 
       {:ok, resp} = Router.handle(req)
       assert resp.status == 200
 
       [rel] = JSON.decode!(resp.body)
-      assert rel["id"] == "2"
+      assert rel["id"] == uuid(2)
       assert rel["following"] == true
     end
 
@@ -327,7 +330,7 @@ defmodule SukhiApi.Capabilities.MastodonAccountsTest do
         Router.handle(%{
           method: "GET",
           path: "/api/v1/accounts/relationships",
-          query: "id[]=1",
+          query: "id[]=#{uuid(1)}",
           headers: []
         })
 

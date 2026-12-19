@@ -1,13 +1,21 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 import Config
 
-config :sukhi_fedi, SukhiFedi.Repo,
+# PostgreSQL holds the accounts and how they sign in (`SukhiFedi.AccountRepo`)
+# and the job queues (`SukhiFedi.QueueRepo`): one database, a pool each. The
+# rest of the business data is in Datalevin (`SukhiFedi.Repo`, configured by
+# `SukhiFedi.Store.Config`).
+db = [
   database: "sukhi_fedi",
   username: "postgres",
   password: "postgres",
   hostname: "localhost"
+]
 
-config :sukhi_fedi, ecto_repos: [SukhiFedi.Repo]
+config :sukhi_fedi, SukhiFedi.QueueRepo, db
+config :sukhi_fedi, SukhiFedi.AccountRepo, db
+
+config :sukhi_fedi, ecto_repos: [SukhiFedi.AccountRepo]
 
 # 起動時に、未着手/失敗の followee outbox backfill を pending にする
 # (`Federation.OutboxBackfill.pending_existing/0`)。テストでは off ──
@@ -20,16 +28,20 @@ config :sukhi_fedi, backfill_on_boot: true
 config :os_mon, disk_space_check_interval: 1
 
 config :sukhi_fedi, Oban,
-  repo: SukhiFedi.Repo,
+  repo: SukhiFedi.QueueRepo,
   queues: [
     monitor: 5,
     inbound_archive: 10,
     outbound_archive: 10,
+    # FEP-f799: a delivery's Link header points at a resting notice; fetch it.
+    suspension_hint: 2,
     publish: 5,
     preview: 3,
     backfill: 2,
     # Imported follows (AccountPorter): scheduled ten a second.
-    import: 10
+    import: 10,
+    # The nightly care of the store (Maintenance.HollowRemote): one job at a time.
+    maintenance: 1
   ],
   plugins: [
     # NodeInfo monitor poll every 10 minutes. PollCoordinator enumerates
@@ -40,8 +52,18 @@ config :sukhi_fedi, Oban,
        # Daily read-only archive health check (counts + S3 HEAD of the
        # latest inbound original). Logs a WARNING if the archive drifted.
        {"30 3 * * *", SukhiFedi.Maintenance.ArchiveIntegrity},
+       # Staged inbound originals into packs (InboundPacker).
+       {"*/5 * * * *", SukhiFedi.Federation.InboundPacker},
        # Closing accounts whose one day of grace is up (AccountDeletion).
-       {"*/10 * * * *", SukhiFedi.AccountDeletion.Worker}
+       {"*/10 * * * *", SukhiFedi.AccountDeletion.Worker},
+       # Applications to join that nobody confirmed (JoinApplications).
+       {"*/10 * * * *", SukhiFedi.JoinApplications.Sweeper},
+       # Old remote notes become shells (RemoteRetention), at 19:00 UTC (04:00 JST), away
+       # from the backup (03:17) and ArchiveIntegrity (03:30). Off unless instance.json
+       # turns on maintenance.hollow_remote_notes.
+       {"0 19 * * *", SukhiFedi.Maintenance.HollowRemote.Worker},
+       # Local posts of the last day whose outbox row was never written (Outbox.CatchUp).
+       {"*/10 * * * *", SukhiFedi.Outbox.CatchUp.Worker}
      ]},
     # The same two guards the delivery node keeps (delivery/config/config.exs).
     #

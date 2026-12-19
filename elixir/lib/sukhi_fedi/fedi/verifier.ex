@@ -5,7 +5,7 @@ defmodule SukhiFedi.Fedi.Verifier do
 
   Resolves the signing key named by the `Signature` header's `keyId`
   (fetching the actor/key document), then delegates the cryptographic
-  and policy checks to `Fedi.HttpSignature.verify/5`.
+  and policy checks to `SukhiShared.HttpSignature.verify/5`.
 
   On success the result names *who* signed — `keyId` and the key's
   `owner` — because the inbox controller binds the signer's host to the
@@ -16,10 +16,17 @@ defmodule SukhiFedi.Fedi.Verifier do
 
   Key documents are cached; a signature that fails against a cached key
   is retried once against a freshly fetched copy, so key rotation on the
-  remote side doesn't strand its followers (same behavior as fedify).
+  remote side doesn't strand its followers (same behavior as fedify). The
+  fresh copy is fetched at most once a minute per key
+  (`Fetcher.fetch_cached/3`), so bad signatures cannot make us fetch a key
+  document on every request.
+
+  A request whose `keyId` names a suspended host never gets here:
+  `Web.SignedRequest.verify/3` turns it away first.
   """
 
-  alias SukhiFedi.Fedi.{Fetcher, HttpSignature, JWK, Ojak, OjakShadow}
+  alias SukhiFedi.Fedi.{Fetcher, Ojak, OjakShadow}
+  alias SukhiShared.{HttpSignature, JWK}
 
   @type fetch_fun :: (String.t(), [:fresh] -> {:ok, map()} | {:error, term()})
 

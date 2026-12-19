@@ -1,0 +1,29 @@
+(* 出力: main = (Up "K1" | Down "招かれていない" | Down "ほかの人のノックはできない" | Down "ノックできない部屋" | Down "知らない membership" | Down "もう部屋にいる" | Up "J2") *)
+(* SPDX-License-Identifier: AGPL-3.0-or-later *)
+(* knock(v7 から): 戸を叩くのは、join_rules が knock のときだけ。叩いても、招かれるまで入れない *)
+use matrix.event;
+use matrix.build;
+use matrix.auth;
+
+base : Str => Str => Ev*;
+base ver rule := <
+  1 -> createIn ver <> "C" "@alice",
+  2 -> member "MA" "@alice" "@alice" "join" <"C">,
+  3 -> power "P" "@alice" <("@alice" | 100)> <"C", "MA">,
+  4 -> rules "JR" "@alice" rule <"C", "MA", "P">,
+  5 -> member "MB" "@bob" "@bob" "join" <"C", "JR", "P">
+>;
+
+verdict : AuthState => Ev => u'Str +| d'Str;
+verdict st := _ -> tryAuthorize st -> { Up(e) |-> e.1 -> inU ; Down(r) |-> r -> inD };
+
+knocked : AuthState;
+knocked := base "11" "knock" ++ <6 -> member "KD" "@dan" "@dan" "knock" <>, 7 -> member "ID" "@alice" "@dan" "invite" <>> -> authOf;
+
+main := ( 6 -> member "K1" "@dan" "@dan" "knock" <> -> verdict (base "11" "knock" -> authOf)
+        | 6 -> member "J1" "@dan" "@dan" "join" <> -> verdict (base "11" "knock" -> authOf)
+        | 6 -> member "K2" "@dan" "@erin" "knock" <> -> verdict (base "11" "knock" -> authOf)
+        | 6 -> member "K3" "@dan" "@dan" "knock" <> -> verdict (base "11" "public" -> authOf)
+        | 6 -> member "K4" "@dan" "@dan" "knock" <> -> verdict (base "6" "knock" -> authOf)
+        | 6 -> member "K5" "@bob" "@bob" "knock" <> -> verdict (base "11" "knock" -> authOf)
+        | 8 -> member "J2" "@dan" "@dan" "join" <> -> verdict knocked );

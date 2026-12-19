@@ -53,11 +53,14 @@ defmodule SukhiFedi.Federation.OutboxBackfill do
 
   require Logger
 
+  alias SukhiFedi.Accounts
   alias SukhiFedi.AP.Instructions.{Extract, Mirror}
   alias SukhiFedi.Federation.{ActorFetcher, CollectionFetcher}
   alias SukhiFedi.Maintenance.RebuildFromArchive
+  alias SukhiFedi.AccountRepo
   alias SukhiFedi.Repo
-  alias SukhiFedi.Schema.{Account, Follow}
+  alias SukhiFedi.Schema.Account
+  alias SukhiFedi.Views.Follow
 
   # 1 回で辿る頁と件数の上限。相手の outbox は数千件あることもあるので
   # 頭から数十件だけ。もっと要るならもう一度 enqueue する。
@@ -104,7 +107,7 @@ defmodule SukhiFedi.Federation.OutboxBackfill do
       where:
         a.actor_uri == ^actor_uri and (is_nil(a.backfill_state) or a.backfill_state == @failed)
     )
-    |> Repo.update_all(set: [backfill_state: @pending, backfill_attempted_at: now()])
+    |> AccountRepo.update_all(set: [backfill_state: @pending, backfill_attempted_at: now()])
 
     :ok
   end
@@ -118,16 +121,13 @@ defmodule SukhiFedi.Federation.OutboxBackfill do
   """
   @spec pending_existing() :: :ok | {:error, term()}
   def pending_existing do
-    from(a in Account,
-      join: f in Follow,
-      on: f.followee_id == a.id,
+    from(a in followed_remote(),
       where:
-        f.state == "accepted" and not is_nil(a.domain) and not is_nil(a.actor_uri) and
+        not is_nil(a.actor_uri) and
           (is_nil(a.backfill_state) or a.backfill_state in [@pending, @failed]),
-      group_by: a.id,
       select: a.actor_uri
     )
-    |> Repo.all()
+    |> AccountRepo.all()
     |> Enum.each(&enqueue/1)
 
     :ok
@@ -166,7 +166,7 @@ defmodule SukhiFedi.Federation.OutboxBackfill do
 
   @impl Oban.Worker
   def perform(%Oban.Job{args: %{"actor_uri" => actor_uri}}) do
-    case Repo.get_by(Account, actor_uri: actor_uri) do
+    case Accounts.by_actor_uri(actor_uri) do
       nil ->
         :ok
 
@@ -248,9 +248,10 @@ defmodule SukhiFedi.Federation.OutboxBackfill do
   # `visibility` に残り、`scope_profile_statuses` / home / public TL の
   # 既存の viewer 判定が引き受ける。direct（本当の DM）だけ除く。
   @spec mirrorable?(term()) :: boolean()
-  def mirrorable?(%{"type" => "Create", "object" => %{"type" => type} = note})
+  def mirrorable?(%{"type" => "Create", "object" => %{"type" => type} = note} = activity)
       when type in ["Note", "Article", "Question"] do
-    Extract.visibility_from(note) in SukhiFedi.Visibility.not_direct()
+    authors = Extract.authors(note) ++ Extract.authors(activity)
+    Extract.visibility_from(note, authors) in SukhiFedi.Visibility.not_direct()
   end
 
   def mirrorable?(_), do: false
@@ -260,15 +261,19 @@ defmodule SukhiFedi.Federation.OutboxBackfill do
   @doc "Follow している remote の backfill 進行状態。admin の頁が読む。"
   @spec list() :: [Account.t()]
   def list do
-    from(a in Account,
-      join: f in Follow,
-      on: f.followee_id == a.id,
-      where: f.state == "accepted" and not is_nil(a.domain),
-      group_by: a.id
-    )
-    |> Repo.all()
+    followed_remote()
+    |> AccountRepo.all()
     # 手を打つ順に。終わったものより、まだ引けていないものを上に。
     |> Enum.sort_by(&{state_rank(&1.backfill_state), &1.username})
+  end
+
+  # Remote accounts someone here follows (accepted). The follows are read first.
+  defp followed_remote do
+    ids =
+      Repo.all(from(f in Follow, where: f.state == "accepted", select: f.followee_id))
+      |> Enum.uniq()
+
+    from(a in Account, where: a.id in ^ids and not is_nil(a.domain))
   end
 
   defp state_rank("failed"), do: 0
@@ -281,14 +286,11 @@ defmodule SukhiFedi.Federation.OutboxBackfill do
   @spec counts() :: %{atom() => non_neg_integer()}
   def counts do
     by_state =
-      from(a in Account,
-        join: f in Follow,
-        on: f.followee_id == a.id,
-        where: f.state == "accepted" and not is_nil(a.domain),
+      from(a in followed_remote(),
         group_by: a.backfill_state,
         select: {a.backfill_state, count(a.id, :distinct)}
       )
-      |> Repo.all()
+      |> AccountRepo.all()
       |> Map.new()
 
     %{
@@ -300,8 +302,40 @@ defmodule SukhiFedi.Federation.OutboxBackfill do
     }
   end
 
+  @doc """
+  gov の「様子」が読む形(`GET /api/admin/backfill`)。状態ごとの件数と、
+  まだ取り終えていない相手。取り終えた相手は数だけで、名前は並べない
+  (見て手を打つことが無いので)。普通の map だけで返す(api ノードへ RPC で渡る)。
+  """
+  @spec progress() :: %{counts: map(), unfinished: [map()]}
+  def progress, do: progress_of(list(), counts())
+
+  @unfinished_shown 200
+
+  @doc false
+  # progress/0 の形づくり。DB に触らない。
+  def progress_of(accounts, counts) do
+    unfinished =
+      accounts
+      |> Enum.reject(&(&1.backfill_state == @done))
+      |> Enum.take(@unfinished_shown)
+      |> Enum.map(fn a ->
+        %{
+          username: a.username,
+          domain: a.domain,
+          actor_uri: a.actor_uri,
+          state: a.backfill_state || "untouched",
+          mirrored: a.backfill_mirrored || 0,
+          attempted_at: a.backfill_attempted_at,
+          error: a.backfill_error
+        }
+      end)
+
+    %{counts: counts, unfinished: unfinished}
+  end
+
   defp mark(%Account{id: id}, state, opts) do
-    Repo.update_all(
+    AccountRepo.update_all(
       from(a in Account, where: a.id == ^id),
       set: [
         backfill_state: state,

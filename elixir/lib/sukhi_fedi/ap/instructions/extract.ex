@@ -23,6 +23,21 @@ defmodule SukhiFedi.AP.Instructions.Extract do
   def extract_uri(%{"@id" => id}) when is_binary(id), do: id
   def extract_uri(_), do: nil
 
+  @doc """
+  The activity with its `actor` as a bare id. Servers may embed the actor
+  (`{"id": …, "type": "Person"}`); the handlers match on a string, so the
+  executor reads it here once instead of each handler learning both
+  shapes. An actor with no id is left as it is (nothing will trust it).
+  """
+  def with_actor_id(%{"actor" => actor} = activity) when not is_binary(actor) do
+    case extract_uri(actor) do
+      uri when is_binary(uri) -> %{activity | "actor" => uri}
+      _ -> activity
+    end
+  end
+
+  def with_actor_id(activity), do: activity
+
   def extract_object_id(id) when is_binary(id), do: id
   def extract_object_id(%{"id" => id}) when is_binary(id), do: id
   def extract_object_id(_), do: nil
@@ -141,9 +156,21 @@ defmodule SukhiFedi.AP.Instructions.Extract do
 
   def article_title(_), do: nil
 
-  def normalize_collection(list) when is_list(list), do: list
-  def normalize_collection(str) when is_binary(str), do: [str]
-  def normalize_collection(_), do: []
+  @doc """
+  An audience field (`to`, `cc`) as a list of ids. One id, a list of ids
+  and embedded objects (`%{"id" => …}`) all read the same; an entry with
+  no id is dropped. Every audience check reads through this, so none of
+  them has to handle the embedded shape on its own.
+  """
+  def normalize_collection(list) when is_list(list), do: Enum.flat_map(list, &ids_of/1)
+  def normalize_collection(one), do: ids_of(one)
+
+  defp ids_of(item) do
+    case extract_uri(item) do
+      uri when is_binary(uri) -> [uri]
+      _ -> []
+    end
+  end
 
   def public?(uri) when is_binary(uri), do: uri in @public_aliases
   def public?(_), do: false
@@ -161,13 +188,24 @@ defmodule SukhiFedi.AP.Instructions.Extract do
       Enum.all?(audience, fn r -> not public?(r) end)
   end
 
-  def visibility_from(note) do
+  @doc """
+  The audience of `note` as one of our visibilities. `followers` means the
+  author's own followers may see it, so a `…/followers` address counts only
+  when it is a collection on the author's own server: anyone can write
+  another server's followers address into `to`, and that says nothing about
+  who follows the author. The author is the note's `attributedTo` or
+  `actor`; `visibility_from/2` takes it from the caller when the note alone
+  does not carry it (an object read out of its `Create`).
+  """
+  def visibility_from(note), do: visibility_from(note, authors(note))
+
+  def visibility_from(note, authors) when is_list(authors) do
     to = normalize_collection(note["to"] || [])
     cc = normalize_collection(note["cc"] || [])
 
     public_in_to = Enum.any?(to, &public?/1)
     public_in_cc = Enum.any?(cc, &public?/1)
-    has_followers_addr = Enum.any?(to ++ cc, &String.ends_with?(&1 || "", "/followers"))
+    has_followers_addr = Enum.any?(to ++ cc, &authors_followers?(&1, authors))
 
     cond do
       public_in_to -> "public"
@@ -175,6 +213,16 @@ defmodule SukhiFedi.AP.Instructions.Extract do
       has_followers_addr -> "followers"
       true -> "direct"
     end
+  end
+
+  @doc "Who wrote `map` by its own say: its `attributedTo`, then its `actor` (ids)."
+  def authors(map) when is_map(map),
+    do: normalize_collection(map["attributedTo"] || []) ++ normalize_collection(map["actor"] || [])
+
+  def authors(_), do: []
+
+  defp authors_followers?(address, authors) do
+    String.ends_with?(address, "/followers") and Enum.any?(authors, &same_host?(&1, address))
   end
 
   # The trailing path segment of a local actor URI is its username

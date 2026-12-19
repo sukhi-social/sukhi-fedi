@@ -2,48 +2,64 @@
 #
 # The tests, on every change that can break them. Until this file, nothing
 # ran them: load-bench compiles and boots the Elixir code but runs no test,
-# web-e2e watches only web/, and web-next had no workflow at all — so a PR
-# touching only those could be green with its tests never run.
+# and web-next had no workflow at all — so a PR touching only those could
+# be green with its tests never run.
 #
 # Each job has its own `paths`, so a change runs exactly the suites that read
 # the files it touched, and a new source directory is one more line here. The
 # `push` trigger on main keeps main honest after a merge.
 #
 #   web-next       pnpm test (node --test, a mock gateway; no build step)
+#   web-gov        pnpm test (vitest) and pnpm build: the admin page, one build
+#                  for every server (it reads /config.json when it starts); the
+#                  image that carries the build, and the script that puts it in place
+#   maintenance-page  the nginx rules on a real nginx, and the switch script
+#                  (docs/OPS_MAINTENANCE_PAGE.ja.md); web-next's own part is in `web-next`
 #   elixir-unit    make test-shared / -elixir / -api / -delivery (no DB)
-#   elixir-pglite  make test-pglite: compile with warnings as errors,
-#                  migrate, and run the DB integration suite on embedded PGlite
-#                  (with dtlv installed, so the Datalevin graph tests run too)
+#   elixir-pgrust  make test-pgrust: compile with warnings as errors,
+#                  migrate, and run the integration suite: the business data
+#                  in a throwaway Datalevin directory (dtlv installed), the
+#                  job queues on a pgrust server (scripts/lib/pgrust.sh)
 name: test
 
 on:
   pull_request:
     paths:
       - "web-next/**"
+      - "web-gov/**"
       - "elixir/**"
       - "api/**"
       - "shared/**"
       - "delivery/**"
       - "combined/**"
-      - "bun/**"
+      - "scripts/lib/pgrust.sh"
       - "mise.toml"
       - "Makefile"
-      - "scripts/test-pglite.sh"
+      - "scripts/test-pgrust.sh"
+      - "scripts/sukhi-maintenance*"
+      - "scripts/sukhi-gov-update*"
+      - "scripts/sukhi-update-all.sh"
+      - "infra/nginx/**"
       - ".github/workflows/test.yml"
   push:
     branches:
       - main
     paths:
       - "web-next/**"
+      - "web-gov/**"
       - "elixir/**"
       - "api/**"
       - "shared/**"
       - "delivery/**"
       - "combined/**"
-      - "bun/**"
+      - "scripts/lib/pgrust.sh"
       - "mise.toml"
       - "Makefile"
-      - "scripts/test-pglite.sh"
+      - "scripts/test-pgrust.sh"
+      - "scripts/sukhi-maintenance*"
+      - "scripts/sukhi-gov-update*"
+      - "scripts/sukhi-update-all.sh"
+      - "infra/nginx/**"
       - ".github/workflows/test.yml"
   workflow_dispatch:
 
@@ -79,6 +95,61 @@ jobs:
 
       - run: pnpm test
 
+  # gov.sukhi.social's page. The build is checked too: it is what gets copied to
+  # the box, and a Svelte error shows only there.
+  web-gov:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: web-gov
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: web-gov/pnpm-lock.yaml
+
+      - run: pnpm install --frozen-lockfile
+
+      - run: pnpm test
+
+      - run: pnpm build
+
+      # The image releases ship (web-gov/Dockerfile): files only, under /gov.
+      - name: Image holds the page
+        run: |
+          docker build --output type=local,dest=/tmp/gov-image .
+          test -f /tmp/gov-image/gov/index.html
+          ls /tmp/gov-image/gov/assets/*.js
+
+      # scripts/sukhi-gov-update.sh: unpack that image into /srv/sukhi-gov, keep config.json.
+      - name: Update script
+        working-directory: .
+        run: make test-gov-update
+
+  # The page nginx answers with while the app is down. Reads web-next/server as it
+  # is (Node 24 strips the types), so no install; nginx comes from apt.
+  maintenance-page:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - run: sudo apt-get update && sudo apt-get install -y nginx-light
+
+      - run: make test-nginx test-maintenance
+
   elixir-unit:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -89,6 +160,9 @@ jobs:
         with:
           install: true
           cache: true
+
+      # The store is hosigraph: `hosi` compiles against libhosi (no prebuilt release yet).
+      - uses: ./.github/actions/libhosi
 
       - name: Cache deps and builds
         uses: actions/cache@v4
@@ -116,7 +190,7 @@ jobs:
 
       - run: make test-shared test-elixir test-api test-delivery
 
-  elixir-pglite:
+  elixir-pgrust:
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
@@ -127,43 +201,44 @@ jobs:
           install: true
           cache: true
 
+      - uses: ./.github/actions/libhosi
+        with:
+          jar: "true"
+
       - name: Cache deps and builds
         uses: actions/cache@v4
         with:
           path: |
             elixir/deps
             elixir/_build
-          key: pglite-${{ runner.os }}-${{ hashFiles('elixir/mix.lock') }}
-          restore-keys: pglite-${{ runner.os }}-
+            delivery/deps
+            delivery/_build
+          key: pgrust-${{ runner.os }}-${{ hashFiles('elixir/mix.lock', 'delivery/mix.lock') }}
+          restore-keys: pgrust-${{ runner.os }}-
 
       - name: Hex and rebar
         run: mix local.hex --force && mix local.rebar --force
 
       - name: Fetch deps
-        working-directory: elixir
         env:
           MIX_ENV: test
-        run: mix deps.get
-
-      # The graph tests (:dtlv) drive a real Datalevin, which is the active
-      # store, so the job installs the binary rather than skipping them. Same
-      # release and checksum as combined/Dockerfile; keep them in step.
-      - name: Install dtlv
-        env:
-          DTLV_VERSION: 1.2.10
-          DTLV_SHA256: b42c1ef4b6a9ccf2a42b21f9c576fe774ff877c15826031755f0b94a3c0df3e5
         run: |
-          curl -fsSL -o "$RUNNER_TEMP/dtlv.zip" \
-            "https://github.com/datalevin/datalevin/releases/download/${DTLV_VERSION}/dtlv-${DTLV_VERSION}-ubuntu-22.04-amd64.zip"
-          echo "${DTLV_SHA256}  $RUNNER_TEMP/dtlv.zip" | sha256sum -c -
-          sudo unzip -j -q "$RUNNER_TEMP/dtlv.zip" dtlv -d /usr/local/bin
-          sudo chmod +x /usr/local/bin/dtlv
-          dtlv --version || true
+          for d in elixir delivery; do
+            (cd "$d" && mix deps.get)
+          done
 
       # The suite logs every SQL query, so the failure list drowns in the job
       # log; keep a copy and print just the failures when the run goes red.
-      - run: make test-pglite 2>&1 | tee "$RUNNER_TEMP/pglite.log"; exit "${PIPESTATUS[0]}"
+      # pgrust is fetched by the script, checked against the checksum pinned in
+      # scripts/lib/pgrust.sh; keep the download between runs.
+      - name: Cache pgrust
+        uses: actions/cache@v4
+        with:
+          path: .pgrust
+          key: pgrust-bin-${{ runner.os }}-${{ hashFiles('scripts/lib/pgrust.sh') }}
+
+      - run: make test-pgrust 2>&1 | tee "$RUNNER_TEMP/pgrust.log"; exit "${PIPESTATUS[0]}"
 
       - name: Failed tests
         if: failure()
-        run: grep -aE -A8 '^ +[0-9]+\) test ' "$RUNNER_TEMP/pglite.log" | head -400 || true
+        run: grep -aE -A8 '^ +[0-9]+\) test ' "$RUNNER_TEMP/pgrust.log" | head -400 || true

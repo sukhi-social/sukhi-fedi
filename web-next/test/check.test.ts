@@ -150,3 +150,110 @@ test('加入: 最初の段は /check へ。コードの画面は、通った人�
   assert.equal(confirmed.headers.get('location'), '/check?intent=signup');
   assert.equal((await b('/check?intent=signup')).headers.get('location'), '/');
 });
+
+// Chrome Android: service worker の navigation preload が、本物の要求の前に同じ GET /check を送る。
+// 一度きりの手順をそこで使い切ると、本物の要求は空の /login に戻される(2026-10-31)。
+test('/check: service worker の先読みは、一度きりの手順を使わない', async () => {
+  const b = browser();
+  await b('/login', form({ method: 'email', step: 'request', email: 'a@b.c' }));
+
+  const preload = await b('/check?intent=login-email', {
+    headers: { 'service-worker-navigation-preload': 'true' }
+  });
+  assert.equal(preload.status, 204);
+
+  const real = await b('/check?intent=login-email');
+  assert.equal(real.status, 200);
+  assert.match(await real.text(), /name="step" value="confirm"/);
+});
+
+test('/check: メールの手順が切れて戻されたときは、/login に一言添える', async () => {
+  const b = browser();
+  await b('/login', form({ method: 'email', step: 'request', email: 'a@b.c' }));
+  await b('/check?intent=login-email');
+  const again = await b('/check?intent=login-email');
+  assert.equal(again.headers.get('location'), '/login');
+  const page = await (await b('/login')).text();
+  assert.match(page, /role="status"/);
+  assert.match(page, /メールアドレスを入れなおして/);
+});
+
+test('service worker は navigation preload を使わず、前の版が入れたものも切る', () => {
+  const sw = readFileSync(new URL('../sw/sw.js', import.meta.url), 'utf8');
+  assert.match(sw, /navigationPreload: false/);
+  assert.match(sw, /navigationPreload\.disable\(\)/);
+});
+
+test('招待リンク: 生きたコードは玄関、死んだコードは理由つきの 404(「頁がない」ではない)', async () => {
+  const b = browser();
+  const live = await b('/invite/some-code');
+  assert.equal(live.status, 200);
+  const page = await live.text();
+  assert.match(page, /href="\/signup\?invite=some-code"/);
+  assert.doesNotMatch(page, /その頁は、見つかりませんでした/);
+
+  const dead = await b('/invite/dead');
+  assert.equal(dead.status, 404);
+  assert.match(await dead.text(), /この招待リンクは/);
+
+  const signup = await (await b('/signup?invite=some-code')).text();
+  assert.match(signup, /value="some-code"/);
+});
+
+test('ログインの頁に、パスキーで入る口がある。通れば関所へ', async () => {
+  const b = browser();
+  const page = await (await b('/login')).text();
+  assert.match(page, /data-passkey-login/);
+
+  const opt = await b('/login/passkey/options', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
+  const o = (await opt.json()) as { ref: string; publicKey: { challenge: string } };
+  assert.ok(o.ref && o.publicKey.challenge);
+
+  const fin = await b('/login/passkey', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ ref: o.ref, credential_id: 'x', authenticator_data: 'x', signature: 'x', client_data_json: 'x', user_handle: null })
+  });
+  assert.deepEqual(await fin.json(), { ok: true, redirect: '/check?intent=login' });
+  assert.equal((await b('/check?intent=login')).status, 303);
+});
+
+// ── 迎えのメールの入場リンク(/welcome/:key)──────────────────────────
+
+test('入場リンク: 生きた鍵なら歓迎の頁。鍵は URL に出ず、/signup では招待コードの欄が消える', async () => {
+  const b = browser();
+  const before = await (await b('/signup')).text();
+  assert.match(before, /name="invite_code"[^>]*required/);
+
+  const res = await b('/welcome/mock-entry');
+  assert.equal(res.status, 200);
+  const page = await res.text();
+  assert.match(page, /お迎えします/);
+  assert.match(page, /一回だけ、14日/);
+  // 言語切り替えの「戻る先」(この頁のパスそのもの)のほかには、鍵はどこにも出ない。
+  assert.doesNotMatch(page, /(href|action)="[^"]*mock-entry/);
+  assert.match(page, /href="\/signup"/);
+
+  const signup = await (await b('/signup')).text();
+  assert.match(signup, /お迎えのメールから来てくれました/);
+  assert.doesNotMatch(signup, /<input[^>]*type="text"[^>]*name="invite_code"/);
+  assert.ok(!signup.includes('mock-entry'));
+});
+
+test('入場リンク: 使えない鍵は、理由ごとのことばと、申し込みへの道。session に鍵は残らない', async () => {
+  const b = browser();
+  for (const [key, re] of [
+    ['used-entry', /もう使われたみたい/],
+    ['old-entry', /14日がすぎて/],
+    ['nope', /見つかりませんでした/]
+  ] as const) {
+    const res = await b(`/welcome/${key}`);
+    assert.equal(res.status, 404);
+    const page = await res.text();
+    assert.match(page, re);
+    assert.match(page, /href="\/join"/);
+  }
+  const signup = await (await b('/signup')).text();
+  assert.doesNotMatch(signup, /お迎えのメールから来てくれました/);
+  assert.match(signup, /name="invite_code"[^>]*required/);
+});

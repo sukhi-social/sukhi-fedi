@@ -16,8 +16,6 @@ defmodule SukhiFedi.Cache.Ets do
     :nodeinfo,
     # signing-key / actor documents fetched by SukhiFedi.Fedi.Fetcher
     :fedi_documents,
-    # 裏で encode した AVIF (Web.MediaTranscode.Worker が置く)
-    :media_variants,
     # SukhiFedi.CustomEmojis: local directory + per-key reaction lookups
     :custom_emojis,
     # SukhiFedi.HotCache: 1〜数秒だけ持つ、全員共通の問い合わせ結果
@@ -29,7 +27,11 @@ defmodule SukhiFedi.Cache.Ets do
     # SukhiFedi.Web.AdmissionQueue: waiting tickets / running requests
     :admission,
     :admission_bg,
-    :admission_flight
+    :admission_flight,
+    # `{pid}` per translation running on the hosted translator (Translate.Gate)
+    :translate_flight,
+    # Federation.NoteRefill: shell ids tried in the last ten minutes
+    :note_refill
   ]
   @sweep_interval_ms 60_000
 

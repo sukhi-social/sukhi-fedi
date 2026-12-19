@@ -25,7 +25,8 @@ defmodule SukhiFedi.Fedi.Builders do
   """
 
   alias SukhiFedi.AP.Titled
-  alias SukhiFedi.Fedi.{Audience, JWK, LdSignature, Oip}
+  alias SukhiFedi.Fedi.{Audience, LdSignature, Oip}
+  alias SukhiShared.JWK
 
   # One shared @context for everything we emit. AS + security/v1 (for
   # the signature terms) + the handful of compatibility terms our
@@ -83,6 +84,8 @@ defmodule SukhiFedi.Fedi.Builders do
   def build("vote", p), do: vote(p)
   def build("dm", p), do: dm(p)
   def build("follow", p), do: follow(p)
+  def build("join", p), do: membership("Join", "join", p)
+  def build("leave", p), do: membership("Leave", "leave", p)
   def build("quote_request", p), do: quote_request(p)
   def build("announce", p), do: announce(p)
   def build("like", p), do: like(p)
@@ -97,7 +100,7 @@ defmodule SukhiFedi.Fedi.Builders do
   # ── Builders ─────────────────────────────────────────────────────────────
 
   defp note(p) do
-    audience = Audience.public(p["actor"])
+    audience = note_audience(p)
     activity = wrap_create(p, note_object(p, audience), audience)
     finalize_note(activity, p, "note")
   end
@@ -107,21 +110,42 @@ defmodule SukhiFedi.Fedi.Builders do
   # quote. Same object + post-sign injections as a fresh note; only the
   # envelope and the `updated` stamp differ.
   defp update(p) do
-    audience = Audience.public(p["actor"])
+    audience = note_audience(p)
     object = Map.put(note_object(p, audience), "updated", now())
 
-    activity = %{
-      "@context" => @context,
-      "id" => p["activityId"],
-      "type" => "Update",
-      "actor" => p["actor"],
-      "to" => audience.to,
-      "cc" => audience.cc,
-      "object" => object
-    }
+    activity =
+      %{
+        "@context" => @context,
+        "id" => p["activityId"],
+        "type" => "Update",
+        "actor" => p["actor"],
+        "to" => audience.to,
+        "cc" => audience.cc,
+        "object" => object
+      }
+      |> put_if("audience", p["audience"])
 
     finalize_note(activity, p, "update")
   end
+
+  # The author's visibility, plus the FEP-1b12 group in `cc` when the post
+  # is addressed to a remote one (`audienceCc`): in `cc`, never `to`, where
+  # Mastodon would read it as a mention. One place, so Create and Update
+  # address the same way.
+  defp note_audience(p) do
+    group = if p["audienceCc"] == true, do: p["audience"], else: nil
+    visibility_audience(p["visibility"], p["actor"]) |> Audience.with_group_cc(group)
+  end
+
+  # Every note used to go out as Public, so a followers-only post reached
+  # remote servers addressed to everyone. Rows queued before `visibility`
+  # was carried have none: those were all sent as Public, so they stay so.
+  # Anything else unknown takes the narrowest audience that still reaches
+  # followers — "direct" never comes here (it is `dm/1`).
+  defp visibility_audience(nil, actor), do: Audience.public(actor)
+  defp visibility_audience("public", actor), do: Audience.public(actor)
+  defp visibility_audience("unlisted", actor), do: Audience.unlisted(actor)
+  defp visibility_audience(_, actor), do: Audience.followers_only(actor)
 
   # The Note object shared by `note/1` (Create) and `update/1` (Update).
   defp note_object(p, audience) do
@@ -273,6 +297,24 @@ defmodule SukhiFedi.Fedi.Builders do
 
     with {:ok, signed} <- sign_and_prove(p, activity) do
       {:ok, %{"follow" => signed}}
+    end
+  end
+
+  # Join / Leave a group: addressed to the group alone, the object its bare
+  # id (a `Join` whose object is embedded is one some servers drop). This is
+  # the shape Bonfire's `activity_pub` library sends and expects back.
+  defp membership(type, key, p) do
+    activity = %{
+      "@context" => @context,
+      "id" => p["activityId"],
+      "type" => type,
+      "actor" => p["actor"],
+      "to" => [p["object"]],
+      "object" => p["object"]
+    }
+
+    with {:ok, signed} <- sign_and_prove(p, activity) do
+      {:ok, %{key => signed}}
     end
   end
 
@@ -448,6 +490,7 @@ defmodule SukhiFedi.Fedi.Builders do
       "cc" => audience.cc,
       "object" => object
     }
+    |> put_if("audience", p["audience"])
   end
 
   defp sign(%{"privateKeyJwk" => jwk, "keyId" => key_id}, activity) do

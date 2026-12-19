@@ -7,7 +7,8 @@ defmodule SukhiFedi.Integration.PollsTest do
   import Ecto.Query
 
   alias SukhiFedi.{Notes, Polls}
-  alias SukhiFedi.Schema.{Account, Note, OutboxEvent, Poll, PollOption}
+  alias SukhiFedi.Schema.{Account, OutboxEvent}
+  alias SukhiFedi.Views.{Note, Poll, PollOption}
 
   describe "create_status with poll[…]" do
     test "JSON shape: poll: %{options, expires_in, multiple}" do
@@ -66,7 +67,7 @@ defmodule SukhiFedi.Integration.PollsTest do
                })
 
       # No note was inserted either — the Multi rollback should be atomic.
-      assert Repo.aggregate(from(n in SukhiFedi.Schema.Note, where: n.account_id == ^a.id), :count, :id) == 0
+      assert Repo.aggregate(from(n in SukhiFedi.Views.Note, where: n.account_id == ^a.id), :count, :id) == 0
     end
   end
 
@@ -179,6 +180,26 @@ defmodule SukhiFedi.Integration.PollsTest do
       assert ctx.voters_count == 8
     end
 
+    test "a Question with a choice that has no title leaves no poll behind" do
+      note = remote_note!("https://hackers.pub/notes/untitled")
+
+      bad = %{
+        "type" => "Question",
+        "oneOf" => [
+          %{"type" => "Note", "name" => "Elixir", "replies" => %{"totalItems" => 1}},
+          %{"type" => "Note", "name" => "", "replies" => %{"totalItems" => 2}}
+        ]
+      }
+
+      assert :rejected = Polls.ingest_remote_poll(note.id, bad)
+      assert Repo.all(from p in Poll, where: p.note_id == ^note.id) == []
+
+      # the corrected Question that follows makes the poll
+      good = put_in(bad, ["oneOf", Access.at(1), "name"], "Rust")
+      assert :ok = Polls.ingest_remote_poll(note.id, good)
+      assert [%Poll{}] = Repo.all(from p in Poll, where: p.note_id == ^note.id)
+    end
+
     test "anyOf marks the poll multiple-choice" do
       note = remote_note!("https://hackers.pub/notes/multi")
 
@@ -270,11 +291,12 @@ defmodule SukhiFedi.Integration.PollsTest do
       assert :ok = Polls.vote(voter.id, pid, [0])
 
       assert [%OutboxEvent{payload: payload}] =
-               Repo.all(from e in OutboxEvent, where: e.subject == "sns.outbox.vote.created")
+               SukhiFedi.AccountRepo.all(from e in OutboxEvent, where: e.subject == "sns.outbox.vote.created")
 
       assert payload["question_ap_id"] == note.ap_id
       assert payload["name"] == "Elixir"
       assert payload["account_id"] == voter.id
+      assert payload["note_author_id"] == note.account_id
     end
 
     test "voting on a LOCAL poll enqueues no ballot (the author is us)" do
@@ -287,7 +309,7 @@ defmodule SukhiFedi.Integration.PollsTest do
       [%Poll{id: pid}] = Repo.all(from p in Poll, where: p.note_id == ^note.id)
       assert :ok = Polls.vote(voter.id, pid, [0])
 
-      assert [] = Repo.all(from e in OutboxEvent, where: e.subject == "sns.outbox.vote.created")
+      assert [] = SukhiFedi.AccountRepo.all(from e in OutboxEvent, where: e.subject == "sns.outbox.vote.created")
     end
 
     test "stopgap: a remote poll's tally surfaces local votes the origin hasn't counted" do
@@ -321,7 +343,7 @@ defmodule SukhiFedi.Integration.PollsTest do
 
   defp create_account!(username) do
     %Account{username: username, display_name: username, summary: ""}
-    |> Repo.insert!()
+    |> insert_account!()
   end
 
   # A remote note owns an `ap_id`; that's what flips poll rendering onto the
@@ -338,6 +360,6 @@ defmodule SukhiFedi.Integration.PollsTest do
       ap_id: ap_id,
       domain: URI.parse(ap_id).host
     }
-    |> Repo.insert!()
+    |> insert_note!()
   end
 end

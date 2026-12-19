@@ -23,7 +23,7 @@ defmodule SukhiFedi.Maintenance.ArchiveIntegrity do
   require Logger
 
   alias SukhiFedi.Repo
-  alias SukhiFedi.Schema.{InboundEvent, OutboundEvent}
+  alias SukhiFedi.Views.{InboundEvent, OutboundEvent}
 
   @impl Oban.Worker
   def perform(%Oban.Job{}), do: run()
@@ -57,7 +57,7 @@ defmodule SukhiFedi.Maintenance.ArchiveIntegrity do
 
   defp check_latest_object(%InboundEvent{object_key: key}) do
     if s3_enabled?() do
-      case ExAws.S3.head_object(inbound_bucket(), key) |> ExAws.request() do
+      case ExAws.S3.head_object(inbound_bucket(), SukhiFedi.Federation.InboundPack.object_path(key)) |> ExAws.request() do
         {:ok, _} -> :ok
         {:error, {:http_error, 404, _}} -> :missing
         {:error, _} -> :error

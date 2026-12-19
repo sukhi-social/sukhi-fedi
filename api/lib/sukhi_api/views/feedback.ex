@@ -15,7 +15,7 @@ defmodule SukhiApi.Views.Feedback do
       account_id: Id.encode(item.account_id),
       handled_at: Timestamp.iso8601(item.handled_at),
       handled_by_id: Id.encode(item.handled_by_id),
-      created_at: Timestamp.iso8601(item.created_at)
+      created_at: Timestamp.iso8601(item.registered_at)
     }
   end
 

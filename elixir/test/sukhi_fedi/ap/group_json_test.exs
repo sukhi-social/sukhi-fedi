@@ -3,7 +3,8 @@ defmodule SukhiFedi.AP.GroupJsonTest do
   use ExUnit.Case, async: false
 
   alias SukhiFedi.AP.GroupJson
-  alias SukhiFedi.Schema.Deco
+  alias SukhiFedi.Schema.Account
+  alias SukhiFedi.Views.Deco
 
   @expected_top_keys ~w(
     @context id type url preferredUsername name summary inbox outbox
@@ -18,15 +19,14 @@ defmodule SukhiFedi.AP.GroupJsonTest do
     :ok
   end
 
-  test "build_group/1 emits the contracted shape" do
+  test "build_group/2 emits the contracted shape" do
     deco = %Deco{
       slug: "hinata",
       name: "ひなた",
-      description: "あたたかい板",
-      public_key_pem: "PEM"
+      description: "あたたかい板"
     }
 
-    group = GroupJson.build_group(deco)
+    group = GroupJson.build_group(deco, %Account{public_key_pem: "PEM"})
 
     assert MapSet.new(Map.keys(group)) == MapSet.new(@expected_top_keys)
     assert group["id"] == "https://test.example/users/hinata-deco"
@@ -48,21 +48,20 @@ defmodule SukhiFedi.AP.GroupJsonTest do
              MapSet.new(~w(id owner publicKeyPem))
   end
 
-  test "build_group/1 blanks description and key when unset" do
-    group = GroupJson.build_group(%Deco{slug: "empty", name: "からっぽ"})
+  test "build_group/2 blanks description and key when unset" do
+    group = GroupJson.build_group(%Deco{slug: "empty", name: "からっぽ"}, %Account{})
 
     assert group["summary"] == ""
     assert group["publicKey"]["publicKeyPem"] == ""
     refute Map.has_key?(group, "assertionMethod")
   end
 
-  test "build_group/1 emits assertionMethod when an Ed25519 key is set" do
+  test "build_group/2 emits assertionMethod when an Ed25519 key is set" do
     group =
-      GroupJson.build_group(%Deco{
-        slug: "hinata",
-        name: "ひなた",
-        ed25519_public_multibase: "z6MkExample"
-      })
+      GroupJson.build_group(
+        %Deco{slug: "hinata", name: "ひなた"},
+        %Account{ed25519_public_multibase: "z6MkExample"}
+      )
 
     assert group["assertionMethod"] == [
              %{
@@ -74,8 +73,8 @@ defmodule SukhiFedi.AP.GroupJsonTest do
            ]
   end
 
-  test "build_group/1 emits nameMap/summaryMap when i18n is set, omits it when not" do
-    bare = GroupJson.build_group(%Deco{slug: "hinata", name: "ひなた", description: "説明"})
+  test "build_group/2 emits nameMap/summaryMap when i18n is set, omits it when not" do
+    bare = GroupJson.build_group(%Deco{slug: "hinata", name: "ひなた", description: "説明"}, %Account{})
     refute Map.has_key?(bare, "nameMap")
     refute Map.has_key?(bare, "summaryMap")
 
@@ -86,13 +85,13 @@ defmodule SukhiFedi.AP.GroupJsonTest do
         description: "説明",
         name_i18n: %{"ko" => "해바라기"},
         description_i18n: %{"ko" => "따뜻한 게시판"}
-      })
+      }, %Account{})
 
     assert translated["nameMap"] == %{"ja" => "ひなた", "ko" => "해바라기"}
     assert translated["summaryMap"] == %{"ja" => "説明", "ko" => "따뜻한 게시판"}
   end
 
-  test "build_group/1 infers the primary language when the primary field is Korean" do
+  test "build_group/2 infers the primary language when the primary field is Korean" do
     # name/description は「書いた人が実際に選んだ言語」がそのまま入る
     # ── ja だけを主言語と決め打ちしない。上乗せに ja が入っていれば、
     # 主フィールドは(消去法で)韓国語だと分かる。
@@ -103,7 +102,7 @@ defmodule SukhiFedi.AP.GroupJsonTest do
         description: "따뜻한 게시판",
         name_i18n: %{"ja" => "ひなた"},
         description_i18n: %{"ja" => "説明"}
-      })
+      }, %Account{})
 
     assert group["nameMap"] == %{"ja" => "ひなた", "ko" => "해바라기"}
     assert group["summaryMap"] == %{"ja" => "説明", "ko" => "따뜻한 게시판"}

@@ -33,12 +33,14 @@ defmodule SukhiFedi.Addons.Media do
   location and credentials stay one instance's business.
   """
 
+  import SukhiShared.Uuid, only: [is_uuid: 1]
+
   use SukhiFedi.Addon, id: :media
 
   require Logger
   import Ecto.Query
   alias SukhiFedi.Repo
-  alias SukhiFedi.Schema.Media
+  alias SukhiFedi.Views.{Media, Note}
 
   @max_inline_bytes 8 * 1024 * 1024
 
@@ -52,10 +54,10 @@ defmodule SukhiFedi.Addons.Media do
 
   Attrs map can carry `description`, `filename`, `content_type`.
   """
-  @spec create_from_upload(integer(), binary(), map()) ::
+  @spec create_from_upload(String.t(), binary(), map()) ::
           {:ok, Media.t()} | {:error, atom() | {:validation, map()}}
   def create_from_upload(account_id, file_bytes, attrs)
-      when is_integer(account_id) and is_binary(file_bytes) and is_map(attrs) do
+      when is_uuid(account_id) and is_binary(file_bytes) and is_map(attrs) do
     cond do
       byte_size(file_bytes) == 0 ->
         {:error, :empty_upload}
@@ -96,7 +98,7 @@ defmodule SukhiFedi.Addons.Media do
         %Media{}
         |> Media.changeset(%{
           url: url,
-          type: type,
+          kind: type,
           description: description,
           filename: filename,
           size: byte_size(file_bytes),
@@ -161,13 +163,44 @@ defmodule SukhiFedi.Addons.Media do
   defp maybe_scrub("image", bytes), do: SukhiFedi.Addons.Media.Scrub.scrub(bytes)
   defp maybe_scrub(_type, bytes), do: bytes
 
+  @doc """
+  Take the files at these URLs out of the object store: our own uploads
+  (`https://<domain>/uploads/<key>`); a file elsewhere is not ours to delete.
+  A key that is gone already is no error.
+  """
+  @spec delete_files([String.t()]) :: :ok | {:error, term()}
+  def delete_files(urls) do
+    ours = public_local_url("")
+
+    urls
+    |> Enum.filter(&String.starts_with?(&1, ours))
+    |> Enum.map(&String.replace_prefix(&1, ours, ""))
+    |> Enum.reduce_while(:ok, fn key, :ok ->
+      case delete_bytes(key) do
+        :ok -> {:cont, :ok}
+        {:error, reason} -> {:halt, {:error, reason}}
+      end
+    end)
+  end
+
+  defp delete_bytes(key) do
+    if s3_enabled?() do
+      case ExAws.S3.delete_object(s3_bucket(), key) |> ExAws.request() do
+        {:ok, _} -> :ok
+        {:error, reason} -> {:error, reason}
+      end
+    else
+      {:error, :s3_not_configured}
+    end
+  end
+
   # ── reads ────────────────────────────────────────────────────────────────
 
   @doc "Owner-scoped read. `:not_found` if the media doesn't exist OR isn't owned by the caller."
-  @spec get_media(integer(), integer() | binary()) ::
+  @spec get_media(String.t(), String.t()) ::
           {:ok, Media.t()} | {:error, :not_found | :forbidden}
-  def get_media(account_id, media_id) when is_integer(account_id) do
-    case parse_int(media_id) do
+  def get_media(account_id, media_id) when is_uuid(account_id) do
+    case SukhiFedi.Coercion.parse_uuid(media_id) do
       nil ->
         {:error, :not_found}
 
@@ -187,10 +220,10 @@ defmodule SukhiFedi.Addons.Media do
   unattached (i.e. `attached_at IS NULL`). Returns
   `{:error, :already_attached}` once a Note has incorporated it.
   """
-  @spec update_media(integer(), integer() | binary(), map()) ::
+  @spec update_media(String.t(), String.t(), map()) ::
           {:ok, Media.t()}
           | {:error, :not_found | :forbidden | :already_attached | {:validation, map()}}
-  def update_media(account_id, media_id, attrs) when is_integer(account_id) do
+  def update_media(account_id, media_id, attrs) when is_uuid(account_id) do
     case get_media(account_id, media_id) do
       {:error, e} ->
         {:error, e}
@@ -230,16 +263,23 @@ defmodule SukhiFedi.Addons.Media do
   end
 
   @doc """
-  Attach Media rows to a Note. Stamps `attached_at` so subsequent
-  `update_media/3` calls reject changes (Mastodon contract).
+  Attach media to a note that has none yet: the note names them (`media_ids`), and each is
+  stamped `attached_at` so later `update_media/3` calls are refused (Mastodon's contract).
+  A note written with its media already named needs only `mark_attached/1`.
   """
   def attach_to_note(note_id, media_ids) do
-    Repo.insert_all(
-      "note_media",
-      Enum.map(media_ids, &%{note_id: note_id, media_id: &1}),
-      on_conflict: :nothing
-    )
+    case Repo.get(Note, note_id) do
+      %Note{media_ids: []} = note ->
+        {:ok, _} = note |> Ecto.Changeset.change(media_ids: media_ids) |> Repo.update()
+        mark_attached(media_ids)
 
+      _ ->
+        :ok
+    end
+  end
+
+  @doc "Stamp `attached_at` on media a note now names."
+  def mark_attached(media_ids) do
     now = DateTime.utc_now() |> DateTime.truncate(:second)
 
     Repo.update_all(
@@ -253,7 +293,7 @@ defmodule SukhiFedi.Addons.Media do
 
     Media
     |> where([m], m.account_id == ^account_id)
-    |> order_by([m], desc: m.created_at)
+    |> order_by([m], desc: m.id)
     |> limit(^limit)
     |> Repo.all()
   end
@@ -325,15 +365,4 @@ defmodule SukhiFedi.Addons.Media do
       base -> "#{base}/#{key}"
     end
   end
-
-  defp parse_int(n) when is_integer(n), do: n
-
-  defp parse_int(s) when is_binary(s) do
-    case Integer.parse(s) do
-      {n, ""} -> n
-      _ -> nil
-    end
-  end
-
-  defp parse_int(_), do: nil
 end

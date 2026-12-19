@@ -6,15 +6,12 @@ defmodule SukhiDelivery.Outbox.Payload do
   the wire.
   """
 
-  alias SukhiDelivery.Repo
-
-  # Local custom emoji only — domain IS NULL row in `custom_emojis`.
+  # This server's custom emoji only (`SukhiDelivery.Store.local_emoji/1`).
   # Unicode reactions and remote shortcodes leave tag absent.
   @doc false
   def maybe_attach_emoji_tag(payload, emoji) when is_binary(emoji) do
     with [_, shortcode] <- Regex.run(~r/^:([^:@]+)(?:@\.)?:$/, emoji),
-         %SukhiDelivery.Schema.CustomEmoji{image_url: url, static_url: static_url} <-
-           Repo.get_by(SukhiDelivery.Schema.CustomEmoji, shortcode: shortcode, domain: nil) do
+         %{url: url, static_url: static_url} <- SukhiDelivery.Store.local_emoji(shortcode) do
       Map.put(payload, :tag, %{name: ":#{shortcode}:", url: url, static_url: static_url})
     else
       _ -> payload
@@ -28,6 +25,18 @@ defmodule SukhiDelivery.Outbox.Payload do
     do: Map.put(payload, :audience, a)
 
   def maybe_put_audience(payload, _), do: payload
+
+  # The author's visibility, so the builder addresses the note to the
+  # audience they chose instead of always to Public.
+  @doc false
+  def maybe_put_visibility(payload, v) when v in ["public", "unlisted", "followers"],
+    do: Map.put(payload, :visibility, v)
+
+  def maybe_put_visibility(payload, _), do: payload
+
+  @doc false
+  def maybe_put_audience_cc(payload, true), do: Map.put(payload, :audienceCc, true)
+  def maybe_put_audience_cc(payload, _), do: payload
 
   # 題が無ければ何も足さない ── 話す板の投稿は素の Note のまま。
   @doc false

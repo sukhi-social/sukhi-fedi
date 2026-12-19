@@ -25,11 +25,14 @@ defmodule SukhiFedi.AccountMigration do
   never re-spells it (CODE_STYLE §3).
   """
 
+  import SukhiShared.Uuid, only: [is_uuid: 1]
+
+  alias SukhiFedi.Accounts
   alias Ecto.Multi
   alias SukhiFedi.AP.Instructions.{Migrations, Resolve}
   alias SukhiFedi.Addons.Moderation
   alias SukhiFedi.Federation.WebFinger
-  alias SukhiFedi.{Outbox, Repo}
+  alias SukhiFedi.{Outbox, AccountRepo}
   alias SukhiFedi.Schema.Account
 
   @max_aliases 5
@@ -45,11 +48,11 @@ defmodule SukhiFedi.AccountMigration do
   already saved are kept without asking again (an old server may be gone). Emits `sns.outbox.actor.updated` so the new
   `alsoKnownAs` federates. Returns `{:ok, account}` or `{:error, reason}`.
   """
-  @spec set_aliases(integer(), [String.t()]) ::
+  @spec set_aliases(String.t(), [String.t()]) ::
           {:ok, Account.t()}
           | {:error, :not_found | :too_many | {:invalid_alias, String.t()} | {:validation, map()}}
-  def set_aliases(account_id, uris) when is_integer(account_id) and is_list(uris) do
-    case Repo.get(Account, account_id) do
+  def set_aliases(account_id, uris) when is_uuid(account_id) and is_list(uris) do
+    case Accounts.get(account_id) do
       nil ->
         {:error, :not_found}
 
@@ -104,7 +107,7 @@ defmodule SukhiFedi.AccountMigration do
       & &1.account.id,
       fn %{account: a} -> %{account_id: a.id, username: a.username} end
     )
-    |> Repo.transaction()
+    |> AccountRepo.transaction()
     |> case do
       {:ok, %{account: a}} -> {:ok, a}
       {:error, _step, reason, _} -> {:error, reason}
@@ -123,10 +126,10 @@ defmodule SukhiFedi.AccountMigration do
   `moved_to_uri` and enqueues `sns.outbox.move.created`. Returns
   `{:ok, account}` or `{:error, reason}`.
   """
-  @spec move(integer(), String.t()) ::
+  @spec move(String.t(), String.t()) ::
           {:ok, Account.t()}
           | {:error, :not_found | :invalid_target | :already_moved | :consent_missing | term()}
-  def move(account_id, target) when is_integer(account_id) and is_binary(target) do
+  def move(account_id, target) when is_uuid(account_id) and is_binary(target) do
     with %Account{moved_to_uri: nil} = account <- get_unmoved(account_id),
          self_uri = actor_uri(account),
          {:ok, target_uri} <- target_actor_uri(target),
@@ -160,7 +163,7 @@ defmodule SukhiFedi.AccountMigration do
       & &1.account.id,
       fn %{account: a} -> %{account_id: a.id, move_id: a.id, target: target_uri} end
     )
-    |> Repo.transaction()
+    |> AccountRepo.transaction()
     |> case do
       {:ok, %{account: a}} ->
         carry_over_moderation(a, target)
@@ -189,7 +192,7 @@ defmodule SukhiFedi.AccountMigration do
   defp carry_over_moderation(_account, _target), do: :ok
 
   defp get_unmoved(account_id) do
-    case Repo.get(Account, account_id) do
+    case Accounts.get(account_id) do
       %Account{domain: nil} = a -> a
       _ -> nil
     end

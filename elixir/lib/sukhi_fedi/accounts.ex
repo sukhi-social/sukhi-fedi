@@ -5,11 +5,14 @@ defmodule SukhiFedi.Accounts do
   `SukhiApi.GatewayRpc.call(SukhiFedi.Accounts, :fun, [args])`.
   """
 
+  import SukhiShared.Uuid, only: [is_uuid: 1]
+
   import Ecto.Query
 
   alias Ecto.Multi
-  alias SukhiFedi.{HotCache, Outbox, Repo}
-  alias SukhiFedi.Schema.{Account, Follow, Note, Session}
+  alias SukhiFedi.{HotCache, Names, Outbox, AccountRepo, Repo}
+  alias SukhiFedi.Schema.{Account, Session}
+  alias SukhiFedi.Views.{Follow, Note}
 
   # ── origin ────────────────────────────────────────────────────────────────
 
@@ -25,8 +28,74 @@ defmodule SukhiFedi.Accounts do
   @spec local_accounts(Ecto.Queryable.t()) :: Ecto.Query.t()
   def local_accounts(query \\ Account), do: from(a in query, where: is_nil(a.domain))
 
+  @doc "The ids of `local_accounts/1`: what the store's notes of this server are found by."
+  @spec local_account_ids() :: [String.t()]
+  def local_account_ids, do: AccountRepo.all(from(a in local_accounts(), select: a.id))
+
+  @doc """
+  The local accounts that are people: a board's Group actor (`{slug}-deco`) is a local row too,
+  but it is not someone who signed up, so counts and the admin's list of users leave it out.
+  """
+  @spec local_people(Ecto.Queryable.t()) :: Ecto.Query.t()
+  def local_people(query \\ Account) do
+    from(a in local_accounts(query), where: is_nil(a.actor_type) or a.actor_type != "Group")
+  end
+
   @spec remote_accounts(Ecto.Queryable.t()) :: Ecto.Query.t()
   def remote_accounts(query \\ Account), do: from(a in query, where: not is_nil(a.domain))
+
+  # ── one account, by the key it is known by ────────────────────────────────
+
+  # Every read of one account by id, actor URI, handle or monitored domain
+  # goes through these. What each returns is what the `Repo` call it stands
+  # for returned: `nil` for none, a struct for one, a raise where the bang
+  # says so.
+
+  @doc "The account with this id, or `nil`."
+  @spec get(integer() | binary()) :: Account.t() | nil
+  def get(id), do: AccountRepo.get(Account, id)
+
+  @doc "As `get/1`; raises `Ecto.NoResultsError` when there is none."
+  @spec get!(integer() | binary()) :: Account.t()
+  def get!(id), do: AccountRepo.get!(Account, id)
+
+  @doc "The account whose `actor_uri` this is (a remote's stored one), or `nil`."
+  @spec by_actor_uri(String.t()) :: Account.t() | nil
+  def by_actor_uri(actor_uri), do: AccountRepo.get_by(Account, actor_uri: actor_uri)
+
+  @doc "The remote account `username` at `domain`, or `nil`."
+  @spec by_handle(String.t(), String.t()) :: Account.t() | nil
+  def by_handle(username, domain), do: AccountRepo.get_by(Account, username: username, domain: domain)
+
+  @doc "The monitor actor of this instance `domain`, or `nil`."
+  @spec by_monitored_domain(String.t()) :: Account.t() | nil
+  def by_monitored_domain(domain), do: AccountRepo.get_by(Account, monitored_domain: domain)
+
+  # ── many accounts ─────────────────────────────────────────────────────────
+
+  # Other tables name accounts by id or actor URI. Read their rows first, then
+  # ask here once for the whole batch: nothing joins into `accounts`, which is
+  # moving to a database of its own. `by_ids/1` is also the preload function
+  # for every association that points at an account.
+
+  @doc "The accounts with these ids, in no particular order. An id with no row is absent."
+  @spec by_ids([integer()]) :: [Account.t()]
+  def by_ids([]), do: []
+  def by_ids(ids), do: AccountRepo.all(from(a in Account, where: a.id in ^ids))
+
+  @doc "`by_ids/1`, keyed by id."
+  @spec map_by_ids([integer()]) :: %{integer() => Account.t()}
+  def map_by_ids(ids), do: ids |> Enum.uniq() |> by_ids() |> Map.new(&{&1.id, &1})
+
+  @doc "The accounts whose `actor_uri` is one of these, keyed by it."
+  @spec map_by_actor_uris([String.t()]) :: %{String.t() => Account.t()}
+  def map_by_actor_uris([]), do: %{}
+
+  def map_by_actor_uris(uris) do
+    from(a in Account, where: a.actor_uri in ^uris)
+    |> AccountRepo.all()
+    |> Map.new(&{&1.actor_uri, &1})
+  end
 
   # ── reads ─────────────────────────────────────────────────────────────────
 
@@ -45,10 +114,22 @@ defmodule SukhiFedi.Accounts do
   def by_local_username(nil), do: nil
 
   def by_local_username(username) when is_binary(username) do
-    Repo.one(
+    AccountRepo.one(
       from(a in Account,
         where: a.username == ^username and is_nil(a.domain) and is_nil(a.deleted_at),
         limit: 1
+      )
+    )
+  end
+
+  @doc "The live local accounts with one of these usernames, in one read."
+  @spec by_local_usernames([String.t()]) :: [Account.t()]
+  def by_local_usernames([]), do: []
+
+  def by_local_usernames(usernames) do
+    AccountRepo.all(
+      from(a in Account,
+        where: a.username in ^usernames and is_nil(a.domain) and is_nil(a.deleted_at)
       )
     )
   end
@@ -60,7 +141,7 @@ defmodule SukhiFedi.Accounts do
   """
   @spec closed_local_username?(String.t() | nil) :: boolean()
   def closed_local_username?(username) when is_binary(username) do
-    Repo.exists?(
+    AccountRepo.exists?(
       from(a in Account,
         where: a.username == ^username and is_nil(a.domain) and not is_nil(a.deleted_at)
       )
@@ -68,6 +149,23 @@ defmodule SukhiFedi.Accounts do
   end
 
   def closed_local_username?(_), do: false
+
+  @doc """
+  The id of the local account its owner closed under `username`, or `nil`. Its name stays taken,
+  so there is at most one.
+  """
+  @spec closed_local_id(String.t() | nil) :: Ecto.UUID.t() | nil
+  def closed_local_id(username) when is_binary(username) do
+    AccountRepo.one(
+      from(a in Account,
+        where: a.username == ^username and is_nil(a.domain) and not is_nil(a.deleted_at),
+        select: a.id,
+        limit: 1
+      )
+    )
+  end
+
+  def closed_local_id(_), do: nil
 
   @doc """
   An HTTP-signature identity for signing outbound fetches against
@@ -89,40 +187,58 @@ defmodule SukhiFedi.Accounts do
         limit: 1
       )
 
-    case Repo.one(query) do
-      %Account{username: u, private_key_jwk: priv, public_key_jwk: pub} ->
-        %{
-          keyId: "https://#{SukhiFedi.Config.domain!()}/users/#{u}#main-key",
-          privateJwk: priv,
-          publicJwk: pub
-        }
+    SukhiFedi.Keys.identity(AccountRepo.one(query), SukhiFedi.Config.domain!())
+  end
 
-      nil ->
-        nil
+  @doc """
+  The person this server names as its contact (Mastodon's `contact_account`
+  in `/api/v1,v2/instance`), with the counts the account view wants, or `nil`.
+
+  `INSTANCE_CONTACT` picks a local username; unset, it is the oldest local
+  admin that is still here. The instance document is read by every client
+  at startup, so the answer is kept for a minute (`HotCache`) — one lookup
+  per minute, not one per client. This is the one place that decides who
+  the contact is; the API only renders it.
+  """
+  @spec site_contact() :: %{account: Account.t(), counts: map()} | nil
+  def site_contact do
+    HotCache.fetch(:site_contact, HotCache.ttl(:site_contact), fn ->
+      case find_site_contact() do
+        %Account{} = a -> %{account: a, counts: counts_for(a.id)}
+        nil -> nil
+      end
+    end)
+  end
+
+  defp find_site_contact do
+    case SukhiFedi.Config.instance_contact() do
+      nil -> oldest_admin()
+      username -> by_local_username(username) || oldest_admin()
     end
+  end
+
+  defp oldest_admin do
+    AccountRepo.one(
+      from(a in local_accounts(),
+        where: a.is_admin == true and is_nil(a.deleted_at),
+        order_by: [asc: a.id],
+        limit: 1
+      )
+    )
   end
 
   @doc """
   Fetch by id. Returns `{:ok, account}` or `{:error, :not_found}`.
   """
-  @spec get_account(integer() | binary()) :: {:ok, Account.t()} | {:error, :not_found}
+  @spec get_account(binary()) :: {:ok, Account.t()} | {:error, :not_found}
   def get_account(id) do
     id =
-      cond do
-        is_integer(id) ->
-          id
-
-        is_binary(id) ->
-          case Integer.parse(id) do
-            {n, ""} -> n
-            _ -> nil
-          end
-
-        true ->
-          nil
+      case SukhiShared.Uuid.cast(id) do
+        {:ok, id} -> id
+        :error -> nil
       end
 
-    case id && Repo.get(Account, id) do
+    case id && get(id) do
       nil -> {:error, :not_found}
       %Account{} = a -> {:ok, a}
     end
@@ -150,7 +266,7 @@ defmodule SukhiFedi.Accounts do
         local_lookup(username)
 
       [username, host] ->
-        case Repo.get_by(Account, username: username, domain: host) do
+        case by_handle(username, host) do
           %Account{} = a -> {:ok, a}
           nil when resolve? -> resolve_remote(bare)
           nil -> {:error, :not_found}
@@ -190,13 +306,13 @@ defmodule SukhiFedi.Accounts do
     h = :crypto.hash(:sha256, token) |> Base.encode16(case: :lower)
     now = DateTime.utc_now() |> DateTime.truncate(:second)
 
-    case Repo.get_by(Session, token_hash: h) do
+    case AccountRepo.get_by(Session, token_hash: h) do
       nil ->
         nil
 
       %Session{expires_at: exp} = s ->
         if DateTime.compare(exp, now) == :gt do
-          Repo.get(Account, s.account_id)
+          get(s.account_id)
         else
           nil
         end
@@ -217,12 +333,12 @@ defmodule SukhiFedi.Accounts do
   Counters table or trigger-maintained aggregate becomes worth the
   complexity.
   """
-  @spec counts_for(integer()) :: %{
+  @spec counts_for(String.t()) :: %{
           followers: integer(),
           following: integer(),
           statuses: integer()
         }
-  def counts_for(account_id) when is_integer(account_id) do
+  def counts_for(account_id) when is_uuid(account_id) do
     HotCache.fetch({:counts, account_id}, HotCache.ttl(:account_counts), fn ->
         actor_uri = local_actor_uri(account_id)
 
@@ -280,22 +396,36 @@ defmodule SukhiFedi.Accounts do
     do_update(account, attrs)
   end
 
-  def update_credentials(account_id, attrs) when is_integer(account_id) do
-    case Repo.get(Account, account_id) do
+  def update_credentials(account_id, attrs) when is_uuid(account_id) do
+    case get(account_id) do
       nil -> {:error, :not_found}
       a -> do_update(a, attrs)
     end
   end
 
-  # How the person likes their notifications paced is theirs alone: it never
-  # shows on the actor, so changing only it must not send peers an Update.
-  @pace_keys [:notification_hold_minutes, :notification_grouping]
+  # How the person likes their notifications paced, how their own timeline
+  # looks, and how they like posts translated is theirs alone: it never shows on
+  # the actor, so changing only these must not send peers an Update.
+  @pace_keys [
+    :notification_hold_minutes,
+    :notification_grouping,
+    :home_filter,
+    :boost_hide_name,
+    :translate_reads,
+    :translate_learns,
+    :translate_engine,
+    :translate_auto,
+    :translate_deepl_key,
+    :translate_deepl_key_hint,
+    :translate_deepl_key_input,
+    :translate_deepl_key_clear
+  ]
 
   defp do_update(%Account{} = account, attrs) do
     cs = account |> Account.changeset_credentials(attrs) |> put_emojis()
 
     if cs.valid? and Map.keys(cs.changes) -- @pace_keys == [] do
-      case Repo.update(cs) do
+      case AccountRepo.update(cs) do
         {:ok, a} -> {:ok, a}
         {:error, %Ecto.Changeset{} = cs} -> {:error, {:validation, SukhiFedi.Changeset.errors(cs)}}
       end
@@ -314,9 +444,11 @@ defmodule SukhiFedi.Accounts do
       & &1.account.id,
       fn %{account: a} -> %{account_id: a.id, username: a.username} end
     )
-    |> Repo.transaction()
+    |> AccountRepo.transaction()
     |> case do
       {:ok, %{account: a}} ->
+        # a bot is the name record's kind
+        if Map.has_key?(cs.changes, :is_bot), do: {:ok, _} = Names.ensure(a)
         HotCache.forget({:counts, a.id})
         {:ok, a}
 
@@ -363,8 +495,16 @@ defmodule SukhiFedi.Accounts do
   Returns `{:ok, %OutboxEvent{}}` on success, `{:error, :not_found}` if
   the username isn't local.
   """
-  @spec broadcast_actor_update(String.t() | integer()) ::
+  @spec broadcast_actor_update(String.t()) ::
           {:ok, SukhiFedi.Schema.OutboxEvent.t()} | {:error, :not_found | term()}
+  # an id first: a local username is at most 30 of [a-z0-9_], never a UUID
+  def broadcast_actor_update(account_id) when is_uuid(account_id) do
+    case get(account_id) do
+      nil -> {:error, :not_found}
+      %Account{} = a -> emit_actor_updated(a)
+    end
+  end
+
   def broadcast_actor_update(username) when is_binary(username) do
     case by_local_username(username) do
       nil -> {:error, :not_found}
@@ -372,12 +512,6 @@ defmodule SukhiFedi.Accounts do
     end
   end
 
-  def broadcast_actor_update(account_id) when is_integer(account_id) do
-    case Repo.get(Account, account_id) do
-      nil -> {:error, :not_found}
-      %Account{} = a -> emit_actor_updated(a)
-    end
-  end
 
   defp emit_actor_updated(%Account{id: id, username: username}) do
     Outbox.enqueue(
@@ -396,6 +530,7 @@ defmodule SukhiFedi.Accounts do
   Supported filters (all optional):
     * `:suspended` (bool) — only suspended / only non-suspended
     * `:is_admin`  (bool) — only admins / only non-admins
+    * `:local`     (bool) — `true` leaves out mirrored remote accounts
     * `:username`  (string) — case-insensitive prefix match
 
   Pagination: `%{offset: non_neg_integer, limit: pos_integer}`.
@@ -410,14 +545,14 @@ defmodule SukhiFedi.Accounts do
       when is_map(filter) and is_integer(offset) and is_integer(limit) do
     base = filter_accounts(Account, filter)
 
-    total = Repo.aggregate(base, :count, :id)
+    total = AccountRepo.aggregate(base, :count, :id)
 
     accounts =
       base
       |> order_by([a], desc: a.id)
       |> offset(^offset)
       |> limit(^limit)
-      |> Repo.all()
+      |> AccountRepo.all()
 
     {:ok, {accounts, total}}
   end
@@ -436,6 +571,9 @@ defmodule SukhiFedi.Accounts do
       {:is_admin, false}, q ->
         from(a in q, where: a.is_admin == false)
 
+      {:local, true}, q ->
+        local_accounts(q)
+
       {:username, <<_, _::binary>> = prefix}, q ->
         like = String.downcase(prefix) <> "%"
         from(a in q, where: like(fragment("lower(?)", a.username), ^like))
@@ -450,11 +588,11 @@ defmodule SukhiFedi.Accounts do
   `sns.outbox.admin.role_changed` so operator tooling and caches can react.
   `by_id` is the admin performing the change (recorded in the event payload).
   """
-  @spec set_admin(integer(), integer(), boolean()) ::
+  @spec set_admin(String.t(), String.t(), boolean()) ::
           {:ok, Account.t()} | {:error, :not_found}
   def set_admin(account_id, by_id, flag)
-      when is_integer(account_id) and is_integer(by_id) and is_boolean(flag) do
-    case Repo.get(Account, account_id) do
+      when is_uuid(account_id) and is_uuid(by_id) and is_boolean(flag) do
+    case get(account_id) do
       nil ->
         {:error, :not_found}
 
@@ -481,10 +619,15 @@ defmodule SukhiFedi.Accounts do
             %{account_id: a.id, by_id: by_id, is_admin: a.is_admin}
           end
         )
-        |> Repo.transaction()
+        |> AccountRepo.transaction()
         |> case do
-          {:ok, %{account: a}} -> {:ok, a}
-          {:error, _step, reason, _} -> {:error, reason}
+          {:ok, %{account: a}} ->
+            # who counts as the contact may just have changed
+            HotCache.forget(:site_contact)
+            {:ok, a}
+
+          {:error, _step, reason, _} ->
+            {:error, reason}
         end
     end
   end
@@ -494,10 +637,10 @@ defmodule SukhiFedi.Accounts do
   cleaned by `Account.changeset_roles/2`). Recorded in the audit trail with the
   resulting names. Remote accounts are refused: their roles are not ours.
   """
-  @spec set_roles(integer(), integer(), list()) ::
+  @spec set_roles(String.t(), String.t(), list()) ::
           {:ok, Account.t()} | {:error, :not_found}
-  def set_roles(account_id, by_id, rows) when is_integer(account_id) and is_integer(by_id) do
-    case Repo.get(Account, account_id) do
+  def set_roles(account_id, by_id, rows) when is_uuid(account_id) and is_uuid(by_id) do
+    case get(account_id) do
       %Account{domain: nil} = account ->
         Multi.new()
         |> Multi.update(:account, Account.changeset_roles(account, rows))
@@ -509,7 +652,7 @@ defmodule SukhiFedi.Accounts do
             metadata: %{roles: Enum.map(a.roles, & &1["name"])}
           })
         end)
-        |> Repo.transaction()
+        |> AccountRepo.transaction()
         |> case do
           {:ok, %{account: a}} -> {:ok, a}
           {:error, _step, reason, _} -> {:error, reason}
@@ -545,10 +688,10 @@ defmodule SukhiFedi.Accounts do
         # ピン留め（featured collection）。id カーソルではなく position 順の
         # 固定の並び。Mastodon クライアントはプロフィール先頭にこれを出す。
         from(n in Note,
-          join: p in SukhiFedi.Schema.PinnedNote,
+          join: p in SukhiFedi.Views.Pin,
           on: p.note_id == n.id and p.account_id == ^account_id,
           where: n.account_id == ^account_id,
-          order_by: [asc: p.position, asc: p.created_at]
+          order_by: [asc: p.position, asc: p.id]
         )
       else
         from(n in Note,
@@ -564,9 +707,9 @@ defmodule SukhiFedi.Accounts do
 
     query =
       Enum.reduce(opts, base, fn
-        {:max_id, v}, q when not is_nil(v) -> from(n in q, where: n.id < ^v)
-        {:since_id, v}, q when not is_nil(v) -> from(n in q, where: n.id > ^v)
-        {:min_id, v}, q when not is_nil(v) -> from(n in q, where: n.id > ^v)
+        {:max_id, v}, q when not is_nil(v) -> SukhiFedi.Views.Ids.after_cursor(q, :lt, v)
+        {:since_id, v}, q when not is_nil(v) -> SukhiFedi.Views.Ids.after_cursor(q, :gt, v)
+        {:min_id, v}, q when not is_nil(v) -> SukhiFedi.Views.Ids.after_cursor(q, :gt, v)
         {:exclude_replies, true}, q -> from(n in q, where: is_nil(n.in_reply_to_ap_id))
         {:only_articles, true}, q -> from(n in q, where: not is_nil(n.title))
         _, q -> q
@@ -578,7 +721,7 @@ defmodule SukhiFedi.Accounts do
       query
       |> limit(^limit)
       |> Repo.all()
-      |> Repo.preload([:account, :media, :tags])
+      |> SukhiFedi.Notes.Parts.load()
       |> SukhiFedi.Notes.with_refs()
 
     cond do
@@ -606,7 +749,7 @@ defmodule SukhiFedi.Accounts do
   # ── helpers ──────────────────────────────────────────────────────────────
 
   defp local_actor_uri(account_id) do
-    case Repo.get(Account, account_id) do
+    case get(account_id) do
       nil ->
         nil
 

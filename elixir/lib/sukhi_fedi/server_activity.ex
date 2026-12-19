@@ -26,7 +26,7 @@ defmodule SukhiFedi.ServerActivity do
 
   alias SukhiFedi.Federation.OutboxBackfill
   alias SukhiFedi.Maintenance.Progress
-  alias SukhiFedi.Repo
+  alias SukhiFedi.AccountRepo
 
   # A running run whose row has not been touched for this long is shown as
   # "may have stopped". Progress writes about once a second, so this is
@@ -56,6 +56,61 @@ defmodule SukhiFedi.ServerActivity do
     }
   end
 
+  @doc """
+  The maintenance part of `snapshot/1`, said the way gov shows it
+  (`docs/GOV_PLAN.ja.md` §3b): what is running now and how far it has got,
+  and what ended in the last day, each told once.
+
+      %{
+        running: [%{id, name, stage, percent, done, total, failed,
+                    started_at, eta_s, stale}],
+        ended: [%{id, name, state, done, failed, finished_at, last_error,
+                  rerun_command}]
+      }
+
+  `percent` and `eta_s` are nil when the script could not count ahead;
+  `stale` is true when a running script has not reported for a while and
+  may have stopped. `rerun_command` is the shell line to run a failed
+  script again, for whoever has the shell; gov only shows it.
+  """
+  @spec work(DateTime.t()) :: %{running: [map()], ended: [map()]}
+  def work(now \\ DateTime.utc_now()) do
+    runs = Progress.recent(12)
+    cutoff = DateTime.add(now, -@recent_s, :second)
+    {running, ended} = Enum.split_with(runs, &(&1.state == "running"))
+
+    %{
+      running:
+        for r <- running do
+          %{
+            id: r.id,
+            name: r.name,
+            stage: r.stage,
+            percent: percent(r),
+            done: r.done,
+            total: r.total,
+            failed: r.failed,
+            started_at: r.started_at,
+            eta_s: eta_s(r, now),
+            stale: with_staleness(r, now).stale?
+          }
+        end,
+      ended:
+        for r <- ended, recent?(r, cutoff) do
+          %{
+            id: r.id,
+            name: r.name,
+            state: r.state,
+            done: r.done,
+            failed: r.failed,
+            finished_at: r.finished_at,
+            last_error: r.last_error,
+            rerun_command: if(r.state == "failed", do: rerun_command(r.name))
+          }
+        end
+    }
+  end
+
   @doc "True when the server has nothing running, queued, or failed to show."
   @spec quiet?(map()) :: boolean()
   def quiet?(%{} = s) do
@@ -66,8 +121,6 @@ defmodule SukhiFedi.ServerActivity do
   @scripts %{
     "refetch_actors" => "RefetchActors",
     "rebuild_from_archive" => "RebuildFromArchive",
-    "rebuild_remote_notes" => "RebuildRemoteNotes",
-    "rebuild_remote_note_ids" => "RebuildRemoteNoteIds",
     "rebuild_direct_visibility" => "RebuildDirectVisibility",
     "wipe_remote" => "WipeRemote"
   }
@@ -140,7 +193,7 @@ defmodule SukhiFedi.ServerActivity do
         group_by: o.status,
         select: {o.status, count(o.id), min(o.inserted_at)}
       )
-      |> Repo.all()
+      |> AccountRepo.all()
       |> Map.new(fn {status, n, oldest} -> {status, {n, oldest}} end)
 
     {pending, oldest} = Map.get(rows, "pending", {0, nil})
