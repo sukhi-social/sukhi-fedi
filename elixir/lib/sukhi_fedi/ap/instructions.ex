@@ -15,6 +15,7 @@ defmodule SukhiFedi.AP.Instructions do
     * `Instructions.DMs`       — non-public Create(Note) → conversations
     * `Instructions.Mirror`    — Create(Note) mirroring + Delete
     * `Instructions.ActorUpdate` — Update(Person) re-fetches the shadow account
+    * `Instructions.ActorDelete` — Delete(Person) closes it, once its server says it is gone
     * `Instructions.Reactions` — Like / EmojiReact + their Undos
     * `Instructions.Boosts`    — Announce (notify + materialise) +
       Undo(Announce)
@@ -28,6 +29,7 @@ defmodule SukhiFedi.AP.Instructions do
   """
 
   alias SukhiFedi.AP.Instructions.{
+    ActorDelete,
     ActorUpdate,
     Boosts,
     DMs,
@@ -170,6 +172,9 @@ defmodule SukhiFedi.AP.Instructions do
 
   defp run(:delete, activity, _signer_host, _author_signed?),
     do: Mirror.maybe_handle_delete(activity)
+
+  defp run(:actor_delete, activity, _signer_host, _author_signed?),
+    do: ActorDelete.maybe_handle(activity)
 
   defp run(:mirror_update, activity, _signer_host, _author_signed?),
     do: Mirror.maybe_handle_update(activity)
