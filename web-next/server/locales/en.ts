@@ -863,6 +863,8 @@ export const en: Dict = {
   'join.errEmail': 'Please check the email address.',
   'join.errTooLong': 'Something is too long. Could you shorten it a little?',
   'join.rateLimited': 'It looks like several went out in a row. Wait a little and try again. What you wrote has been kept.',
+  'join.closedTitle': 'Applications to join are closed for now',
+  'join.closedLead': 'We are not taking applications without an invite code right now. If you have a code, you can join below.',
   'join.failed': 'It didn’t go through. What you wrote has been kept. Wait a little and try sending again.',
   'join.expired': 'Some time passed, so the note was cleared. Sorry, could you write it again?'
 };

@@ -23,7 +23,7 @@ import { layout } from '../views/layout.ts';
 import { maybeMe } from './shared.ts';
 import type { TranslationKey } from '../i18n.ts';
 
-type Info = { greeter: string | null; weekday: number; days_after: number; check_on: string };
+type Info = { open?: boolean; greeter: string | null; weekday: number; days_after: number; check_on: string };
 type Words = { receipt: string; call_name: string | null; found: string | null; hope: string | null; check_on: string };
 
 // ── 小さな道具 ───────────────────────────────────────────────────
@@ -36,6 +36,12 @@ async function info(ctx: Ctx): Promise<Info | null> {
     if (e instanceof GatewayError || e instanceof TypeError) return null;
     throw e;
   }
+}
+
+// 新しい申し込みを受けているか(JOIN_APPLICATIONS)。訊けなかったら「受けている」に倒す
+// (止めるのは gateway の仕事。ここで誤って閉じるより、送って断られるほうが害がない)。
+export async function joinOpen(ctx: Ctx): Promise<boolean> {
+  return (await info(ctx))?.open !== false;
 }
 
 function daysText(ctx: Ctx, n: number): string {
@@ -213,10 +219,28 @@ function deadPage(ctx: Ctx): Promise<Reply> {
 
 // ── 書く ─────────────────────────────────────────────────────────
 
-route('GET', '/join', (ctx) => formPage(ctx, { draft: ctx.session?.joinDraft }));
+// 申し込みを止めているとき。書き直しのリンク(/join/edit)と、招待コードでの加入は、そのまま使える。
+async function closedPage(ctx: Ctx): Promise<Reply> {
+  const t = ctx.t;
+  return frame(
+    ctx,
+    t('join.closedTitle'),
+    html`<section class="hero">
+        <h1>${t('join.closedTitle')}</h1>
+        <p class="tagline">${t('join.closedLead')}</p>
+      </section>
+      <p class="prose-small"><a class="btn primary px-6 py-2" href="/signup">${t('login.withInvite')}</a></p>`,
+    403
+  );
+}
+
+route('GET', '/join', async (ctx) =>
+  (await joinOpen(ctx)) ? formPage(ctx, { draft: ctx.session?.joinDraft }) : closedPage(ctx)
+);
 
 // 送る前に、関所(/check)を通す。メールが出るのは、そこを通った人だけ ── 加入や入るときと同じ順番。
 route('POST', '/join', async (ctx) => {
+  if (!(await joinOpen(ctx))) return closedPage(ctx);
   const draft = draftOf(await ctx.form());
   if (!draft.email) return formPage(ctx, { draft, error: ctx.t('join.errEmail') }, 422);
   const s = ctx.sess();
@@ -239,6 +263,7 @@ export async function submitJoin(ctx: Ctx, draft: JoinDraft): Promise<Reply> {
     saveSession(s);
     return redirect('/join/asked');
   } catch (e) {
+    if (e instanceof GatewayError && e.status === 403) return closedPage(ctx);
     const f = failure(ctx, e);
     return formPage(ctx, { draft, error: f.error }, f.status);
   }

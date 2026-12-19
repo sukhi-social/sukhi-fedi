@@ -5,7 +5,10 @@ defmodule SukhiFedi.JoinApplications do
 
       submit/2        the application is saved; a receipt mail with the
                       receipt number only goes out; the browser gets a
-                      *claim* (a secret) and the receipt number
+                      *claim* (a secret) and the receipt number. With
+                      `JOIN_APPLICATIONS=closed` nothing new is taken
+                      (`{:error, :closed}`); the steps below still work for
+                      whoever already applied
       received/1      the browser that applied says it got the mail → the
                       edit link is mailed, once
       change_email/2  "no, I didn't": fix the address before anyone has
@@ -39,10 +42,12 @@ defmodule SukhiFedi.JoinApplications do
   @receipt_tries 8
 
   @type error ::
-          {:error, :rate_limited | :send_failed | :not_found | :confirmed | Ecto.Changeset.t()}
+          {:error,
+           :rate_limited | :send_failed | :not_found | :confirmed | :closed | Ecto.Changeset.t()}
 
   @doc "What the form shows before anyone writes: who looks, and on which day."
   @spec info(DateTime.t()) :: %{
+          open: boolean(),
           greeter: String.t() | nil,
           check_on: Date.t(),
           weekday: 1..7,
@@ -52,6 +57,7 @@ defmodule SukhiFedi.JoinApplications do
     check = CheckDay.next(now)
 
     %{
+      open: SukhiFedi.Config.join_open?(),
       greeter: CheckDay.greeter(),
       check_on: check.date,
       weekday: check.weekday,
@@ -67,6 +73,10 @@ defmodule SukhiFedi.JoinApplications do
   @spec submit(map(), DateTime.t()) ::
           {:ok, %{application: JoinApplication.t(), claim: String.t()}} | error()
   def submit(attrs, now \\ DateTime.utc_now()) when is_map(attrs) do
+    if SukhiFedi.Config.join_open?(), do: apply_now(attrs, now), else: {:error, :closed}
+  end
+
+  defp apply_now(attrs, now) do
     claim = secret()
     check = CheckDay.next(now)
     keys = %{receipt: new_receipt(), claim_hash: hash(claim), check_on: check.date}

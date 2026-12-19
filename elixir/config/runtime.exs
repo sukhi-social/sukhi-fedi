@@ -82,6 +82,15 @@ config :sukhi_fedi,
        :invite_required,
        System.get_env("INVITE_REQUIRED", "true") != "false"
 
+# Whether new applications to join (docs/JOIN.md) are taken.
+#   JOIN_APPLICATIONS=open   (default)
+#   JOIN_APPLICATIONS=closed — no new application. Someone who already applied
+#     keeps the rest of the path (the receipt, the edit link, the entry link),
+#     and signing up with an invite code is not touched.
+config :sukhi_fedi,
+       :join_open,
+       System.get_env("JOIN_APPLICATIONS", "open") |> String.downcase() != "closed"
+
 # Who the server shows as the person to reach (Mastodon's "contact account"
 # in /api/v1,v2/instance). Unset → the oldest local admin, so a server
 # whose admin never set this still shows a person rather than nobody.

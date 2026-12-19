@@ -70,7 +70,10 @@ defmodule SukhiApi.Capabilities.JoinTest do
   end
 
   test "GET info: who looks, which day" do
-    answer(%{info: {:ok, %{greeter: "くろ", check_on: ~D[2026-11-05], weekday: 4, days_after: 3}}})
+    answer(%{
+      info:
+        {:ok, %{open: true, greeter: "くろ", check_on: ~D[2026-11-05], weekday: 4, days_after: 3}}
+    })
 
     {:ok, resp} =
       Router.handle(%{method: "GET", path: "/api/v1/join/info", headers: [], body: ""})
@@ -78,6 +81,7 @@ defmodule SukhiApi.Capabilities.JoinTest do
     assert resp.status == 200
 
     assert JSON.decode!(resp.body) == %{
+             "open" => true,
              "greeter" => "くろ",
              "check_on" => "2026-11-05",
              "weekday" => 4,
@@ -86,6 +90,13 @@ defmodule SukhiApi.Capabilities.JoinTest do
   end
 
   describe "POST /api/v1/join" do
+    test "403 join_closed when the gateway says applications are closed" do
+      answer(%{submit: {:error, :closed}})
+
+      assert {403, %{"error" => "join_closed"}} =
+               json(post("/api/v1/join", %{"email" => "yuki@example.test"}))
+    end
+
     test "202 with the receipt and the claim; only the known fields go to the gateway; no hash comes back" do
       answer(%{submit: {:ok, %{application: app(), claim: "secret-claim", check: %{weekday: 4, days_after: 3}}}})
 

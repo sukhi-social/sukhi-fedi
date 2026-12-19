@@ -45,6 +45,8 @@ export async function startApiServer({ port = Number(process.env.PORT ?? 4000), 
   // 予約投稿(お預かり)だけは、覚えておく ── 四半刻の見直しの余白を、画面で試すため。
   const scheduled = [];
   let mediaSeq = 0;
+  // 入会の申し込みを止めているか(JOIN_APPLICATIONS=closed)。POST /__mock/join?closed=1 で立つ(0 で戻る)。
+  let joinClosed = false;
   // 新着が「届いた」かどうか(画面で帯を試すため)。POST /__mock/fresh で立つ。
   let freshArrived = false;
   // 翻訳が失敗するか(画面で試すため)。POST /__mock/translate?fail=busy で立つ。
@@ -557,7 +559,7 @@ export async function startApiServer({ port = Number(process.env.PORT ?? 4000), 
       };
       const when = { check_on: '2026-11-12' };
       const words = { receipt: '482913', call_name: 'ゆき', found: '友だちが話していました。', hope: '夜に、ゆっくり読みたいです。', ...when };
-      if (pathname === '/api/v1/join/info' && method === 'GET') return reply(200, { greeter: 'くろ', weekday: 4, days_after: 3, ...when });
+      if (pathname === '/api/v1/join/info' && method === 'GET') return reply(200, { open: !joinClosed, greeter: 'くろ', weekday: 4, days_after: 3, ...when });
       if (method === 'POST') {
         const email = String(json?.email ?? '');
         if (pathname === '/api/v1/join' || pathname === '/api/v1/join/email') {
@@ -565,6 +567,7 @@ export async function startApiServer({ port = Number(process.env.PORT ?? 4000), 
           if (email.includes('rate@')) return reply(429, { error: 'rate_limited' });
           if (email.includes('fail@')) return reply(502, { error: 'send_failed' });
         }
+        if (pathname === '/api/v1/join' && joinClosed) return reply(403, { error: 'join_closed' });
         if (pathname === '/api/v1/join') {
           requestLog.push(`join ${email} ${json?.call_name ?? ''}`);
           return reply(202, { receipt: '482913', claim: 'mock-claim', weekday: 4, days_after: 3, ...when });
@@ -763,6 +766,12 @@ export async function startApiServer({ port = Number(process.env.PORT ?? 4000), 
         content: tr[1] === '1002' ? '<p>影島でコーヒー。海が見える席に座りました。</p>' : '<p>(mock) 訳です。</p>',
         spoiler_text: '', detected_source_language: 'ko', provider, poll: null, media_attachments: []
       }));
+      return;
+    }
+    if (pathname === '/__mock/join' && method === 'POST') {
+      joinClosed = new URL(req.url ?? '/', 'http://localhost').searchParams.get('closed') === '1';
+      res.writeHead(204);
+      res.end();
       return;
     }
     if (pathname === '/__mock/fresh' && method === 'POST') {

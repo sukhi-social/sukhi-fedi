@@ -11,6 +11,7 @@ defmodule SukhiApi.Views.Join do
   @spec render_info(map()) :: map()
   def render_info(info) do
     %{
+      open: info.open,
       greeter: info.greeter,
       check_on: Date.to_iso8601(info.check_on),
       weekday: info.weekday,

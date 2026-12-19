@@ -44,6 +44,14 @@ defmodule SukhiFedi.Config do
   def invite_required?, do: Application.get_env(:sukhi_fedi, :invite_required, true)
 
   @doc """
+  Whether new applications to join are taken (`JOIN_APPLICATIONS`, default
+  open). The one definition: `JoinApplications` reads it to refuse a new
+  application and to say so in `info/1`; the screens ask `info/1`.
+  """
+  @spec join_open?() :: boolean()
+  def join_open?, do: Application.get_env(:sukhi_fedi, :join_open, true)
+
+  @doc """
   The local username `INSTANCE_CONTACT` names as the server's contact, or
   `nil` to let `Accounts.site_contact/0` fall back to the oldest admin.
   """
