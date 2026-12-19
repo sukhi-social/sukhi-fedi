@@ -228,7 +228,7 @@ defmodule SukhiFedi.LocalAccounts do
           {:ok, %{account: Account.t(), token: String.t()}} | {:error, :not_found | term()}
   def rotate_bot_token(admin_id, bot_id) when is_uuid(admin_id) and is_uuid(bot_id) do
     with %Account{is_bot: true, domain: nil} = bot <- Accounts.get(bot_id),
-         %OauthApp{} = app <- AccountRepo.get_by(OauthApp, owner_account_id: bot.id) do
+         %OauthApp{} = app <- bot_app(bot) do
       Multi.new()
       |> Multi.run(:revoked, fn _repo, _ -> {:ok, OAuth.revoke_account_tokens(bot.id)} end)
       |> Multi.run(:token, fn _repo, _ -> OAuth.issue_bot_token(app.id, bot.id) end)
@@ -249,6 +249,122 @@ defmodule SukhiFedi.LocalAccounts do
       _ -> {:error, :not_found}
     end
   end
+
+  # A token-only account owns one app per door: `bot:<name>` for the
+  # Mastodon key (`create_bot/2`), `bot-matrix:<name>` for a Matrix device
+  # (`issue_bot_matrix_token/3`). Find each by its name, never by owner alone.
+  defp bot_app(%Account{id: id, username: username}),
+    do: AccountRepo.get_by(OauthApp, owner_account_id: id, name: "bot:" <> username)
+
+  defp bot_matrix_app(%Account{id: id, username: username}),
+    do: AccountRepo.get_by(OauthApp, owner_account_id: id, name: "bot-matrix:" <> username)
+
+  @doc """
+  Give a token-only account (`create_bot/2`) a key for the Matrix
+  Client-Server API: one device, named in the token's scopes
+  (`urn:matrix:client:api:*` and `urn:matrix:client:device:<id>`), which is
+  what `SukhiFedi.Matrix.Client.Auth` lets in. The account's Mastodon key
+  cannot do this: its scopes are `read write`, and a token-only account has
+  no consent screen to pass through.
+
+  The key rides on an app of the bot's own, `bot-matrix:<name>`, whose
+  ceiling is the Matrix API alone, so the device scope is checked by the
+  same predicate as every other grant (`SukhiFedi.OAuth.issue_bot_matrix_token/3`).
+  It has no refresh token and no expiry, like the bot's other key.
+
+  `attrs["device_id"]` names the device (10 to 64 unreserved characters);
+  without it one is made. Asking again for the same device turns its key:
+  the old one is revoked in the same transaction. The device then shows in
+  the account's `/devices` like any sign-in. `rotate_bot_token/2` revokes
+  every key the account holds, this one too.
+
+  Admin-only; audited as `bot_matrix_token_issued`. Refused while the
+  `:matrix` addon is off, and for a name that cannot be a Matrix ID.
+  """
+  @spec issue_bot_matrix_token(String.t(), String.t(), map()) ::
+          {:ok,
+           %{account: Account.t(), token: String.t(), device_id: String.t(), user_id: String.t()}}
+          | {:error,
+             :not_found | :matrix_disabled | :not_a_matrix_name | {:validation, map()} | term()}
+  def issue_bot_matrix_token(admin_id, bot_id, attrs)
+      when is_uuid(admin_id) and is_uuid(bot_id) and is_map(attrs) do
+    with :ok <- matrix_on(),
+         %Account{is_bot: true, domain: nil} = bot <- Accounts.get(bot_id),
+         %OauthApp{} <- bot_app(bot),
+         {:ok, user_id} <- bot_matrix_user_id(bot),
+         {:ok, device_id} <- bot_device_id(attrs["device_id"] || attrs[:device_id]) do
+      Multi.new()
+      |> Multi.run(:app, fn _repo, _ ->
+        case bot_matrix_app(bot) do
+          %OauthApp{} = app ->
+            {:ok, app}
+
+          nil ->
+            case OAuth.register_app(%{
+                   name: "bot-matrix:" <> bot.username,
+                   redirect_uris: "urn:ietf:wg:oauth:2.0:oob",
+                   scopes: "urn:matrix:client:api:*",
+                   owner_account_id: bot.id
+                 }) do
+              {:ok, %{app: app}} -> {:ok, app}
+              {:error, reason} -> {:error, reason}
+            end
+        end
+      end)
+      |> Multi.run(:revoked, fn _repo, _ ->
+        {:ok, OAuth.revoke_scoped(bot.id, "urn:matrix:client:device:" <> device_id)}
+      end)
+      |> Multi.run(:token, fn _repo, %{app: app} ->
+        OAuth.issue_bot_matrix_token(app.id, bot.id, device_id)
+      end)
+      |> Multi.insert(:audit, fn %{revoked: revoked} ->
+        AdminAudit.changeset(%{
+          action: "bot_matrix_token_issued",
+          admin_account_id: admin_id,
+          target_account_id: bot.id,
+          metadata: %{"device_id" => device_id, "replaced" => revoked}
+        })
+      end)
+      |> AccountRepo.transaction()
+      |> case do
+        {:ok, %{token: %{access_token: token}}} ->
+          {:ok, %{account: bot, token: token, device_id: device_id, user_id: user_id}}
+
+        {:error, _step, reason, _} ->
+          {:error, reason}
+      end
+    else
+      {:error, _} = e -> e
+      _ -> {:error, :not_found}
+    end
+  end
+
+  defp matrix_on do
+    if SukhiFedi.Addon.Registry.enabled?(:matrix), do: :ok, else: {:error, :matrix_disabled}
+  end
+
+  defp bot_matrix_user_id(%Account{username: username}) do
+    case SukhiFedi.Matrix.user_id(username) do
+      nil -> {:error, :not_a_matrix_name}
+      user_id -> {:ok, user_id}
+    end
+  end
+
+  @bot_device_max 64
+
+  # Matrix's own rule for a device named in a scope (10+ unreserved
+  # characters, `SukhiFedi.OAuth` checks it again), with a ceiling so a
+  # device id stays a name and not a payload.
+  defp bot_device_id(nil),
+    do: {:ok, "BOT" <> (:crypto.strong_rand_bytes(10) |> Base.encode32(padding: false))}
+
+  defp bot_device_id(id) when is_binary(id) do
+    if byte_size(id) <= @bot_device_max and Regex.match?(~r/\A[A-Za-z0-9\-._~]{10,}\z/, id),
+      do: {:ok, id},
+      else: {:error, {:validation, %{device_id: ["invalid"]}}}
+  end
+
+  defp bot_device_id(_), do: {:error, {:validation, %{device_id: ["invalid"]}}}
 
   @personal_token_max_days 365
   @personal_token_name_max 40
