@@ -73,6 +73,9 @@ services:
       # Bundled legal set: sukhi or natadeco. No default — unset refuses to start
       # unless legal.dir is set. See docs/ENV.md.
       LEGAL_FLAVOR: ${LEGAL_FLAVOR:-}
+      # Token introspection for sukhi-matrix; both empty → off. See docs/ENV.md.
+      OAUTH_INTROSPECTION_CLIENT_ID: ${OAUTH_INTROSPECTION_CLIENT_ID:-}
+      OAUTH_INTROSPECTION_CLIENT_SECRET: ${OAUTH_INTROSPECTION_CLIENT_SECRET:-}
       # Addon selection. Comma list of ids, or "all". See docs/ADDONS.md.
       ENABLED_ADDONS: ${ENABLED_ADDONS:-all}
       DISABLE_ADDONS: ${DISABLE_ADDONS:-}

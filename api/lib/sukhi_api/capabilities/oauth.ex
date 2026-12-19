@@ -7,6 +7,7 @@ defmodule SukhiApi.Capabilities.OAuth do
 
       POST  /oauth/token                    grant_type ∈ {authorization_code, refresh_token, client_credentials}
       POST  /oauth/revoke                   RFC 7009; idempotent
+      POST  /oauth/introspect               RFC 7662, for the one client set for it
       GET   /api/v1/sukhi/oauth/authorize   what the browser's session should be shown (JSON)
       POST  /api/v1/sukhi/oauth/authorize   the person said yes → the redirect that carries the code (JSON)
 
@@ -38,6 +39,7 @@ defmodule SukhiApi.Capabilities.OAuth do
   alias SukhiApi.GatewayRpc
 
   @gateway SukhiFedi.OAuth
+  @introspection SukhiFedi.OAuth.Introspection
   @session_cookie SukhiFedi.Web.Auth.SessionCookie
 
   @impl true
@@ -46,7 +48,8 @@ defmodule SukhiApi.Capabilities.OAuth do
       {:get, "/api/v1/sukhi/oauth/authorize", &decide/1},
       {:post, "/api/v1/sukhi/oauth/authorize", &approve/1},
       {:post, "/oauth/token", &token/1},
-      {:post, "/oauth/revoke", &revoke/1}
+      {:post, "/oauth/revoke", &revoke/1},
+      {:post, "/oauth/introspect", &introspect/1}
     ]
   end
 
@@ -386,6 +389,35 @@ defmodule SukhiApi.Capabilities.OAuth do
         json(200, %{})
     end
   end
+
+  # ── POST /oauth/introspect ───────────────────────────────────────────────
+
+  # Who may ask and what they learn is the gateway's (OAuth.Introspection).
+  def introspect(req) do
+    authorization =
+      Enum.find_value(req[:headers] || [], fn {name, value} ->
+        if String.downcase(name) == "authorization", do: value
+      end)
+
+    token = decode_token_body(req)["token"]
+
+    case GatewayRpc.run(@introspection, :introspect, [authorization, token]) do
+      {:ok, claims} ->
+        with_header(json(200, claims), {"cache-control", "no-store"})
+
+      {:error, :unauthorized} ->
+        with_header(json(401, %{error: "invalid_client"}), {"www-authenticate", "Basic"})
+
+      {:error, :off} ->
+        json(404, %{error: "not_found"})
+
+      {:unavailable, why} ->
+        json(503, GatewayRpc.unavailable_body(why))
+    end
+  end
+
+  defp with_header({:ok, response}, header),
+    do: {:ok, %{response | headers: [header | response.headers]}}
 
   # ── helpers ──────────────────────────────────────────────────────────────
 

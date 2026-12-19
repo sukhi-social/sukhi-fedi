@@ -23,6 +23,9 @@ top — those win.
 | `GOV_URL` | no | `https://gov.<DOMAIN>` | Where the admin screens (web-gov) live. Read by the gateway (`/admin` points each page at the same gov screen) and by web-next (設定 → 管理 links here; web-next derives its default from `PUBLIC_ORIGIN`'s host). Set it only when gov is not on the `gov.` subdomain. See [`JOIN.md`](JOIN.md#web-gov). |
 | `GITOPS_STATUS_PATH` | no | `/run/sukhi-gitops/status.json` | `sukhi-gitops-sync` が書く状態ファイル。読むだけ。無ければ何も出さない。新しい版が来ている・確かめる仕組みがうまくいっていないときは、gov の「きょうのこと」に一行出す(`/api/admin/today` の `update`)。 |
 
+| `OAUTH_INTROSPECTION_CLIENT_ID` | no | — | Gateway. With the secret below, `POST /oauth/introspect` (RFC 7662) answers this one client about access tokens, and `/.well-known/oauth-authorization-server` names it. For a server that takes sukhi's tokens without sharing its database (sukhi-matrix). Both unset → no such endpoint. |
+| `OAUTH_INTROSPECTION_CLIENT_SECRET` | with the ID | — | Gateway. At least 32 characters (`openssl rand -hex 32`); only one of the two set, or a shorter secret, refuses to boot. |
+
 ## Distributed Erlang (gateway ↔ api)
 
 | Var | Required | Default | Notes |
