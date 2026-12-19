@@ -285,7 +285,14 @@ defmodule SukhiFedi.Integration.JoinApplicationsTest do
   describe "info/1" do
     test "names who looks and the day" do
       info = JoinApplications.info(DateTime.new!(~D[2026-11-02], ~T[03:00:00]))
-      assert info == %{greeter: "くろ", check_on: ~D[2026-11-05], weekday: 4, days_after: 3}
+
+      assert info == %{
+               open: true,
+               greeter: "くろ",
+               check_on: ~D[2026-11-05],
+               weekday: 4,
+               days_after: 3
+             }
     end
   end
 
