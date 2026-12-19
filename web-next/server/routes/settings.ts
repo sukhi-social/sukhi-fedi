@@ -189,6 +189,14 @@ async function settingsPage(ctx: Ctx, me: Account, v: Values, error?: string, st
         </div>
       </form>
 
+      <section class="settings-form stack-tight" data-pwa-offer hidden>
+        <h2 class="text-base">${t('pwa.installTitle')}</h2>
+        <p class="muted text-sm">${t('pwa.installBanner')}</p>
+        <div class="hstack" style="--gap: var(--space-2)">
+          <button type="button" class="btn px-6 py-2" data-pwa-install>${t('pwa.installBtn')}</button>
+        </div>
+      </section>
+
       <section class="settings-form stack-tight" x-data="pushToggle" x-show="state !== 'unconfigured'" x-cloak>
         <h2 class="text-base">${t('push.title')}</h2>
         <p class="muted text-sm">${t('push.hint')}</p>

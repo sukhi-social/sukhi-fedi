@@ -238,6 +238,18 @@ export const jaExtra = {
   'accounts.switchFailed': '切り替えられませんでした。このブラウザに、そのアカウントのログインが残っていないようです。「アカウントを追加」から、もう一度入ってください。',
   'accounts.unread': '(まだ読めていないアカウント)',
   'accounts.changedElsewhere': 'ほかのタブで、アカウントが替わっていました。いまの人で、もういちど開きなおしてください。',
+  'pwa.welcomeTitle': 'ようこそ',
+  'pwa.welcomeDesc': '静かな Fediverse へようこそ。はじめに、この端末での便利な使い方をご案内します。',
+  'pwa.welcomeNext': 'つぎへ',
+  'pwa.installTitle': 'アプリのインストール',
+  'pwa.installBanner': 'ホーム画面に追加すると、全画面でアプリのように開けます。',
+  'pwa.installBtn': 'インストール',
+  'pwa.dismissBtn': 'あとで',
+  'pwa.installedTitle': '設定しました！',
+  'pwa.installedMsg': 'ホーム画面に追加されました。アプリのようにご利用いただけます。',
+  'pwa.skippedTitle': 'あとからでも大丈夫です',
+  'pwa.skippedMsg': 'あとから、設定の頁か、ブラウザのメニューの「ホーム画面に追加」で入れられます。',
+  'pwa.closeBtn': 'はじめる'
 } as const;
 
 export const koExtra: Record<keyof typeof jaExtra, string> = {
@@ -476,6 +488,18 @@ export const koExtra: Record<keyof typeof jaExtra, string> = {
   'accounts.switchFailed': '전환하지 못했어요. 이 브라우저에 그 계정의 로그인이 남아 있지 않은 것 같아요. 「계정 추가하기」에서 다시 들어가 주세요.',
   'accounts.unread': '(아직 불러오지 못한 계정)',
   'accounts.changedElsewhere': '다른 탭에서 계정이 바뀌었어요. 지금 계정으로 다시 열어 주세요.',
+  'pwa.welcomeTitle': '어서 오세요',
+  'pwa.welcomeDesc': '조용한 Fediverse에 오신 것을 환영해요. 먼저 이 기기에서 편리하게 쓰는 방법을 안내해 드릴게요.',
+  'pwa.welcomeNext': '다음으로',
+  'pwa.installTitle': '앱 설치하기',
+  'pwa.installBanner': '홈 화면에 추가하면 전체 화면으로 앱처럼 열 수 있어요.',
+  'pwa.installBtn': '설치',
+  'pwa.dismissBtn': '나중에',
+  'pwa.installedTitle': '설정했어요!',
+  'pwa.installedMsg': '홈 화면에 추가되었어요. 앱처럼 편하게 쓰실 수 있어요.',
+  'pwa.skippedTitle': '나중에도 괜찮아요',
+  'pwa.skippedMsg': '나중에 설정 화면이나 브라우저 메뉴의 「홈 화면에 추가」에서 설치할 수 있어요.',
+  'pwa.closeBtn': '시작하기'
 };
 
 // English. The voice is described in docs/ENGLISH_VOICE.md: plain, warm, in no hurry.
@@ -715,4 +739,16 @@ export const enExtra: Record<keyof typeof jaExtra, string> = {
   'accounts.switchFailed': 'Couldn’t switch. This browser no longer seems to be signed in to that account. Please sign in again with “Add an account”.',
   'accounts.unread': '(account not loaded yet)',
   'accounts.changedElsewhere': 'The account was changed in another tab. Please open this again as the current account.',
+  'pwa.welcomeTitle': 'Welcome',
+  'pwa.welcomeDesc': 'Welcome to a quiet corner of the Fediverse. First, a word on using it comfortably on this device.',
+  'pwa.welcomeNext': 'Next',
+  'pwa.installTitle': 'Install the app',
+  'pwa.installBanner': 'Add it to your home screen to open it full screen, like an app.',
+  'pwa.installBtn': 'Install',
+  'pwa.dismissBtn': 'Later',
+  'pwa.installedTitle': 'All set!',
+  'pwa.installedMsg': 'It is on your home screen now. Use it like any app.',
+  'pwa.skippedTitle': 'Later is fine too',
+  'pwa.skippedMsg': 'You can install it from the settings page, or with “Add to home screen” in your browser’s menu.',
+  'pwa.closeBtn': 'Get started'
 };
