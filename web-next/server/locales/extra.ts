@@ -251,7 +251,7 @@ export const jaExtra = {
   'pwa.dismissBtn': 'あとで',
   'pwa.installedTitle': '設定しました！',
   'pwa.installedMsg': 'ホーム画面に追加されました。アプリのようにご利用いただけます。',
-  'pwa.skippedTitle': 'あとからでも大丈夫です',
+  'pwa.skippedTitle': 'ホーム画面への追加は、あとからでも',
   'pwa.skippedMsg': 'あとから、設定の頁か、ブラウザのメニューの「ホーム画面に追加」で入れられます。',
   'pwa.closeBtn': 'はじめる'
 } as const;
@@ -505,7 +505,7 @@ export const koExtra: Record<keyof typeof jaExtra, string> = {
   'pwa.dismissBtn': '나중에',
   'pwa.installedTitle': '설정했어요!',
   'pwa.installedMsg': '홈 화면에 추가되었어요. 앱처럼 편하게 쓰실 수 있어요.',
-  'pwa.skippedTitle': '나중에도 괜찮아요',
+  'pwa.skippedTitle': '홈 화면 추가는 나중에도 괜찮아요',
   'pwa.skippedMsg': '나중에 설정 화면이나 브라우저 메뉴의 「홈 화면에 추가」에서 설치할 수 있어요.',
   'pwa.closeBtn': '시작하기'
 };
@@ -760,7 +760,7 @@ export const enExtra: Record<keyof typeof jaExtra, string> = {
   'pwa.dismissBtn': 'Later',
   'pwa.installedTitle': 'All set!',
   'pwa.installedMsg': 'It is on your home screen now. Use it like any app.',
-  'pwa.skippedTitle': 'Later is fine too',
+  'pwa.skippedTitle': 'You can add it to your home screen later',
   'pwa.skippedMsg': 'You can install it from the settings page, or with “Add to home screen” in your browser’s menu.',
   'pwa.closeBtn': 'Get started'
 };
