@@ -40,7 +40,10 @@ defmodule SukhiFedi.OAuth.Introspection do
   """
   @spec request?(Plug.Conn.t()) :: boolean()
   def request?(%Plug.Conn{request_path: "/oauth/introspect"} = conn), do: from_client?(conn)
-  def request?(%Plug.Conn{request_path: "/oauth/resource/" <> _} = conn), do: from_client?(conn)
+
+  def request?(%Plug.Conn{method: "GET", path_info: ["oauth", "resource", "users", _]} = conn),
+    do: from_client?(conn)
+
   def request?(_), do: false
 
   defp from_client?(conn),

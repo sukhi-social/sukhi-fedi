@@ -29,8 +29,8 @@ defmodule SukhiFedi.OAuthIntrospectionClientTest do
     end)
   end
 
-  defp ask(authorization, path \\ "/oauth/introspect") do
-    conn(:post, path) |> Plug.Conn.put_req_header("authorization", authorization)
+  defp ask(authorization, path \\ "/oauth/introspect", method \\ :post) do
+    conn(method, path) |> Plug.Conn.put_req_header("authorization", authorization)
   end
 
   test "the scheme's name in any case, the credentials exactly" do
@@ -43,13 +43,19 @@ defmodule SukhiFedi.OAuthIntrospectionClientTest do
   end
 
   test "the client is neither queued nor counted; anyone else is both" do
-    for path <- ["/oauth/introspect", "/oauth/resource/users/seen"] do
-      client = ask("Basic " <> @encoded, path)
+    for {path, method} <- [{"/oauth/introspect", :post}, {"/oauth/resource/users/seen", :get}] do
+      client = ask("Basic " <> @encoded, path, method)
       refute AdmissionQueue.heavy?(client)
       assert Router.uncounted?(client)
     end
 
-    for other <- [ask("Basic bm8="), ask("Basic " <> @encoded, "/oauth/token")] do
+    for other <- [
+          ask("Basic bm8="),
+          ask("Basic " <> @encoded, "/oauth/token"),
+          ask("Basic " <> @encoded, "/oauth/resource/users/seen", :post),
+          ask("Basic " <> @encoded, "/oauth/resource/users/seen/more", :get),
+          ask("Basic " <> @encoded, "/oauth/resource/other", :get)
+        ] do
       assert AdmissionQueue.heavy?(other)
       refute Router.uncounted?(other)
     end
