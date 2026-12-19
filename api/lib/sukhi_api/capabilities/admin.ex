@@ -74,6 +74,7 @@ defmodule SukhiApi.Capabilities.Admin do
     %{}
     |> maybe_put(:suspended, parse_bool(q["suspended"]))
     |> maybe_put(:is_admin, parse_bool(q["is_admin"]))
+    |> maybe_put(:local, parse_bool(q["local"]))
     |> maybe_put(:username, sanitized_prefix(q["username"]))
   end
 
