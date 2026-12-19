@@ -75,4 +75,35 @@ defmodule SukhiFedi.Visibility do
   @spec shown_to_peers?(map() | nil) :: boolean()
   def shown_to_peers?(%{visibility: "public"} = note), do: not local_only?(note)
   def shown_to_peers?(_), do: false
+  @typedoc """
+  見る人と投稿の間柄。DB を見て決めるのは `Notes.Read`、その間柄で
+  見てよいかを決めるのは `shown_to?/2`。
+
+    * `:anonymous` ── ログインしていない人
+    * `:author` ── 書いた人
+    * `:follower` ── 書いた人を(この鯖から)フォローしていて、許されている人
+    * `:recipient` ── 手紙の宛先にいる人
+    * `:other` ── ほかの人
+  """
+  @type relation :: :anonymous | :author | :follower | :recipient | :other
+
+  @doc """
+  その間柄の人に、その範囲の投稿を見せてよいか。表を引くだけで、DB も
+  設定も見ない。
+
+  いままでは `Notes.Read.visible_to?/2` の `cond` の途中で DB に問い合わせて
+  いて、判定と問い合わせが一つの関数に混ざっていた。間柄を先に決めて
+  この表を引く形にすると、全部の組を並べて試せる
+  (`test/sukhi_fedi/visibility_shown_to_test.exs`)。#223 の
+  `sara/fedi/audience.sara` の `visibleTo?` と同じ表。
+
+  書いた人は、範囲が何であっても自分の投稿を見られる(前と同じ)。
+  知らない範囲は、ほかの誰にも見せない。
+  """
+  @spec shown_to?(String.t() | nil, relation()) :: boolean()
+  def shown_to?(v, _relation) when v in ["public", "unlisted"], do: true
+  def shown_to?(_v, :author), do: true
+  def shown_to?("followers", :follower), do: true
+  def shown_to?("direct", :recipient), do: true
+  def shown_to?(_v, _relation), do: false
 end
