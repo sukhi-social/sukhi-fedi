@@ -173,6 +173,7 @@ export async function startApiServer({ port = Number(process.env.PORT ?? 4000), 
   const migration = { aliases: ['https://old.example/users/kuro'], moved_to: null };
 
   // ログインの要素。あいことばは持たない(いまの標準): 本人確認はメールの 6 桁(123456)。
+  let keptPasskeys = null;
   const security = {
     has_password: false,
     closing: null,
@@ -770,6 +771,15 @@ export async function startApiServer({ port = Number(process.env.PORT ?? 4000), 
     }
     if (pathname === '/__mock/join' && method === 'POST') {
       joinClosed = new URL(req.url ?? '/', 'http://localhost').searchParams.get('closed') === '1';
+      res.writeHead(204);
+      res.end();
+      return;
+    }
+    // パスキーを一つも持たない人にする / 戻す(test/pwa.test.ts の歓迎の頁)。
+    if (pathname === '/__mock/passkeys' && method === 'POST') {
+      const none = new URL(req.url ?? '/', 'http://localhost').searchParams.get('none') === '1';
+      if (none) keptPasskeys ??= security.passkeys;
+      security.passkeys = none ? [] : (keptPasskeys ?? security.passkeys);
       res.writeHead(204);
       res.end();
       return;

@@ -280,6 +280,10 @@ document.addEventListener("alpine:init", () => {
     }
   };
 
+  // このブラウザが案内を出せないなら、押しても何も起きないボタンは見せない。
+  const installStep = () => setStep(deferredPrompt ? "prompt" : "skipped");
+  document.addEventListener("welcome:passkey-done", installStep);
+
   // 設定の頁の「インストール」は、ブラウザが出せると言っているあいだだけ見せる。
   const offer = () => {
     for (const el of document.querySelectorAll("[data-pwa-offer]"))
@@ -308,8 +312,9 @@ document.addEventListener("alpine:init", () => {
     const nextBtn = target.closest("[data-pwa-next]");
     if (nextBtn) {
       e.preventDefault();
-      // このブラウザが案内を出せないなら、押しても何も起きないボタンは見せない。
-      setStep(deferredPrompt ? "prompt" : "skipped");
+      // パスキーをすすめる段があって、この端末で作れるなら、先にそちら。
+      if (document.querySelector("[data-passkey-offer][data-ready]")) setStep("passkey");
+      else installStep();
       return;
     }
 

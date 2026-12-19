@@ -399,6 +399,64 @@ async function post(url, body) {
   return data;
 }
 
+// この端末にパスキーを作って、サーバに渡す。設定の頁と、歓迎の頁で使う。作らなかったら false。
+// shownAs は、頁に出ている人(?as=)── 別のタブで切り替わっていたら、サーバーが断る。
+async function registerPasskey(shownAs, nickname) {
+  const { ref, publicKey: o } = await post("/settings/security/passkeys/options" + shownAs, {});
+  const cred = await navigator.credentials.create({
+    publicKey: {
+      ...o,
+      challenge: b64uToBuf(o.challenge),
+      user: { ...o.user, id: b64uToBuf(o.user.id) },
+      excludeCredentials: (o.excludeCredentials ?? []).map((c) => ({
+        type: "public-key",
+        id: b64uToBuf(c.id),
+      })),
+    },
+  });
+  if (!cred) return false;
+  await post("/settings/security/passkeys" + shownAs, {
+    ref,
+    nickname,
+    attestation_object: bufToB64u(cred.response.attestationObject),
+    client_data_json: bufToB64u(cred.response.clientDataJSON),
+  });
+  return true;
+}
+
+// ── 歓迎の頁で、パスキーをすすめる ──────────────────────────────
+// この端末の指紋・顔・画面ロックが使えるときだけ、段に data-ready を付ける(出す順は pwa.js)。
+// 登録できても「あとで」でも、welcome:passkey-done を言って、次の段へ。頁は読みなおさない(段が最初に戻る)。
+up.compiler("[data-passkey-offer]", (box) => {
+  window.PublicKeyCredential?.isUserVerifyingPlatformAuthenticatorAvailable?.().then(
+    (ok) => {
+      if (ok) box.dataset.ready = "";
+    },
+    () => {},
+  );
+  const errorEl = box.querySelector("[data-passkey-error]");
+  const button = box.querySelector("[data-passkey-register]");
+  const done = () => document.dispatchEvent(new CustomEvent("welcome:passkey-done"));
+
+  box.querySelector("[data-passkey-later]").addEventListener("click", done);
+  button.addEventListener("click", async () => {
+    if (button.disabled) return;
+    button.disabled = true;
+    errorEl.hidden = true;
+    try {
+      // 名前は訊かない。どの端末かわかるように、OS の名前を付けておく(設定で見える)。
+      const name = navigator.userAgentData?.platform || navigator.platform || "";
+      if (await registerPasskey(box.dataset.shownAs, name)) done();
+    } catch (e) {
+      if (e?.name === "NotAllowedError") return;
+      errorEl.textContent = e?.message || "";
+      errorEl.hidden = !errorEl.textContent;
+    } finally {
+      button.disabled = false;
+    }
+  });
+});
+
 // ── パスキーで入る(ログイン) ──────────────────────────────────────
 // 保存してある鍵を、ブラウザが選ばせてくれる(名前を入れなくてよい)。通ったら、サーバが返した行き先(関所)へ。
 up.compiler("[data-passkey-login]", (box) => {
@@ -569,28 +627,9 @@ up.compiler("form[data-passkey-add]", (form) => {
     if (button.disabled) return;
     button.disabled = true;
     errorEl.hidden = true;
-    // 頁に出ている人(?as=)を、そのまま添える ── 別のタブで切り替わっていたら、サーバーが断る。
     const shownAs = new URL(form.action, location.href).search;
     try {
-      const { ref, publicKey: o } = await post("/settings/security/passkeys/options" + shownAs, {});
-      const cred = await navigator.credentials.create({
-        publicKey: {
-          ...o,
-          challenge: b64uToBuf(o.challenge),
-          user: { ...o.user, id: b64uToBuf(o.user.id) },
-          excludeCredentials: (o.excludeCredentials ?? []).map((c) => ({
-            type: "public-key",
-            id: b64uToBuf(c.id),
-          })),
-        },
-      });
-      if (!cred) return;
-      await post("/settings/security/passkeys" + shownAs, {
-        ref,
-        nickname: form.elements.nickname.value,
-        attestation_object: bufToB64u(cred.response.attestationObject),
-        client_data_json: bufToB64u(cred.response.clientDataJSON),
-      });
+      if (!(await registerPasskey(shownAs, form.elements.nickname.value))) return;
       up.reload("main", { cache: false });
     } catch (e) {
       // 自分でやめたとき(NotAllowedError)は、何も言わない。
