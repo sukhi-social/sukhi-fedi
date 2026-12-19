@@ -7,6 +7,7 @@ defmodule SukhiFedi.Notes.Thread do
 
   import Ecto.Query
 
+  alias SukhiFedi.Federation.NoteRefill
   alias SukhiFedi.Notes.{Ids, Parts, Read}
   alias SukhiFedi.Repo
   alias SukhiFedi.Views.Note
@@ -50,18 +51,20 @@ defmodule SukhiFedi.Notes.Thread do
               # Filter every thread node by the viewer's visibility too, so a
               # private ancestor/descendant from another user can't leak via
               # the root note's context.
+              ancestors =
+                note |> ancestors_of() |> Enum.filter(&Read.visible_to?(&1, viewer_id))
+
+              descendants =
+                note |> descendants_of() |> Enum.filter(&Read.visible_to?(&1, viewer_id))
+
+              # Shells in the thread show as links now and are filled in the background, so
+              # the next look at the thread has their bodies.
+              NoteRefill.refill_later(ancestors ++ descendants)
+
               {:ok,
                %{
-                 ancestors:
-                   note
-                   |> ancestors_of()
-                   |> Enum.filter(&Read.visible_to?(&1, viewer_id))
-                   |> Read.with_refs(viewer_id),
-                 descendants:
-                   note
-                   |> descendants_of()
-                   |> Enum.filter(&Read.visible_to?(&1, viewer_id))
-                   |> Read.with_refs(viewer_id)
+                 ancestors: Read.with_refs(ancestors, viewer_id),
+                 descendants: Read.with_refs(descendants, viewer_id)
                }}
             else
               {:error, :not_found}

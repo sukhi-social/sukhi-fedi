@@ -52,6 +52,8 @@ config :sukhi_fedi, Oban,
        # Daily read-only archive health check (counts + S3 HEAD of the
        # latest inbound original). Logs a WARNING if the archive drifted.
        {"30 3 * * *", SukhiFedi.Maintenance.ArchiveIntegrity},
+       # Staged inbound originals into packs (InboundPacker).
+       {"*/5 * * * *", SukhiFedi.Federation.InboundPacker},
        # Closing accounts whose one day of grace is up (AccountDeletion).
        {"*/10 * * * *", SukhiFedi.AccountDeletion.Worker},
        # Applications to join that nobody confirmed (JoinApplications).
@@ -59,7 +61,9 @@ config :sukhi_fedi, Oban,
        # Old remote notes become shells (RemoteRetention), at 19:00 UTC (04:00 JST), away
        # from the backup (03:17) and ArchiveIntegrity (03:30). Off unless instance.json
        # turns on maintenance.hollow_remote_notes.
-       {"0 19 * * *", SukhiFedi.Maintenance.HollowRemote.Worker}
+       {"0 19 * * *", SukhiFedi.Maintenance.HollowRemote.Worker},
+       # Local posts of the last day whose outbox row was never written (Outbox.CatchUp).
+       {"*/10 * * * *", SukhiFedi.Outbox.CatchUp.Worker}
      ]},
     # The same two guards the delivery node keeps (delivery/config/config.exs).
     #

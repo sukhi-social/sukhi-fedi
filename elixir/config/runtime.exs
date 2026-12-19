@@ -34,6 +34,25 @@ case {SukhiShared.InstanceConfig.addon_enabled?(instance_config, "matrix"),
     :ok
 end
 
+# Who may introspect tokens (SukhiFedi.OAuth.Introspection): sukhi-matrix.
+# Both unset → no such endpoint.
+case {System.get_env("OAUTH_INTROSPECTION_CLIENT_ID", ""),
+      System.get_env("OAUTH_INTROSPECTION_CLIENT_SECRET", "")} do
+  {"", ""} ->
+    :ok
+
+  {id, secret} when id != "" and byte_size(secret) >= 32 ->
+    unless Enum.all?([id, secret], &Regex.match?(~r/\A[A-Za-z0-9._~-]+\z/, &1)) do
+      raise "OAUTH_INTROSPECTION_CLIENT_ID and _SECRET may hold only A-Z a-z 0-9 . _ ~ -"
+    end
+
+    config :sukhi_fedi, :introspection_client, {id, secret}
+
+  _ ->
+    raise "OAUTH_INTROSPECTION_CLIENT_ID and OAUTH_INTROSPECTION_CLIENT_SECRET " <>
+            "(32 characters or more) must be set together"
+end
+
 config :sukhi_fedi,
        :unauthenticated_redirect,
        SukhiShared.InstanceConfig.unauthenticated_redirect(instance_config)
@@ -81,6 +100,20 @@ config :sukhi_fedi,
 config :sukhi_fedi,
        :invite_required,
        System.get_env("INVITE_REQUIRED", "true") != "false"
+
+# Whether new applications to join (docs/JOIN.md) are taken.
+#   JOIN_APPLICATIONS=open   (default)
+#   JOIN_APPLICATIONS=closed — no new application. Someone who already applied
+#     keeps the rest of the path (the receipt, the edit link, the entry link),
+#     and signing up with an invite code is not touched.
+# Anything else stops the boot: a misspelled "closed" must not leave it open.
+config :sukhi_fedi,
+       :join_open,
+       (case System.get_env("JOIN_APPLICATIONS", "open") |> String.trim() |> String.downcase() do
+          v when v in ["", "open"] -> true
+          "closed" -> false
+          v -> raise "JOIN_APPLICATIONS must be open or closed, got: #{inspect(v)}"
+        end)
 
 # Who the server shows as the person to reach (Mastodon's "contact account"
 # in /api/v1,v2/instance). Unset → the oldest local admin, so a server

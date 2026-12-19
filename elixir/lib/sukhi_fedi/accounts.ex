@@ -530,6 +530,7 @@ defmodule SukhiFedi.Accounts do
   Supported filters (all optional):
     * `:suspended` (bool) — only suspended / only non-suspended
     * `:is_admin`  (bool) — only admins / only non-admins
+    * `:local`     (bool) — `true` leaves out mirrored remote accounts
     * `:username`  (string) — case-insensitive prefix match
 
   Pagination: `%{offset: non_neg_integer, limit: pos_integer}`.
@@ -569,6 +570,9 @@ defmodule SukhiFedi.Accounts do
 
       {:is_admin, false}, q ->
         from(a in q, where: a.is_admin == false)
+
+      {:local, true}, q ->
+        local_accounts(q)
 
       {:username, <<_, _::binary>> = prefix}, q ->
         like = String.downcase(prefix) <> "%"

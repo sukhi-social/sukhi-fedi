@@ -34,6 +34,7 @@ defmodule SukhiFedi.AP.Instructions.Route do
           | :materialize_boost
           | :pin
           | :delete
+          | :actor_delete
           | :mirror_update
           | :actor_update
           | :move
@@ -51,13 +52,16 @@ defmodule SukhiFedi.AP.Instructions.Route do
     "Announce" => [:notify_boost, :materialize_boost],
     "Like" => [:reaction],
     "EmojiReact" => [:reaction],
-    # The relay table is keyed by actor and some relays echo only the
-    # Follow's id, so every answer is offered to it (`Follows`). FEP-044f:
+    # Every answer is offered to the relay table; it settles a row only
+    # for an answer to the Follow we sent that relay (`Relays.settle/3`,
+    # which also reads a relay that echoes only the Follow's id). FEP-044f:
     # the quoted author answers our outbound QuoteRequest the same way.
     "Accept" => [:relay_reply, :follow_accept, :join_reply, :quote_accept],
     "Reject" => [:relay_reply, :join_reply, :quote_reject],
     "Update" => [:mirror_update, :actor_update],
-    "Delete" => [:delete],
+    # A note's Delete removes the mirror; an actor's own Delete (object = actor) closes its
+    # account here once its server confirms it is gone (`ActorDelete`).
+    "Delete" => [:delete, :actor_delete],
     "Add" => [:pin],
     "Remove" => [:pin],
     "Move" => [:move],

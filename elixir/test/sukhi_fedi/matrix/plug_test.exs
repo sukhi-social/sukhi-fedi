@@ -168,7 +168,7 @@ defmodule SukhiFedi.Matrix.PlugTest do
     meta = json!(conn)
     assert meta["issuer"] == "https://sukhi.social/"
     assert meta["registration_endpoint"] ==
-             "https://sukhi.social/_matrix/client/unstable/social.sukhi/oauth/register"
+             "https://sukhi.social/oauth/register"
   end
 
   test "the old login says there is no flow to use" do
@@ -177,6 +177,7 @@ defmodule SukhiFedi.Matrix.PlugTest do
 
   test "registration takes POST only, and refuses bad metadata with 400" do
     assert Matrix.Plug.call(conn(:get, "/_matrix/client/unstable/social.sukhi/oauth/register"), []).status == 405
+    assert Matrix.Plug.call(conn(:get, "/oauth/register"), []).status == 405
 
     conn =
       conn(:post, "/_matrix/client/unstable/social.sukhi/oauth/register", "")

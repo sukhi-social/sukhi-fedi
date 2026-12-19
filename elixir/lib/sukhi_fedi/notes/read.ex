@@ -11,10 +11,14 @@ defmodule SukhiFedi.Notes.Read do
   import Ecto.Query
 
   alias SukhiFedi.Accounts
+  alias SukhiFedi.Federation.NoteRefill
   alias SukhiFedi.Notes.{Ids, Parts}
   alias SukhiFedi.Repo
   alias SukhiFedi.Schema.Account
   alias SukhiFedi.Views.{ConversationParticipant, Follow, Note, Poll}
+
+  # How long opening a shell waits for its origin; the API's call to the gateway gives up at 5 s.
+  @refill_wait_ms 2_500
 
   @doc """
   Load a single note by id with the assocs Mastodon Status JSON
@@ -40,7 +44,11 @@ defmodule SukhiFedi.Notes.Read do
 
           note ->
             if visible_to?(note, viewer_id) do
-              {:ok, note |> Parts.load([:account, :media, :poll, :reactions]) |> with_refs(viewer_id)}
+              {:ok,
+               note
+               |> NoteRefill.refill_within(@refill_wait_ms)
+               |> Parts.load([:account, :media, :poll, :reactions])
+               |> with_refs(viewer_id)}
             else
               {:error, :not_found}
             end
@@ -60,20 +68,34 @@ defmodule SukhiFedi.Notes.Read do
   The single source of truth for per-note visibility, reused by the
   single-status read, thread context, poll reads/votes and the
   favourite/boost/bookmark interactions.
+
+  The decision is the table in `SukhiFedi.Visibility.shown_to?/2`; this
+  only finds the viewer's `relation/2` to the note.
   """
   @spec visible_to?(Note.t(), String.t() | nil) :: boolean()
-  def visible_to?(%Note{visibility: v} = note, viewer_id) do
-    cond do
-      v in SukhiFedi.Visibility.public_only() -> true
-      not is_uuid(viewer_id) -> false
-      note.account_id == viewer_id -> true
-      v == "followers" -> local_follower?(viewer_id, note.account_id)
-      v == "direct" -> dm_participant?(note, viewer_id)
-      true -> false
-    end
-  end
+  def visible_to?(%Note{visibility: v} = note, viewer_id),
+    do: SukhiFedi.Visibility.shown_to?(v, relation(note, viewer_id))
 
   def visible_to?(_note, _viewer_id), do: false
+
+  @doc """
+  How `viewer_id` stands to `note` (`t:SukhiFedi.Visibility.relation/0`).
+
+  It asks the DB only what the note's visibility needs: a public note never
+  looks up a follow, a followers-only note never looks up a conversation.
+  So `:other` means "none that this note's visibility cares about", not
+  "follows nobody".
+  """
+  @spec relation(Note.t(), String.t() | nil) :: SukhiFedi.Visibility.relation()
+  def relation(%Note{visibility: v} = note, viewer_id) do
+    cond do
+      not is_uuid(viewer_id) -> :anonymous
+      note.account_id == viewer_id -> :author
+      v == "followers" and local_follower?(viewer_id, note.account_id) -> :follower
+      v == "direct" and dm_participant?(note, viewer_id) -> :recipient
+      true -> :other
+    end
+  end
 
   @doc """
   Restrict a `Note` query to the statuses `viewer_id` may see on an

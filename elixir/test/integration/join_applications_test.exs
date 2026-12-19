@@ -137,6 +137,29 @@ defmodule SukhiFedi.Integration.JoinApplicationsTest do
     end
   end
 
+  describe "JOIN_APPLICATIONS=closed" do
+    setup do
+      Application.put_env(:sukhi_fedi, :join_open, false)
+      on_exit(fn -> Application.delete_env(:sukhi_fedi, :join_open) end)
+    end
+
+    test "a new application is refused, nothing saved, nothing mailed", %{email: email} do
+      assert {:error, :closed} = JoinApplications.submit(attrs(email))
+      assert Mailer.Capture.last_to(email) == nil
+      refute SukhiFedi.AccountRepo.get_by(JoinApplication, email: email)
+      assert %{open: false} = JoinApplications.info()
+    end
+
+    test "someone who already applied keeps the rest of the path", %{email: email} do
+      Application.delete_env(:sukhi_fedi, :join_open)
+      {:ok, %{claim: claim}} = JoinApplications.submit(attrs(email))
+      Application.put_env(:sukhi_fedi, :join_open, false)
+
+      assert {:ok, _} = JoinApplications.received(claim)
+      assert Mailer.Capture.last_to(email)
+    end
+  end
+
   describe "received/1" do
     test "mails the edit link once, and only after yes", %{email: email} do
       {:ok, %{claim: claim, application: app}} = JoinApplications.submit(attrs(email))
@@ -262,7 +285,14 @@ defmodule SukhiFedi.Integration.JoinApplicationsTest do
   describe "info/1" do
     test "names who looks and the day" do
       info = JoinApplications.info(DateTime.new!(~D[2026-11-02], ~T[03:00:00]))
-      assert info == %{greeter: "くろ", check_on: ~D[2026-11-05], weekday: 4, days_after: 3}
+
+      assert info == %{
+               open: true,
+               greeter: "くろ",
+               check_on: ~D[2026-11-05],
+               weekday: 4,
+               days_after: 3
+             }
     end
   end
 

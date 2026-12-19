@@ -23,6 +23,9 @@ top — those win.
 | `GOV_URL` | no | `https://gov.<DOMAIN>` | Where the admin screens (web-gov) live. Read by the gateway (`/admin` points each page at the same gov screen) and by web-next (設定 → 管理 links here; web-next derives its default from `PUBLIC_ORIGIN`'s host). Set it only when gov is not on the `gov.` subdomain. See [`JOIN.md`](JOIN.md#web-gov). |
 | `GITOPS_STATUS_PATH` | no | `/run/sukhi-gitops/status.json` | `sukhi-gitops-sync` が書く状態ファイル。読むだけ。無ければ何も出さない。新しい版が来ている・確かめる仕組みがうまくいっていないときは、gov の「きょうのこと」に一行出す(`/api/admin/today` の `update`)。 |
 
+| `OAUTH_INTROSPECTION_CLIENT_ID` | no | — | Gateway. With the secret below, `POST /oauth/introspect` (RFC 7662) answers this one client about access tokens, and `/.well-known/oauth-authorization-server` names it. For a server that takes sukhi's tokens without sharing its database (sukhi-matrix). Both unset → no such endpoint. It is served with the rest of `/oauth`, by the `mastodon_api` addon. |
+| `OAUTH_INTROSPECTION_CLIENT_SECRET` | with the ID | — | Gateway. At least 32 characters (`openssl rand -hex 32`). ID and secret may hold only `A-Z a-z 0-9 . _ ~ -`; only one of the two set, or a shorter secret, refuses to boot. |
+
 ## Distributed Erlang (gateway ↔ api)
 
 | Var | Required | Default | Notes |
@@ -115,6 +118,7 @@ path takes its credentials, region and bucket from the same config.
 |---|---|---|
 | `INVITE_REQUIRED` | `true` | `false` lets anyone register. A mailbox is still verified either way. |
 | `INSTANCE_CONTACT` | oldest local admin | A local username (with or without `@`) shown as the server's contact person: `contact_account` in `/api/v1/instance` and `contact.account` in `/api/v2/instance`, the way Mastodon's "contact username" works. Unset, or naming nobody here → the oldest local admin; no admin → `null`. |
+| `JOIN_APPLICATIONS` | `open` | `closed` stops new applications to join; a value other than `open` / `closed` stops the boot (`POST /api/v1/join` answers 403 `join_closed`; `GET /api/v1/join/info` says `open: false`; web-next shows a closed notice at `/join` and sends "get started" to the invite-code sign-up). Someone who already applied keeps the receipt, edit link and entry link, and sign-up with an invite code is untouched. See [`JOIN.md`](JOIN.md). |
 | `JOIN_GREETER` | — | The name shown on the "ask to join" form as the person who looks at applications (`くろ`). Unset → a plain "the person who looks after this place" in each language. See [`JOIN.md`](JOIN.md). |
 | `JOIN_CHECK_DAYS` | every day | Comma list of `mon,tue,wed,thu,fri,sat,sun`: the days it is fine to look at applications. The form and the receipt mail say "Thursday (in 3 days)" from this. |
 | `JOIN_UTC_OFFSET_HOURS` | `9` | Where the day line falls for `JOIN_CHECK_DAYS`. |

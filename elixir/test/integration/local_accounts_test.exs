@@ -112,6 +112,119 @@ defmodule SukhiFedi.Integration.LocalAccountsTest do
     end
   end
 
+  describe "issue_bot_matrix_token/3" do
+    setup do
+      prev = Application.get_env(:sukhi_fedi, :matrix_configured)
+      Application.put_env(:sukhi_fedi, :matrix_configured, true)
+
+      on_exit(fn ->
+        if is_nil(prev),
+          do: Application.delete_env(:sukhi_fedi, :matrix_configured),
+          else: Application.put_env(:sukhi_fedi, :matrix_configured, prev)
+      end)
+
+      {:ok, admin} =
+        LocalAccounts.create_admin(
+          "adm_#{System.unique_integer([:positive])}",
+          "long-enough-pass"
+        )
+
+      name = "bot_#{System.unique_integer([:positive])}"
+      {:ok, %{account: bot, token: mastodon}} =
+        LocalAccounts.create_bot(admin.id, %{"username" => name})
+      %{admin: admin, bot: bot, mastodon: mastodon}
+    end
+
+    test "端末を一つ名乗った Matrix の鍵が出て、Matrix の入口の形をしている", %{admin: admin, bot: bot} do
+      assert {:ok, %{token: token, device_id: "LOKAWORLD01", user_id: user_id}} =
+               LocalAccounts.issue_bot_matrix_token(admin.id, bot.id, %{"device_id" => "LOKAWORLD01"})
+
+      assert user_id == SukhiFedi.Matrix.user_id(bot.username)
+
+      assert {:ok, %{account: %{id: id}, scopes: scopes}} = SukhiFedi.OAuth.verify_bearer(token)
+      assert id == bot.id
+      assert "urn:matrix:client:api:*" in scopes
+      assert "urn:matrix:client:device:LOKAWORLD01" in scopes
+      refute "write" in scopes
+
+      # 端末の一覧に、そのまま一つの端末として見える
+      assert [%{app_name: app_name}] =
+               SukhiFedi.OAuth.scoped_sessions(bot.id, "urn:matrix:client:device:")
+
+      assert app_name == "bot-matrix:" <> bot.username
+
+      assert SukhiFedi.AccountRepo.exists?(
+               from(a in SukhiFedi.Schema.AdminAudit,
+                 where:
+                   a.action == "bot_matrix_token_issued" and a.admin_account_id == ^admin.id and
+                     a.target_account_id == ^bot.id
+               )
+             )
+    end
+
+    test "同じ端末でもう一度頼むと、その端末の古い鍵だけ閉じる", %{admin: admin, bot: bot, mastodon: mastodon} do
+      {:ok, %{token: old}} =
+        LocalAccounts.issue_bot_matrix_token(admin.id, bot.id, %{"device_id" => "LOKAWORLD01"})
+
+      {:ok, %{token: other}} =
+        LocalAccounts.issue_bot_matrix_token(admin.id, bot.id, %{"device_id" => "LOKAWORLD02"})
+
+      {:ok, %{token: new}} =
+        LocalAccounts.issue_bot_matrix_token(admin.id, bot.id, %{"device_id" => "LOKAWORLD01"})
+
+      assert {:error, :revoked} = SukhiFedi.OAuth.verify_bearer(old)
+      assert {:ok, _} = SukhiFedi.OAuth.verify_bearer(new)
+      assert {:ok, _} = SukhiFedi.OAuth.verify_bearer(other)
+      assert {:ok, _} = SukhiFedi.OAuth.verify_bearer(mastodon)
+    end
+
+    test "同じ垢へ同時に頼んでも、Matrix のアプリは一つで、端末の生きた鍵も一つ", %{admin: admin, bot: bot} do
+      tokens =
+        1..4
+        |> Enum.map(fn _ ->
+          Task.async(fn ->
+            LocalAccounts.issue_bot_matrix_token(admin.id, bot.id, %{"device_id" => "LOKAWORLD01"})
+          end)
+        end)
+        |> Task.await_many(30_000)
+        |> Enum.map(fn {:ok, %{token: token}} -> token end)
+
+      assert 1 == Enum.count(tokens, &match?({:ok, _}, SukhiFedi.OAuth.verify_bearer(&1)))
+
+      name = "bot-matrix:" <> bot.username
+
+      assert [_] =
+               SukhiFedi.AccountRepo.all(
+                 from(a in SukhiFedi.Schema.OauthApp, where: a.name == ^name)
+               )
+    end
+
+    test "端末を省くと sukhi が名前を決める", %{admin: admin, bot: bot} do
+      assert {:ok, %{device_id: device_id}} = LocalAccounts.issue_bot_matrix_token(admin.id, bot.id, %{})
+      assert Regex.match?(~r/\A[A-Za-z0-9\-._~]{10,}\z/, device_id)
+    end
+
+    test "Matrix の鍵が増えても、手だけの垢の鍵は取り替えられ、取り替えは全部閉じる",
+         %{admin: admin, bot: bot} do
+      {:ok, %{token: matrix}} = LocalAccounts.issue_bot_matrix_token(admin.id, bot.id, %{})
+      assert {:ok, %{token: _}} = LocalAccounts.rotate_bot_token(admin.id, bot.id)
+      assert {:error, :revoked} = SukhiFedi.OAuth.verify_bearer(matrix)
+    end
+
+    test "悪い端末名・人の垢・matrix が切れているときは断る", %{admin: admin, bot: bot} do
+      assert {:error, {:validation, %{device_id: _}}} =
+               LocalAccounts.issue_bot_matrix_token(admin.id, bot.id, %{"device_id" => "short"})
+
+      assert {:error, {:validation, %{device_id: _}}} =
+               LocalAccounts.issue_bot_matrix_token(admin.id, bot.id, %{"device_id" => "a b c d e f g h"})
+
+      assert {:error, :not_found} = LocalAccounts.issue_bot_matrix_token(admin.id, admin.id, %{})
+
+      Application.put_env(:sukhi_fedi, :matrix_configured, false)
+      assert {:error, :matrix_disabled} = LocalAccounts.issue_bot_matrix_token(admin.id, bot.id, %{})
+    end
+  end
+
   describe "create/1 (signup)" do
     setup do
       SukhiFedi.Mailer.Capture.clear()

@@ -48,7 +48,7 @@ defmodule SukhiFedi.Matrix.ClientTest do
     assert {200, meta} = Client.auth_metadata()
     assert meta["issuer"] == "https://sukhi.social/"
     assert meta["authorization_endpoint"] == "https://sukhi.social/oauth/authorize"
-    assert meta["registration_endpoint"] == "https://sukhi.social" <> Client.registration_path()
+    assert meta["registration_endpoint"] == "https://sukhi.social/oauth/register"
     assert meta["code_challenge_methods_supported"] == ["S256"]
     assert "fragment" in meta["response_modes_supported"]
   end

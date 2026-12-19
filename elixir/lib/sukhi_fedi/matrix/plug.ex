@@ -101,19 +101,24 @@ defmodule SukhiFedi.Matrix.Plug do
   defp route([".well-known", "matrix", "client"]), do: get(&well_known_client/2)
 
   defp route(["_matrix", "client" | rest]), do: client(rest)
+  # Where `SukhiFedi.OAuth.Metadata` says clients register. Outside `/_matrix`,
+  # so it stays with sukhi's OAuth wherever the Matrix APIs are served from.
+  defp route(["oauth", "register"]), do: registration()
   defp route(["_matrix", "media", "v3", "upload"]), do: {:user, %{"POST" => &Media.upload/2}}
   defp route(_), do: nil
 
   defp client(["versions"]), do: get(fn _, _ -> Client.versions() end)
   defp client(["v1", "auth_metadata"]), do: get(fn _, _ -> Client.auth_metadata() end)
 
-  defp client(["unstable", "social.sukhi", "oauth", "register"]),
-    do: {:public, %{"POST" => fn conn, _ -> register(conn) end}}
+  # The path `auth_metadata` gave before; clients that kept it still use it.
+  defp client(["unstable", "social.sukhi", "oauth", "register"]), do: registration()
 
   defp client(["v3", "login"]), do: get(fn _, _ -> Client.login_flows() end)
   defp client(["v3" | rest]), do: user(rest)
   defp client(["v1", "media" | rest]), do: media(rest)
   defp client(_), do: nil
+
+  defp registration, do: {:public, %{"POST" => fn conn, _ -> register(conn) end}}
 
   defp user(["account", "whoami"]), do: {:user, %{"GET" => fn _, who -> Client.whoami(who) end}}
   defp user(["capabilities"]), do: {:user, %{"GET" => fn _, who -> Client.capabilities(who) end}}

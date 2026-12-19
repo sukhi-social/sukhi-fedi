@@ -15,6 +15,8 @@ defmodule SukhiFedi.AP.MediaIngest do
 
   import SukhiShared.Uuid, only: [is_uuid: 1]
 
+  require Logger
+
   alias SukhiFedi.Addons.Media
   alias SukhiFedi.Repo
   alias SukhiFedi.Views.Note
@@ -33,20 +35,7 @@ defmodule SukhiFedi.AP.MediaIngest do
   def attach(note_id, account_id, attachments)
       when is_list(attachments) and is_uuid(note_id) and is_uuid(account_id) do
     if attachments != [] and not has_media?(note_id) do
-      media_ids =
-        attachments
-        # Cap per-note attachments — a federated note could otherwise carry
-        # a huge `attachment` array, one DB insert each.
-        |> Enum.take(@max_attachments)
-        |> Enum.flat_map(fn att ->
-          with %{} = attrs <- attrs(att, account_id),
-               {:ok, %{id: id}} <- Media.create_media(attrs) do
-            [id]
-          else
-            _ -> []
-          end
-        end)
-
+      media_ids = create(account_id, attachments)
       if media_ids != [], do: Media.attach_to_note(note_id, media_ids)
     end
 
@@ -54,6 +43,48 @@ defmodule SukhiFedi.AP.MediaIngest do
   end
 
   def attach(_note_id, _account_id, _), do: :ok
+
+  @doc """
+  The `Media` rows for an AP `attachment`, made but named by no note yet: the ids, for a caller
+  that puts them on the note in its own write (`Media.mark_attached/1` after). Same parsing and
+  cap as `attach/3`; a malformed item is skipped.
+  """
+  @spec create(String.t(), term()) :: [String.t()]
+  def create(account_id, %{} = one), do: create(account_id, [one])
+
+  def create(account_id, attachments) when is_list(attachments) and is_uuid(account_id) do
+    attachments
+    # Cap per-note attachments — a federated note could otherwise carry
+    # a huge `attachment` array, one DB insert each.
+    |> Enum.take(@max_attachments)
+    |> Enum.flat_map(fn att ->
+      with %{} = attrs <- attrs(att, account_id),
+           {:ok, %{id: id}} <- Media.create_media(attrs) do
+        [id]
+      else
+        _ -> []
+      end
+    end)
+  end
+
+  def create(_account_id, _), do: []
+
+  @doc """
+  `Media.mark_attached/1` for media a note already names, after the write that named them. The
+  note is written by then, so a failure here is logged and not passed on: the media stay usable,
+  only `update_media/3` is not refused for them yet.
+  """
+  @spec stamp_attached([String.t()]) :: :ok
+  def stamp_attached([]), do: :ok
+
+  def stamp_attached(media_ids) do
+    Media.mark_attached(media_ids)
+    :ok
+  rescue
+    e ->
+      Logger.warning("stamping media attached: #{Exception.message(e)}")
+      :ok
+  end
 
   @doc "True when the note already names at least one media."
   @spec has_media?(String.t()) :: boolean()

@@ -119,6 +119,8 @@ defmodule SukhiFedi.Metrics do
       beam_total: snap.beam.total,
       beam_processes: snap.beam.processes,
       beam_binary: snap.beam.binary,
+      process_rss: snap.process && snap.process.rss,
+      process_hwm: snap.process && snap.process.hwm,
       disk_total: primary_disk && primary_disk.total,
       disk_used_percent: primary_disk && primary_disk.used_percent * 1.0
     }
@@ -126,7 +128,8 @@ defmodule SukhiFedi.Metrics do
 
   @fields ~w(sampled_at cpu_percent load1 load5 load15 mem_total mem_used
              mem_available swap_total swap_free beam_total beam_processes
-             beam_binary disk_total disk_used_percent outbox_dlq_depth)a
+             beam_binary process_rss process_hwm disk_total disk_used_percent
+             outbox_dlq_depth)a
 
   defp to_map(%MetricSample{} = s), do: Map.take(s, @fields)
 end

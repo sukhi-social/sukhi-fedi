@@ -18,7 +18,7 @@ import { inTurn, MAX_ACCOUNTS, saveSession, seatNew, settle, type Session } from
 import type { TokenSet } from "../types.ts";
 import { layout } from "../views/layout.ts";
 import { entranceBar, legalFooter } from "../views/parts.ts";
-import { submitJoin } from "./join.ts";
+import { joinOpen, submitJoin } from "./join.ts";
 import { timeline } from "./read.ts";
 import { json, readJson } from "./shared.ts";
 import { isLocale, legalLang, type TranslationKey } from "../i18n.ts";
@@ -227,7 +227,7 @@ async function loginPage(ctx: Ctx, v: LoginView = {}, status = 200): Promise<Rep
   const action = mode ? `/login?${mode}=true` : "/login";
   const joinFirst = mode === "welcome" && step === "first";
   // 招待コードのいる郵便局では、はじめての人には申し込み(/join)を先に。コードのある人は、その下から。
-  const askFirst = step === "first" && mode !== "add" && (await inviteRequired(ctx));
+  const askFirst = step === "first" && mode !== "add" && (await askToJoin(ctx));
   const withInvite = askFirst ? html`<p class="prose-small"><a href="/signup">${t("login.withInvite")}</a></p>` : "";
   const body = html`<div class="measure stack">
     <section class="hero">
@@ -569,6 +569,12 @@ const SIGNUP_FIELDS: Record<string, TranslationKey> = {
 
 // 招待コードが要るサーバかどうかは、サーバが決める。訊けなかったら「要る」に倒す
 // (欄が余分に出るより、隠れた必須欄のほうが困る)。
+// 招待コードのいるサーバで、コードのない人に申し込み(/join)を先に勧めるか。
+// 申し込みを止めているとき(JOIN_APPLICATIONS=closed)は勧めない ── はじめるは /signup へ。
+async function askToJoin(ctx: Ctx): Promise<boolean> {
+  return (await inviteRequired(ctx)) && (await joinOpen(ctx));
+}
+
 async function inviteRequired(ctx: Ctx): Promise<boolean> {
   // 迎えのメールの入場リンクから来た人は、招待コードのかわりに鍵がある。
   if (ctx.session?.entry) return false;
@@ -594,7 +600,12 @@ type SignupView = {
   needInvite?: boolean;
 };
 
-function signupPage(ctx: Ctx, v: SignupView = {}, status = 200): Reply {
+// 加入の頁。申し込み(/join)への道は、申し込みを止めているときは出さない。
+async function signupPage(ctx: Ctx, v: SignupView = {}, status = 200): Promise<Reply> {
+  return renderSignup(ctx, v, status, await joinOpen(ctx));
+}
+
+function renderSignup(ctx: Ctx, v: SignupView, status: number, canJoin: boolean): Reply {
   const t = ctx.t;
   const lang = legalLang(ctx.locale) ? `&lang=${legalLang(ctx.locale)}` : "";
   const termsAnchor = html`<a
@@ -722,7 +733,7 @@ function signupPage(ctx: Ctx, v: SignupView = {}, status = 200): Reply {
                         autocomplete="off"
                         required
                     /></label>
-                    <p class="help"><a href="/join">${t("join.fromSignup")}</a></p>`
+                    ${canJoin ? html`<p class="help"><a href="/join">${t("join.fromSignup")}</a></p>` : ""}`
                   : ""
               }
               <label class="agree">
@@ -1094,7 +1105,7 @@ route("GET", "/", async (ctx) => {
       ><h3>${title}</h3>
       <p>${desc}</p></a
     >`;
-  const askFirst = await inviteRequired(ctx);
+  const askFirst = await askToJoin(ctx);
   const body = html`${entranceBar(ctx)}
     <div class="measure">
       <section class="hero">

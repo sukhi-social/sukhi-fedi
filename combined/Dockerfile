@@ -16,7 +16,7 @@
 # The Alpine the runtime stands on. It has to be the one `elixir:1.20-alpine`
 # (the build) is on, because the release carries that image's ERTS and NIFs
 # built against its libraries. `alpine-match` stops the build when they part.
-ARG ALPINE_VERSION=3.24
+ARG ALPINE_VERSION=3.25
 
 # ── libhosi ───────────────────────────────────────────────────────────────
 # `hosi` (the store, through ecto_hosi) compiles a NIF against libhosi, and

@@ -232,7 +232,7 @@ test('利用者: hash から。絞りとユーザー名は、問い合わせに'
   await accounts.list('suspended', ' ali ce ');
   expect(f.mock.calls[0][0]).toBe('/api/admin/accounts?per_page=100&suspended=true&username=ali%20ce');
   await accounts.list();
-  expect(f.mock.calls[1][0]).toBe('/api/admin/accounts?per_page=100');
+  expect(f.mock.calls[1][0]).toBe('/api/admin/accounts?per_page=100&local=true');
   await accounts.unsuspend('a1');
   expect(f.mock.calls[2][0]).toBe('/api/admin/accounts/a1/unsuspend');
   await accounts.promote('a1');

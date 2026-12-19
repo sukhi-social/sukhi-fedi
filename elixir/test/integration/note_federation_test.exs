@@ -18,7 +18,7 @@ defmodule SukhiFedi.Integration.NoteFederationTest do
   alias SukhiFedi.{Config, Conversations, Notes}
   alias SukhiFedi.AP.Instructions
   alias SukhiFedi.Schema.Account
-  alias SukhiFedi.Views.{Note, Reaction}
+  alias SukhiFedi.Views.{Bookmark, Boost, Note, Reaction}
   alias SukhiFedi.Views.{ConversationParticipant, Notification}
 
   describe "stage-0 smoke" do
@@ -806,6 +806,69 @@ defmodule SukhiFedi.Integration.NoteFederationTest do
                )
 
       refute Repo.get_by(Note, ap_id: victim_note)
+    end
+  end
+
+  describe "what an inbound Delete of a note leaves behind" do
+    # The store does the clean-up: every view that refers to a note says so
+    # (`hosi_ref` / the vocabulary's `ap/object`), and a delete of the note
+    # follows them in the same write. This pins that for the inbound path,
+    # which deletes by `ap_id` with `delete_all`.
+    test "likes, boosts, bookmarks and notifications on the note go with it" do
+      author = create_remote_account!("f13_author", "far.example")
+      reader = create_account!("f13_reader")
+      note_uri = "https://far.example/notes/f13"
+
+      :ok =
+        Instructions.execute(
+          %{
+            "action" => "save",
+            "object" => %{
+              "type" => "Create",
+              "actor" => author.actor_uri,
+              "object" => %{
+                "type" => "Note",
+                "id" => note_uri,
+                "attributedTo" => author.actor_uri,
+                "content" => "soon gone",
+                "to" => ["https://www.w3.org/ns/activitystreams#Public"]
+              }
+            }
+          },
+          "far.example"
+        )
+
+      note = Repo.get_by!(Note, ap_id: note_uri)
+      ids = %{account_id: reader.id, note_id: note.id}
+
+      Repo.insert!(Reaction.changeset(%Reaction{}, Map.put(ids, :emoji, "👍")))
+      Repo.insert!(Boost.changeset(%Boost{}, ids))
+      Repo.insert!(Bookmark.changeset(%Bookmark{}, ids))
+
+      Repo.insert!(
+        Notification.changeset(%Notification{}, %{
+          account_id: reader.id,
+          from_account_id: author.id,
+          note_id: note.id,
+          kind: "status"
+        })
+      )
+
+      :ok =
+        Instructions.execute(
+          %{
+            "action" => "save",
+            "object" => %{"type" => "Delete", "actor" => author.actor_uri, "object" => note_uri}
+          },
+          "far.example"
+        )
+
+      refute Repo.get_by(Note, ap_id: note_uri)
+
+      for view <- [Reaction, Boost, Bookmark, Notification] do
+        assert Repo.all(from(r in view, where: r.note_id == ^note.id)) == [],
+               "#{inspect(view)} rows on the deleted note must go with it"
+      end
     end
   end
 

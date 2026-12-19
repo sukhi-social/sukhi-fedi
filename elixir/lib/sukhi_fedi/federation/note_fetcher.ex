@@ -21,7 +21,7 @@ defmodule SukhiFedi.Federation.NoteFetcher do
   alias SukhiFedi.{Polls, Repo}
   alias SukhiFedi.Schema.Account
   alias SukhiFedi.Views.Note
-  alias SukhiFedi.Federation.{ActorFetcher, FedifyClient, RemoteAccounts}
+  alias SukhiFedi.Federation.{ActorFetcher, FedifyClient, NoteRefill, RemoteAccounts}
 
   @doc """
   The note at `uri`, from the mirror or fetched from its origin.
@@ -39,7 +39,14 @@ defmodule SukhiFedi.Federation.NoteFetcher do
 
     case Repo.get_by(Note, ap_id: uri) do
       %Note{} = n ->
-        admit({:ok, n}, allowed)
+        with {:ok, n} <- admit({:ok, n}, allowed) do
+          # Someone points at a shell again (a boost, a reply, a quote): fill it for later. Only
+          # a note this caller may take, and only for a caller that takes any visibility: a
+          # refill writes what the origin serves now, which a restricted caller (a relay) did not
+          # ask for. A refused one is left as it is.
+          if allowed == nil, do: NoteRefill.refill_later([n])
+          {:ok, n}
+        end
 
       nil ->
         with {:ok, note_json} <- fetch_object(uri),

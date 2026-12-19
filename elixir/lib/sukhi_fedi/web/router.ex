@@ -4,7 +4,10 @@ defmodule SukhiFedi.Web.Router do
   use Plug.ErrorHandler
 
   @doc false
-  def uncounted?(conn), do: SukhiFedi.Web.AdmissionQueue.ticket_due?(conn)
+  def uncounted?(conn),
+    do:
+      SukhiFedi.Web.AdmissionQueue.ticket_due?(conn) or
+        SukhiFedi.OAuth.Introspection.request?(conn)
 
   alias SukhiFedi.Web.InboxController
   alias SukhiFedi.Web.WebfingerController
@@ -690,6 +693,20 @@ defmodule SukhiFedi.Web.Router do
   # handles them. The pages — sign in, pick an account, consent — are the
   # web front's; the api only decides which of them to show
   # (`/api/v1/sukhi/oauth/authorize`).
+  # Matrix client registration is the gateway's own (the :matrix addon).
+  match "/oauth/register" do
+    matrix(conn)
+  end
+
+  # What our authorization server says about itself (RFC 8414).
+  get "/.well-known/oauth-authorization-server" do
+    matrix? = SukhiFedi.Addon.Registry.enabled?(:matrix)
+
+    conn
+    |> put_resp_content_type("application/json")
+    |> send_resp(200, JSON.encode!(SukhiFedi.OAuth.Metadata.document(matrix?)))
+  end
+
   match "/oauth/*_" do
     SukhiFedi.Web.PluginPlug.call(conn, SukhiFedi.Web.PluginPlug.init([]))
   end

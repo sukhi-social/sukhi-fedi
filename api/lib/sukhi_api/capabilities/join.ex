@@ -5,8 +5,10 @@ defmodule SukhiApi.Capabilities.Join do
   changeset's, the per-address mail limit is `JoinApplications`', and the
   per-peer limit is the gateway route's.
 
-    * `GET  /api/v1/join/info`      — who looks at applications, and which day
+    * `GET  /api/v1/join/info`      — who looks at applications, which day, and
+      whether new ones are taken (`open`)
     * `POST /api/v1/join`           — write one; the receipt mail goes out
+      (403 `join_closed` when `JOIN_APPLICATIONS=closed`)
     * `POST /api/v1/join/received`  — `{claim}`: "I got the mail"; the edit link goes out
     * `POST /api/v1/join/email`     — `{claim, email}`: fix the address, before any "yes"
     * `POST /api/v1/join/lookup`    — `{key}`: the words behind an edit link
@@ -122,6 +124,7 @@ defmodule SukhiApi.Capabilities.Join do
   # ── helpers ──────────────────────────────────────────────────────────────
 
   # Every domain "no" in one place, with the status the page keys on.
+  defp failure(:closed), do: ok(403, %{error: "join_closed"})
   defp failure(:not_found), do: ok(404, %{error: "join_not_found"})
   defp failure(:confirmed), do: ok(409, %{error: "join_confirmed"})
   defp failure(:rate_limited), do: ok(429, %{error: "rate_limited"})

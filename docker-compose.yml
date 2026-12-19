@@ -73,12 +73,17 @@ services:
       # Bundled legal set: sukhi or natadeco. No default — unset refuses to start
       # unless legal.dir is set. See docs/ENV.md.
       LEGAL_FLAVOR: ${LEGAL_FLAVOR:-}
+      # Token introspection for sukhi-matrix; both empty → off. See docs/ENV.md.
+      OAUTH_INTROSPECTION_CLIENT_ID: ${OAUTH_INTROSPECTION_CLIENT_ID:-}
+      OAUTH_INTROSPECTION_CLIENT_SECRET: ${OAUTH_INTROSPECTION_CLIENT_SECRET:-}
       # Addon selection. Comma list of ids, or "all". See docs/ADDONS.md.
       ENABLED_ADDONS: ${ENABLED_ADDONS:-all}
       DISABLE_ADDONS: ${DISABLE_ADDONS:-}
       # The server's own translator. Empty = none (people can still bring a
       # DeepL key). With `--profile translate`, set it to http://translate:5000.
       LIBRETRANSLATE_URL: ${LIBRETRANSLATE_URL:-}
+      # `closed` stops new applications to join. See docs/JOIN.md.
+      JOIN_APPLICATIONS: ${JOIN_APPLICATIONS:-open}
     labels:
       com.centurylinklabs.watchtower.enable: "true"
     depends_on:

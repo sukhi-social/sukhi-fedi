@@ -8,6 +8,8 @@ defmodule SukhiShared.UrlGuardTest do
 
   alias SukhiShared.UrlGuard
 
+  doctest SukhiShared.UrlGuard
+
   # delivery's config/test.exs turns the guard off so Bypass (http://localhost)
   # can serve its tests; here it must be the real thing.
   setup do
@@ -100,6 +102,44 @@ defmodule SukhiShared.UrlGuardTest do
     assert UrlGuard.safe?("https://[64:ff9b::808:808]/inbox")
     assert UrlGuard.safe?("https://[2002:808:808::]/inbox")
     assert UrlGuard.safe?("https://[2606:4700:4700::1111]/inbox")
+  end
+
+  describe "the address table" do
+    test "the rows of one family never overlap, so no row's place in the list matters" do
+      for family <- [:v4, :v6] do
+        rows = Enum.filter(UrlGuard.table(), &(&1.family == family))
+
+        for a <- rows, b <- rows, a.cidr < b.cidr do
+          refute a.lo <= b.hi and b.lo <= a.hi, "#{a.cidr} and #{b.cidr} overlap"
+        end
+      end
+    end
+
+    test "every row covers a whole, aligned prefix" do
+      for row <- UrlGuard.table() do
+        size = row.hi - row.lo + 1
+        assert Bitwise.band(size, size - 1) == 0, "#{row.cidr} is not a power of two"
+        assert rem(row.lo, size) == 0, "#{row.cidr} does not start on its boundary"
+      end
+    end
+
+    # The examples are shared: another implementation of the same rules
+    # (sara/fedi/ipguard.sara on #223) is held to the same file.
+    @fixture Path.join(__DIR__, "fixtures/url_guard_ips.json")
+    @external_resource @fixture
+    @examples @fixture |> File.read!() |> JSON.decode!() |> Map.fetch!("examples")
+
+    for %{"ip" => ip, "expect" => expect} <- @examples do
+      test "check_ip(#{ip}) is #{expect}" do
+        {:ok, addr} = unquote(ip) |> String.to_charlist() |> :inet.parse_address()
+
+        want = if unquote(expect) == "public", do: :public, else: {:refused, unquote(expect)}
+        assert UrlGuard.check_ip(addr) == want
+
+        # and the boolean the callers use says the same
+        assert UrlGuard.public_host?(unquote(ip)) == (want == :public)
+      end
+    end
   end
 
   describe "DNS rebinding: the name is resolved once, and the answer is the one that is used" do
