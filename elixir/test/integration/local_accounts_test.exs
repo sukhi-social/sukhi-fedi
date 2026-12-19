@@ -129,8 +129,7 @@ defmodule SukhiFedi.Integration.LocalAccountsTest do
           "long-enough-pass"
         )
 
-      # Matrix の ID にできる名前(`_` は使えない)
-      name = "botmx#{System.unique_integer([:positive])}"
+      name = "bot_#{System.unique_integer([:positive])}"
       {:ok, %{account: bot, token: mastodon}} =
         LocalAccounts.create_bot(admin.id, %{"username" => name})
       %{admin: admin, bot: bot, mastodon: mastodon}
