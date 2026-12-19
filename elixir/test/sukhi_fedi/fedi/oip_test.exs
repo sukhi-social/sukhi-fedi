@@ -70,7 +70,13 @@ defmodule SukhiFedi.Fedi.OipTest do
 
     test "resolves a standalone Multikey document" do
       document = FediGolden.oip()["announce_with_proof"]
-      fetch = fn _key_id, _opts -> {:ok, FediGolden.oip()["multikey"]} end
+      key_id = FediGolden.oip()["keyId"]
+
+      fetch = fn
+        ^key_id, _opts -> {:ok, FediGolden.oip()["multikey"]}
+        _owner, _opts -> {:ok, FediGolden.oip()["actor_document"]}
+      end
+
       assert :ok = Oip.verify_inbound(document, fetch)
     end
 
@@ -97,7 +103,12 @@ defmodule SukhiFedi.Fedi.OipTest do
         "publicKeyMultibase" => JWK.ed25519_multibase(public_key)
       }
 
-      fetch = fn _key_id, _opts -> {:ok, multikey} end
+      mallory = "https://evil.example/users/mallory"
+
+      fetch = fn
+        ^key_id, _opts -> {:ok, multikey}
+        ^mallory, _opts -> {:ok, %{"id" => mallory, "assertionMethod" => [multikey]}}
+      end
 
       sign_as = fn actor ->
         {:ok, signed} =
@@ -121,6 +132,29 @@ defmodule SukhiFedi.Fedi.OipTest do
 
       assert {:error, :bad_proof} =
                Oip.verify_inbound(sign_as.(%{"@id" => "https://victim.example/users/v"}), fetch)
+    end
+
+    test "a key on another host cannot claim to be the actor's" do
+      {public_key, private_key} = :crypto.generate_key(:eddsa, :ed25519)
+      key_id = "https://attacker.example/k#ed25519-key"
+      victim = "https://victim.example/users/alice"
+
+      key = %{
+        "id" => key_id,
+        "type" => "Multikey",
+        "controller" => victim,
+        "publicKeyMultibase" => JWK.ed25519_multibase(public_key)
+      }
+
+      {:ok, signed} =
+        Oip.sign(
+          %{"@context" => "https://www.w3.org/ns/activitystreams", "type" => "Like", "actor" => victim},
+          private_key,
+          key_id
+        )
+
+      fetch = fn _uri, _opts -> {:ok, %{"id" => victim, "assertionMethod" => [key]}} end
+      assert {:error, :bad_proof} = Oip.verify_inbound(signed, fetch)
     end
 
     test "a tampered document is rejected, not passed through" do

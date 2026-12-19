@@ -21,8 +21,17 @@ defmodule SukhiDelivery.Delivery.FollowerSyncWorker do
     end
   end
 
+  # The URL comes from the sender's header: public hosts only, and no
+  # redirect (it would lead somewhere neither check has seen).
   defp fetch_collection(url) do
+    if SukhiShared.UrlGuard.safe?(url),
+      do: get_collection(url),
+      else: {:error, "blocked egress host"}
+  end
+
+  defp get_collection(url) do
     case Req.get(url,
+           redirect: false,
            headers: [{"accept", "application/activity+json, application/ld+json"}],
            receive_timeout: 10_000
          ) do

@@ -25,7 +25,7 @@ defmodule SukhiFedi.Fedi.Oip do
       `verify/2` here exclude `signature` from the hashed document.
   """
 
-  alias SukhiFedi.Fedi.{Canon, Fetcher, Ojak, OjakShadow}
+  alias SukhiFedi.Fedi.{Canon, Fetcher, KeyBinding, Ojak, OjakShadow}
   alias SukhiShared.JWK
 
   @cryptosuite "eddsa-jcs-2022"
@@ -171,14 +171,23 @@ defmodule SukhiFedi.Fedi.Oip do
 
   defp resolved_proof_valid?(document, proof, fetch_fun, owner, retried? \\ false) do
     key_id = proof["verificationMethod"]
+    fetch_opts = if retried?, do: [:fresh], else: []
 
     valid? =
-      with {:ok, key_document} <- fetch_fun.(key_id, if(retried?, do: [:fresh], else: [])),
+      with {:ok, key_document} <- fetch_fun.(key_id, fetch_opts),
            {:ok, multikey} <- find_multikey(key_document, key_id),
            :ok <- check_controller(multikey, document, owner),
            {:ok, public_key} <-
              JWK.ed25519_public_key_from_multibase(multikey["publicKeyMultibase"] || "") do
-        proof_valid?(document, proof, public_key)
+        proof_valid?(document, proof, public_key) and
+          KeyBinding.confirm(
+            key_id,
+            multikey["controller"],
+            key_document,
+            &publishes?(&1, key_id, multikey["publicKeyMultibase"]),
+            fetch_fun,
+            fetch_opts
+          ) == :ok
       else
         _ -> false
       end
@@ -190,6 +199,12 @@ defmodule SukhiFedi.Fedi.Oip do
       retried? -> false
       true -> resolved_proof_valid?(document, proof, fetch_fun, owner, true)
     end
+  end
+
+  defp publishes?(document, key_id, multibase) do
+    document["assertionMethod"]
+    |> List.wrap()
+    |> Enum.any?(&match?(%{"id" => ^key_id, "publicKeyMultibase" => ^multibase}, &1))
   end
 
   # The verificationMethod resolves to either a standalone Multikey

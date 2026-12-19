@@ -6,6 +6,7 @@ defmodule SukhiFedi.Web.InboxController do
 
   alias SukhiFedi.AP.Ingest
   alias SukhiFedi.Web.SignedRequest
+  alias SukhiShared.PeerCapabilities
 
   # FEP-8fcf Collection-Synchronization format:
   #   collectionId="<uri>", url="<uri>", digest="<hex>"
@@ -53,7 +54,7 @@ defmodule SukhiFedi.Web.InboxController do
                raw_body: raw_body
              ) do
           :accepted ->
-            maybe_enqueue_follower_sync(raw_json, sync_header)
+            maybe_enqueue_follower_sync(raw_json, sync_header, signer_host)
             send_resp(conn, 202, "")
 
           :suppressed ->
@@ -125,30 +126,40 @@ defmodule SukhiFedi.Web.InboxController do
     end
   end
 
-  defp maybe_enqueue_follower_sync(_raw_json, nil), do: :ok
-
-  defp maybe_enqueue_follower_sync(raw_json, sync_header) do
-    actor_uri = Map.get(raw_json, "actor")
+  defp maybe_enqueue_follower_sync(raw_json, sync_header, signer_host) do
     domain = Application.get_env(:sukhi_fedi, :domain)
 
-    # FEP-8fcf reconciliation only makes sense for a *remote* sender telling
-    # us about its own followers collection. Our own activities are HTTP-
-    # delivered to local followers' inboxes (with a sync header attached for
-    # shared-inbox dedup), so they arrive back here with actor = a local URI.
-    # Reconciling on those would wipe the local actor's own follow edges.
-    with true <- is_binary(actor_uri),
-         false <- is_binary(domain) and String.starts_with?(actor_uri, "https://#{domain}/"),
-         [_, collection_url] <- Regex.run(@sync_url_regex, sync_header) do
+    with {:ok, args} <- follower_sync_args(raw_json, sync_header, signer_host, domain) do
       Oban.insert(
         SukhiFedi.Oban,
-        Oban.Job.new(
-          %{actor_uri: actor_uri, collection_url: collection_url},
-          worker: @follower_sync_worker,
-          queue: @follower_sync_queue
-        )
+        Oban.Job.new(args, worker: @follower_sync_worker, queue: @follower_sync_queue)
       )
     end
 
     :ok
   end
+
+  @doc """
+  What to reconcile, or `:skip`. The job deletes local follows of `actor`
+  that the collection does not list, so only the actor's own server may
+  ask, and only with a collection on that server.
+
+  Never for our own domain: our activities come back to local inboxes with
+  a sync header, and reconciling on those would wipe local follow edges.
+  """
+  @spec follower_sync_args(map(), String.t() | nil, String.t() | nil, String.t() | nil) ::
+          {:ok, %{actor_uri: String.t(), collection_url: String.t()}} | :skip
+  def follower_sync_args(%{"actor" => actor_uri}, sync_header, signer_host, domain)
+      when is_binary(actor_uri) and is_binary(sync_header) and is_binary(signer_host) do
+    with [_, collection_url] <- Regex.run(@sync_url_regex, sync_header),
+         true <- PeerCapabilities.host_of(actor_uri) == signer_host,
+         true <- PeerCapabilities.host_of(collection_url) == signer_host,
+         false <- is_binary(domain) and signer_host == PeerCapabilities.host_of("https://" <> domain) do
+      {:ok, %{actor_uri: actor_uri, collection_url: collection_url}}
+    else
+      _ -> :skip
+    end
+  end
+
+  def follower_sync_args(_raw_json, _sync_header, _signer_host, _domain), do: :skip
 end

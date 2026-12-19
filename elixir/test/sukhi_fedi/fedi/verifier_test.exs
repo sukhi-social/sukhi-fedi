@@ -96,4 +96,49 @@ defmodule SukhiFedi.Fedi.VerifierTest do
     fetch = fn _uri, _opts -> {:error, {:http_status, 410}} end
     assert {:ok, %{"ok" => false}} = Verifier.verify(signed_payload("{}"), fetch)
   end
+
+  # A key document says who owns its key; whoever serves it writes that line.
+  describe "the key must be its owner's" do
+    @victim "https://victim.example/users/alice"
+
+    defp claim(key_id, owner, doc_id \\ nil) do
+      %{
+        "id" => doc_id || owner,
+        "publicKey" => %{"id" => key_id, "owner" => owner, "publicKeyPem" => FediGolden.public_key_pem()}
+      }
+    end
+
+    defp signed_with(key_id) do
+      {:ok, private_key} = JWK.private_key(FediGolden.private_key_jwk())
+      headers = HttpSignature.sign_post("https://sukhi.test/inbox", "{}", private_key, key_id)
+      %{"raw" => "{}", "headers" => headers, "method" => "POST", "url" => "https://sukhi.test/inbox"}
+    end
+
+    test "a key on one host cannot name an owner on another" do
+      key_id = "https://attacker.example/k#main-key"
+      fetch = key_fetch(claim(key_id, @victim))
+
+      assert {:ok, %{"ok" => false}} = Verifier.verify(signed_with(key_id), fetch)
+    end
+
+    test "a file on the owner's host is not the owner's key unless the owner lists it" do
+      key_id = "https://victim.example/uploads/k.json"
+      upload = claim(key_id, @victim, key_id)
+
+      fetch = fn
+        ^key_id, _ -> {:ok, upload}
+        @victim, _ -> {:ok, %{"id" => @victim, "publicKey" => %{"id" => @victim <> "#main-key"}}}
+      end
+
+      assert {:ok, %{"ok" => false}} = Verifier.verify(signed_with(key_id), fetch)
+    end
+
+    test "a key at its own address passes when the owner lists it (GoToSocial)" do
+      key_id = @victim <> "/main-key"
+      doc = claim(key_id, @victim)
+
+      assert {:ok, %{"ok" => true, "owner" => @victim}} =
+               Verifier.verify(signed_with(key_id), key_fetch(doc))
+    end
+  end
 end

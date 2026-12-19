@@ -428,7 +428,9 @@ defmodule SukhiShared.HttpSignature do
     {:ok, rfc9421_base_lines(method, url, headers, components)}
   rescue
     # A derived component we don't support or a missing header.
-    error in [ArgumentError] -> {:error, String.to_atom(error.message)}
+    # One fixed atom: the message carries a name the sender chose, and atoms
+    # are never freed.
+    _ in [ArgumentError] -> {:error, :unbuildable_signature_base}
   end
 
   defp rfc9421_base_lines(method, url, headers, components) do

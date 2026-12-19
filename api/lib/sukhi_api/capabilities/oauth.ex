@@ -217,10 +217,19 @@ defmodule SukhiApi.Capabilities.OAuth do
     end
   end
 
+  # No consent is asked here, so the code must only be able to land on our
+  # own web pages. A host name alone is not that: `some-app://<our domain>/`
+  # opens whichever app on the device claimed the scheme.
   defp first_party?(redirect_uri) when is_binary(redirect_uri) do
+    ours = URI.parse("https://" <> SukhiApi.Config.domain!())
+
     case URI.parse(redirect_uri) do
-      %URI{host: host} when is_binary(host) ->
-        host == SukhiApi.Config.domain!() |> strip_port()
+      # Development: web-next runs on its own port, over plain http.
+      %URI{scheme: scheme, host: "localhost", userinfo: nil} when scheme in ["http", "https"] ->
+        ours.host == "localhost"
+
+      %URI{scheme: "https", host: host, port: port, userinfo: nil} ->
+        host == ours.host and port == ours.port
 
       _ ->
         false
@@ -228,8 +237,6 @@ defmodule SukhiApi.Capabilities.OAuth do
   end
 
   defp first_party?(_), do: false
-
-  defp strip_port(domain), do: domain |> String.split(":", parts: 2) |> hd()
 
   # scope は空白区切り (Mastodon 互換)。"read write follow" や
   # "read:statuses write:statuses" のような形で来る。言い換え(その人の
