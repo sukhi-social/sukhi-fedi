@@ -171,6 +171,14 @@ defmodule SukhiFedi.Web.WebSurfaceTest do
     "match /api/emoji",
     "match /api/admin/*_",
     "match /api/v2/*_",
+    # Where the authorization server is (RFC 8414): public by its nature,
+    # endpoint addresses only.
+    "get /.well-known/oauth-authorization-server",
+    # Matrix clients register themselves before anyone signs in (RFC 7591);
+    # ClientRegistration decides what is accepted. 404 while the addon is off.
+    "match /oauth/register",
+    # Token, revoke and authorize; introspect answers only its one client's
+    # credentials, and is 404 while none is set.
     "match /oauth/*_",
 
     # ── Matrix (the :matrix addon; 404 unless instance.json turns it on)

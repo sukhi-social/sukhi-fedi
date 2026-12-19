@@ -18,7 +18,7 @@ defmodule SukhiFedi.Matrix.Client do
   """
 
   alias SukhiFedi.Matrix
-  alias SukhiFedi.Matrix.{AccountManagement, Room, Store, Wake}
+  alias SukhiFedi.Matrix.{Room, Store, Wake}
   alias SukhiFedi.Matrix.Client.{AccountData, Auth, Directory, Ephemeral, Keys, Profile}
   alias SukhiFedi.Matrix.Room.Events
 
@@ -44,28 +44,7 @@ defmodule SukhiFedi.Matrix.Client do
 
   @doc "Where to sign in (Client-Server API, `GET /_matrix/client/v1/auth_metadata`)."
   @spec auth_metadata() :: reply()
-  def auth_metadata do
-    base = Matrix.client_base_url()
-
-    {200,
-     %{
-       "issuer" => base <> "/",
-       "authorization_endpoint" => base <> "/oauth/authorize",
-       "token_endpoint" => base <> "/oauth/token",
-       "revocation_endpoint" => base <> "/oauth/revoke",
-       "registration_endpoint" => base <> registration_path(),
-       "response_types_supported" => ["code"],
-       "response_modes_supported" => ["query", "fragment"],
-       "grant_types_supported" => ["authorization_code", "refresh_token"],
-       "code_challenge_methods_supported" => ["S256"],
-       "account_management_uri" => AccountManagement.page(),
-       "account_management_actions_supported" => AccountManagement.actions()
-     }}
-  end
-
-  @doc "Where `auth_metadata/0` says clients register (`SukhiFedi.Matrix.Plug` serves it)."
-  @spec registration_path() :: String.t()
-  def registration_path, do: "/_matrix/client/unstable/social.sukhi/oauth/register"
+  def auth_metadata, do: {200, SukhiFedi.OAuth.Metadata.document(true)}
 
   # Signing in is OAuth's (`auth_metadata/0`); a client that asks the old
   # way is told there is nothing to sign in with here.
