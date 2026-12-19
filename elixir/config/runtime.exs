@@ -34,6 +34,25 @@ case {SukhiShared.InstanceConfig.addon_enabled?(instance_config, "matrix"),
     :ok
 end
 
+# Who may introspect tokens (SukhiFedi.OAuth.Introspection): sukhi-matrix.
+# Both unset → no such endpoint.
+case {System.get_env("OAUTH_INTROSPECTION_CLIENT_ID", ""),
+      System.get_env("OAUTH_INTROSPECTION_CLIENT_SECRET", "")} do
+  {"", ""} ->
+    :ok
+
+  {id, secret} when id != "" and byte_size(secret) >= 32 ->
+    unless Enum.all?([id, secret], &Regex.match?(~r/\A[A-Za-z0-9._~-]+\z/, &1)) do
+      raise "OAUTH_INTROSPECTION_CLIENT_ID and _SECRET may hold only A-Z a-z 0-9 . _ ~ -"
+    end
+
+    config :sukhi_fedi, :introspection_client, {id, secret}
+
+  _ ->
+    raise "OAUTH_INTROSPECTION_CLIENT_ID and OAUTH_INTROSPECTION_CLIENT_SECRET " <>
+            "(32 characters or more) must be set together"
+end
+
 config :sukhi_fedi,
        :unauthenticated_redirect,
        SukhiShared.InstanceConfig.unauthenticated_redirect(instance_config)

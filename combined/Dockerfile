@@ -7,6 +7,16 @@
 # The runtime stage mirrors elixir/Dockerfile. The release holds no web UI:
 # the pages come from a web front (web-next, web-natadeco…) that is built and
 # run on its own and sits in front of this one on :4000.
+#
+# Layer order is for the boxes that pull it: everything but the release lives
+# in `runtime-base`, which CI keeps in its layer cache (`cache-warm`), so those
+# layers keep the same digest from commit to commit and a box downloads only
+# the release when it moves to a new sha.
+
+# The Alpine the runtime stands on. It has to be the one `elixir:1.20-alpine`
+# (the build) is on, because the release carries that image's ERTS and NIFs
+# built against its libraries. `alpine-match` stops the build when they part.
+ARG ALPINE_VERSION=3.25
 
 # ── libhosi ───────────────────────────────────────────────────────────────
 # `hosi` (the store, through ecto_hosi) compiles a NIF against libhosi, and
@@ -126,11 +136,6 @@ RUN --mount=type=cache,target=/app-cache,id=sukhi-fedi-combined-app,sharing=lock
       for a in $apps; do rm -rf /app-cache/$a; cp -a _build/prod/lib/$a /app-cache/$a; done \
     '
 
-# ── CI cache export target ────────────────────────────────────────────────
-# Builds the slow-to-change stage and nothing else:
-#   docker build --target cache-warm --cache-to ... -f combined/Dockerfile .
-FROM scratch AS cache-warm
-COPY --from=deps /repo/combined/mix.exs /deps
 
 # ── dtlv ────────────────────────────────────────────────────────────────────
 # The Datalevin store runs `dtlv` as a child of the BEAM. Only releases built
@@ -175,14 +180,33 @@ RUN for l in libc.so.6 libm.so.6 libmvec.so.1 libgomp.so.1 libstdc++.so.6 libgcc
     printf '#!/bin/sh\nexec /opt/glibc/%s --library-path /opt/glibc /opt/glibc/dtlv-real "$@"\n' "$(basename "$ld")" > /dtlv-wrapper && \
     chmod +x /dtlv-wrapper
 
-# ── Runtime ───────────────────────────────────────────────────────────────
-FROM elixir:1.20-alpine
+# ── Alpine check ──────────────────────────────────────────────────────────
+# `elixir:1.20-alpine` moves to a new Alpine on its own; the runtime below is
+# pinned by ALPINE_VERSION. Different Alpines would mean a release whose ERTS,
+# crypto NIF and vix were linked against libraries the runtime doesn't have.
+FROM elixir:1.20-alpine AS alpine-match
+ARG ALPINE_VERSION
+RUN v=$(cut -d. -f1,2 /etc/alpine-release) && \
+    if [ "$v" != "$ALPINE_VERSION" ]; then \
+      echo "elixir:1.20-alpine is on Alpine $v, the runtime on $ALPINE_VERSION: set ALPINE_VERSION=$v" >&2; exit 1; \
+    fi && \
+    echo "$v" > /alpine-version
+
+# ── Runtime base ──────────────────────────────────────────────────────────
+# Everything the release runs on, and nothing that changes with a commit.
+# Plain Alpine, not elixir:1.20-alpine: the release carries its own ERTS
+# (include_erts), so the image's Erlang and Elixir were never run (~64 MB).
+# The libraries are what that ERTS links (libstdc++, libcrypto from openssl,
+# ncurses), libsctp it opens when it can, the CA store, and what the NIFs
+# want (vips for vix; gcompat, zlib as before). libhosi brings its own.
+FROM alpine:${ALPINE_VERSION} AS runtime-base
 
 LABEL service="sukhi-fedi"
 
 WORKDIR /app
 
-RUN apk add --no-cache libstdc++ openssl ncurses-libs vips gcompat zlib
+COPY --from=alpine-match /alpine-version /etc/sukhi-build-alpine
+RUN apk add --no-cache libstdc++ openssl ncurses-libs lksctp-tools ca-certificates vips gcompat zlib
 COPY --from=dtlv /dtlv-wrapper /usr/local/bin/dtlv
 COPY --from=dtlv /g/ /opt/glibc/
 
@@ -196,18 +220,30 @@ COPY --from=sara-matrix /opt/sukhi/bin/matrix-stateres /opt/sukhi/bin/matrix-sta
 # Asked as a shadow of polyjuice_util's rules when the matrix addon is on;
 # MATRIX_SARA_BIN= (empty) turns the shadow off.
 ENV MATRIX_SARA_BIN=/opt/sukhi/bin/matrix-stateres
-COPY --from=build /repo/combined/_build/prod/rel/combined ./
-COPY combined/rel/entrypoint.sh /app/entrypoint.sh
-RUN chmod +x /app/entrypoint.sh
+COPY --chmod=0755 combined/rel/entrypoint.sh /app/entrypoint.sh
 
 # The combined runtime.exs reads all three projects' runtime configs
 # from here (same relative layout as the repo).
+ENV RUNTIME_CONFIG_DIR=/app/runtime-configs
+ENV MIX_ENV=prod
+EXPOSE 4000
+CMD ["/app/entrypoint.sh"]
+
+# ── CI cache export target ────────────────────────────────────────────────
+# Builds the slow-to-change stages and nothing else:
+#   docker build --target cache-warm --cache-to ... -f combined/Dockerfile .
+# deps (compiled dependencies) and runtime-base (everything the release runs
+# on). The full build reads this cache, so runtime-base's layers come out
+# byte for byte the same, with the same digests, and a box that already has
+# them downloads only the release.
+FROM scratch AS cache-warm
+COPY --from=deps /repo/combined/mix.exs /deps
+COPY --from=runtime-base /etc/sukhi-build-alpine /runtime-base
+
+# ── Runtime ───────────────────────────────────────────────────────────────
+# Only what a commit changes: the release and the three runtime.exs.
+FROM runtime-base
+COPY --from=build /repo/combined/_build/prod/rel/combined ./
 COPY elixir/config/runtime.exs /app/runtime-configs/elixir/config/runtime.exs
 COPY delivery/config/runtime.exs /app/runtime-configs/delivery/config/runtime.exs
 COPY api/config/runtime.exs /app/runtime-configs/api/config/runtime.exs
-ENV RUNTIME_CONFIG_DIR=/app/runtime-configs
-
-ENV MIX_ENV=prod
-EXPOSE 4000
-
-CMD ["/app/entrypoint.sh"]

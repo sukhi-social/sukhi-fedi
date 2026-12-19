@@ -340,6 +340,20 @@ defmodule SukhiFedi.OAuth do
           {:ok, %{account: term(), app: OauthApp.t(), scopes: [String.t()]}}
           | {:error, :invalid_token | :expired | :revoked}
   def verify_bearer(token) when is_binary(token) do
+    with {:ok, %{token_id: id} = found} <- peek_bearer(token) do
+      touch_token(id)
+      {:ok, Map.delete(found, :token_id)}
+    end
+  end
+
+  @doc """
+  `verify_bearer/1` without marking the token as used, for a caller that has
+  more to check first. It gives the token's `token_id` for `touch_token/1`.
+  """
+  @spec peek_bearer(String.t()) ::
+          {:ok, %{account: term(), app: OauthApp.t(), scopes: [String.t()], token_id: String.t()}}
+          | {:error, :invalid_token | :expired | :revoked}
+  def peek_bearer(token) when is_binary(token) do
     h = hash(token)
 
     case AccountRepo.get_by(OauthAccessToken, token_hash: h) do
@@ -359,6 +373,16 @@ defmodule SukhiFedi.OAuth do
       %OauthAccessToken{} = tok ->
         load_token(tok)
     end
+  end
+
+  @doc "Mark the token as used now (best effort)."
+  @spec touch_token(String.t()) :: :ok
+  def touch_token(token_id) do
+    OauthAccessToken
+    |> where([t], t.id == ^token_id)
+    |> AccountRepo.update_all(set: [last_used_at: utc_now()])
+
+    :ok
   end
 
   # ── revoke ───────────────────────────────────────────────────────────────
@@ -603,13 +627,7 @@ defmodule SukhiFedi.OAuth do
         id -> Accounts.get(id)
       end
 
-    # best-effort touch
-    _ =
-      OauthAccessToken
-      |> where([t], t.id == ^tok.id)
-      |> AccountRepo.update_all(set: [last_used_at: utc_now()])
-
-    {:ok, %{account: account, app: app, scopes: split_scopes(tok.scopes)}}
+    {:ok, %{account: account, app: app, scopes: split_scopes(tok.scopes), token_id: tok.id}}
   end
 
   defp check_redirect_uri(%OauthApp{redirect_uri: registered}, requested)

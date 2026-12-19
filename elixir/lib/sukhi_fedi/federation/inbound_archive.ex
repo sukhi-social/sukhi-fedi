@@ -9,24 +9,22 @@ defmodule SukhiFedi.Federation.InboundArchive do
   thin time-ordered index that drives replay/rebuild.
 
   This runs off the inbox hot path — the controller enqueues an Oban
-  job (`enqueue/4`) and returns 202 immediately; the PUT + index insert
-  happen here. The job is durable (survives a crash) and retried, which
-  is what makes the archive trustworthy as a record. rustfs being down
-  isn't fatal — the job just retries; if S3 is unconfigured we no-op.
+  job (`enqueue/4`) and returns 202 immediately; the staging insert
+  happens here. The job is durable (survives a crash) and retried, which
+  is what makes the archive trustworthy as a record; if S3 is unconfigured
+  we no-op.
 
-  Key: `inbound/<yyyy>/<mm>/<dd>/<sha256(raw_body)>.json.zst`. The date
-  prefix gives lifecycle/sortability; the content hash dedups same-day
-  retries. Idempotent: `inbound_events.body_sha256` is unique and the
-  object key is content-addressed, so a re-run overwrites identical
-  bytes and the insert is a no-op.
+  The job stages the compressed original in `inbound_staging`;
+  `SukhiFedi.Federation.InboundPacker` gathers the staged ones into packs
+  (`SukhiFedi.Federation.InboundPack`: many frames to an object, key
+  `inbound/<yyyy>/<mm>/<dd>/pack-<id>.zst`) and indexes them. Idempotent:
+  the staging row is keyed on the sha256 of the body, and
+  `inbound_events.body_sha256` is unique.
   """
 
   use Oban.Worker, queue: :inbound_archive, max_attempts: 5
 
   require Logger
-
-  alias SukhiFedi.Repo
-  alias SukhiFedi.Views.InboundEvent
 
   # Archive density over speed — this is async and write-once.
   @zstd_level 19
@@ -77,80 +75,39 @@ defmodule SukhiFedi.Federation.InboundArchive do
     end
   end
 
+  # The compressed original waits in the staging table of the queue database;
+  # `SukhiFedi.Federation.InboundPacker` packs it into the bucket and indexes
+  # it. The row is the durable copy until then, so an object store that is down
+  # no longer fails the job.
   defp archive(args, raw_body, sha) do
     {:ok, received_at, _} = DateTime.from_iso8601(args["received_at"])
-    key = object_key(received_at, sha)
 
-    with {:ok, _} <- put_object(key, raw_body, args),
-         {:ok, _} <- index(key, sha, received_at, args) do
-      :ok
-    end
-  end
-
-  defp put_object(key, raw_body, args) do
-    bucket = inbound_bucket()
     compressed =
       raw_body
       |> :zstd.compress(%{compressionLevel: @zstd_level})
       |> IO.iodata_to_binary()
 
-    meta =
+    SukhiFedi.QueueRepo.query!(
+      """
+      INSERT INTO inbound_staging
+        (sha, received_at, body, actor, activity_type, activity_id, inbox, http_date, digest)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+      ON CONFLICT (sha) DO NOTHING
+      """,
       [
-        {"actor", args["actor_uri"]},
-        {"activity-type", args["activity_type"]},
-        {"activity-id", args["activity_id"]},
-        {"received-at", args["received_at"]},
-        {"http-date", args["http_date"]},
-        {"digest", args["digest"]}
+        sha,
+        received_at,
+        compressed,
+        args["actor_uri"],
+        args["activity_type"],
+        args["activity_id"],
+        args["inbox"],
+        args["http_date"],
+        args["digest"]
       ]
-      |> Enum.reject(fn {_k, v} -> is_nil(v) end)
+    )
 
-    bucket
-    |> ExAws.S3.put_object(key, compressed, content_type: "application/zstd", meta: meta)
-    |> ExAws.request()
-    |> case do
-      {:ok, resp} ->
-        {:ok, resp}
-
-      {:error, reason} = err ->
-        # Returning the error lets Oban retry (rustfs may be transiently
-        # down). The 202 was already sent; nothing user-facing blocks.
-        Logger.warning("inbound_archive: put_object failed key=#{key} reason=#{inspect(reason)}")
-        err
-    end
-  end
-
-  # The index names the sender's record. The inbox fetched the actor to check
-  # the signature, so it is here; a body whose sender is not (or that is
-  # already indexed) is kept in the bucket and not indexed again.
-  defp index(key, sha, received_at, args) do
-    with actor_uri when is_binary(actor_uri) <- args["actor_uri"],
-         %{id: actor_id} <- SukhiFedi.Accounts.by_actor_uri(actor_uri) do
-      %InboundEvent{}
-      |> InboundEvent.changeset(%{
-        actor_id: actor_id,
-        received_at: received_at,
-        activity_type: args["activity_type"],
-        activity_id: args["activity_id"],
-        object_key: key,
-        body_sha256: sha,
-        inbox: args["inbox"]
-      })
-      |> Repo.insert()
-      |> case do
-        {:ok, event} -> {:ok, event}
-        {:error, _already_indexed} -> {:ok, :already}
-      end
-    else
-      _ -> {:ok, :no_actor}
-    end
-  end
-
-  defp object_key(%DateTime{} = dt, sha) do
-    yyyy = dt.year |> Integer.to_string() |> String.pad_leading(4, "0")
-    mm = dt.month |> Integer.to_string() |> String.pad_leading(2, "0")
-    dd = dt.day |> Integer.to_string() |> String.pad_leading(2, "0")
-    "inbound/#{yyyy}/#{mm}/#{dd}/#{sha}.json.zst"
+    :ok
   end
 
   # fedify inlines the resolved actor object into `actor` instead of a
@@ -167,6 +124,4 @@ defmodule SukhiFedi.Federation.InboundArchive do
 
   defp s3_enabled?, do: Application.get_env(:sukhi_fedi, :s3, [])[:enabled] == true
 
-  defp inbound_bucket,
-    do: Application.get_env(:sukhi_fedi, :s3, [])[:inbound_bucket] || "inbound"
 end

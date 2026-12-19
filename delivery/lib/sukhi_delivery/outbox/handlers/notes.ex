@@ -8,6 +8,10 @@ defmodule SukhiDelivery.Outbox.Handlers.Notes do
   """
 
   alias SukhiDelivery.PullFederation
+  alias SukhiDelivery.QueueRepo
+  alias SukhiDelivery.Schema.OutboxEvent
+
+  import Ecto.Query, only: [from: 2]
 
   import SukhiDelivery.Outbox.Payload,
     only: [
@@ -42,7 +46,29 @@ defmodule SukhiDelivery.Outbox.Handlers.Notes do
 
   def created(%{"local_only" => true}), do: :local_only
 
-  def created(%{"account_id" => account_id} = p) do
+  # The gateway's catch-up (`SukhiFedi.Outbox.CatchUp`) can write a post's Create after the post
+  # was deleted: its read of the post and this row are not one write. A post whose Delete is in
+  # the outbox is not created on the far side. When the Delete comes after this row, the relay
+  # hands it on after this one, so the far side forgets the post anyway.
+  def created(%{"account_id" => _} = p) do
+    if retracted?(p["note_id"]), do: :deleted, else: create_note(p)
+  end
+
+  def created(_), do: :missing_account
+
+  defp retracted?(note_id) when is_binary(note_id) do
+    QueueRepo.exists?(
+      from(e in OutboxEvent,
+        where:
+          e.aggregate_type == "note" and e.aggregate_id == ^note_id and
+            e.subject == "sns.outbox.note.deleted"
+      )
+    )
+  end
+
+  defp retracted?(_), do: false
+
+  defp create_note(%{"account_id" => account_id} = p) do
     case actor_for(account_id) do
       nil ->
         :no_actor
@@ -108,7 +134,6 @@ defmodule SukhiDelivery.Outbox.Handlers.Notes do
     end
   end
 
-  def created(_), do: :missing_account
 
   # FEP-044f re-delivery: a quote authorization landed (or was withdrawn),
   # so push an `Update(Note)` to followers + relays. The activity id is

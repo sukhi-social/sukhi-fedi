@@ -45,11 +45,66 @@ defmodule SukhiFedi.Integration.RelaysTest do
     test "Accept opens the subscription; Reject closes it" do
       relay = pending_relay!()
 
-      Follows.maybe_handle_relay_reply(%{"type" => "Accept", "actor" => @relay_actor})
+      Follows.maybe_handle_relay_reply(%{
+        "type" => "Accept",
+        "actor" => @relay_actor,
+        "object" => relay.follow_activity_id
+      })
+
       assert Repo.get!(Relay, relay.id).state == "accepted"
 
-      Follows.maybe_handle_relay_reply(%{"type" => "Reject", "actor" => @relay_actor})
+      Follows.maybe_handle_relay_reply(%{
+        "type" => "Reject",
+        "actor" => @relay_actor,
+        "object" => relay.follow_activity_id
+      })
+
       assert Repo.get!(Relay, relay.id).state == "rejected"
+    end
+
+    test "an answer that echoes our Follow without its id still counts" do
+      relay = pending_relay!()
+
+      Follows.maybe_handle_relay_reply(%{
+        "type" => "Accept",
+        "actor" => @relay_actor,
+        "object" => %{"type" => "Follow", "actor" => relay.follow_actor_uri, "object" => @public}
+      })
+
+      assert Repo.get!(Relay, relay.id).state == "accepted"
+    end
+
+    test "the relay actor's answer to something else leaves the subscription alone" do
+      relay = accepted_relay!()
+
+      for object <- [
+            "https://#{SukhiFedi.Config.domain!()}/follows/someone-else",
+            %{"type" => "Follow", "object" => "https://relay.example/users/bob"},
+            %{"type" => "QuoteRequest", "id" => "https://#{SukhiFedi.Config.domain!()}/q/1"},
+            nil
+          ] do
+        Follows.maybe_handle_relay_reply(%{
+          "type" => "Reject",
+          "actor" => @relay_actor,
+          "object" => object
+        })
+
+        assert Repo.get!(Relay, relay.id).state == "accepted",
+               "#{inspect(object)} must not close the subscription"
+      end
+    end
+
+    test "a row from before the Follow's id was kept still takes a bare id" do
+      relay =
+        Repo.insert!(%Relay{actor_uri: @relay_actor, inbox_uri: @relay_inbox, state: "pending"})
+
+      Follows.maybe_handle_relay_reply(%{
+        "type" => "Accept",
+        "actor" => @relay_actor,
+        "object" => "https://#{SukhiFedi.Config.domain!()}/activities/follow/old"
+      })
+
+      assert Repo.get!(Relay, relay.id).state == "accepted"
     end
 
     test "an Accept from someone who is not a relay we asked settles nothing" do
@@ -57,7 +112,8 @@ defmodule SukhiFedi.Integration.RelaysTest do
 
       Follows.maybe_handle_relay_reply(%{
         "type" => "Accept",
-        "actor" => "https://stranger.example/users/bob"
+        "actor" => "https://stranger.example/users/bob",
+        "object" => relay.follow_activity_id
       })
 
       assert Repo.get!(Relay, relay.id).state == "pending"

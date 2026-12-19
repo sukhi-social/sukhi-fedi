@@ -324,8 +324,12 @@ What that means here:
 - A rollback does not take back an `outbox` row already written. Keep the
   outbox step last, so nothing after it can fail.
 - A node that stops between the store write and the outbox row leaves the
-  row with no event: the note is there and never federated. Nothing picks
-  those up yet (CODE_STYLE §9).
+  row with no event: the note is there and never federated. For a local
+  post's `note.created`, `SukhiFedi.Outbox.CatchUp` looks every ten minutes
+  at the posts of the last day (not the newest five minutes) and queues the
+  event again from what the post kept (`note/federation`). Other events
+  (Update, Delete, follows, reactions, DMs) are not picked up yet
+  (CODE_STYLE §9).
 
 Implemented call sites (all reachable from the api plugin node via
 `SukhiApi.GatewayRpc` — no NATS RPC on this edge):

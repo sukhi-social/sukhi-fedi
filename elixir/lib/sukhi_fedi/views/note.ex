@@ -71,6 +71,12 @@ defmodule SukhiFedi.Views.Note do
     # When `Federation.NoteRefill` filled a shell from its origin again. The nightly care counts a
     # refilled note's age from here, not from `registered_at`.
     field :refilled_at, :utc_datetime, source: :"note/refilled-at"
+    # What a local post's `note.created` event needs and the note does not say: the mentions
+    # resolved when it was written, whether it goes out as an `Article`, whether its group is in
+    # `cc`. Written with the note, so `Outbox.CatchUp` can queue the event again for a note left
+    # without one. Nil on a remote note and on a note written before this field (an import),
+    # which the catch-up never touches. Read it through `Notes.Create.created_payload/2`.
+    field :federation, :map, source: :"note/federation"
 
     field :account, :any, virtual: true
     field :media, {:array, :any}, virtual: true, default: []
@@ -117,7 +123,8 @@ defmodule SukhiFedi.Views.Note do
       :media_ids,
       :published_at,
       :backfilled,
-      :local_only
+      :local_only,
+      :federation
     ])
     |> SukhiFedi.Views.Ids.put_new_id(:registered_at)
     |> put_published()
