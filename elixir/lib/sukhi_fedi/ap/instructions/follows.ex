@@ -439,21 +439,19 @@ defmodule SukhiFedi.AP.Instructions.Follows do
 
   @doc """
   A relay's answer to the `Follow` we sent it. `Accept` opens the
-  subscription, `Reject` closes it — the actor URI is the gate, so an
-  Accept/Reject from anyone who isn't a relay we asked updates no rows.
-  (We can't gate on the echoed Follow instead: some relays return only
-  its id, not the activity.)
+  subscription, `Reject` closes it. `Relays.settle/3` decides whether the
+  answer is to that Follow at all: it must come from a relay we asked, and
+  its object must be our Follow (its id, or the activity echoed back), so a
+  relay actor's answer to anything else leaves the subscription alone.
   """
-  def maybe_handle_relay_reply(%{"type" => "Accept", "actor" => actor_uri})
+  def maybe_handle_relay_reply(%{"type" => "Accept", "actor" => actor_uri} = activity)
       when is_binary(actor_uri) do
-    Relays.accept(actor_uri)
-    :ok
+    Relays.settle(actor_uri, activity["object"], "accepted")
   end
 
-  def maybe_handle_relay_reply(%{"type" => "Reject", "actor" => actor_uri})
+  def maybe_handle_relay_reply(%{"type" => "Reject", "actor" => actor_uri} = activity)
       when is_binary(actor_uri) do
-    Relays.reject(actor_uri)
-    :ok
+    Relays.settle(actor_uri, activity["object"], "rejected")
   end
 
   def maybe_handle_relay_reply(_), do: :ok
