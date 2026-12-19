@@ -178,6 +178,27 @@ defmodule SukhiFedi.Integration.LocalAccountsTest do
       assert {:ok, _} = SukhiFedi.OAuth.verify_bearer(mastodon)
     end
 
+    test "同じ垢へ同時に頼んでも、Matrix のアプリは一つで、端末の生きた鍵も一つ", %{admin: admin, bot: bot} do
+      tokens =
+        1..4
+        |> Enum.map(fn _ ->
+          Task.async(fn ->
+            LocalAccounts.issue_bot_matrix_token(admin.id, bot.id, %{"device_id" => "LOKAWORLD01"})
+          end)
+        end)
+        |> Task.await_many(30_000)
+        |> Enum.map(fn {:ok, %{token: token}} -> token end)
+
+      assert 1 == Enum.count(tokens, &match?({:ok, _}, SukhiFedi.OAuth.verify_bearer(&1)))
+
+      name = "bot-matrix:" <> bot.username
+
+      assert [_] =
+               SukhiFedi.AccountRepo.all(
+                 from(a in SukhiFedi.Schema.OauthApp, where: a.name == ^name)
+               )
+    end
+
     test "端末を省くと sukhi が名前を決める", %{admin: admin, bot: bot} do
       assert {:ok, %{device_id: device_id}} = LocalAccounts.issue_bot_matrix_token(admin.id, bot.id, %{})
       assert Regex.match?(~r/\A[A-Za-z0-9\-._~]{10,}\z/, device_id)
