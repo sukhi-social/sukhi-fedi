@@ -256,8 +256,23 @@ defmodule SukhiFedi.LocalAccounts do
   defp bot_app(%Account{id: id, username: username}),
     do: AccountRepo.get_by(OauthApp, owner_account_id: id, name: "bot:" <> username)
 
-  defp bot_matrix_app(%Account{id: id, username: username}),
-    do: AccountRepo.get_by(OauthApp, owner_account_id: id, name: "bot-matrix:" <> username)
+  # The oldest of that name: nothing in the table keeps the name to one row,
+  # and two first calls at once could once make two.
+  defp bot_matrix_app(%Account{id: id, username: username}) do
+    name = "bot-matrix:" <> username
+
+    AccountRepo.one(
+      from a in OauthApp,
+        where: a.owner_account_id == ^id and a.name == ^name,
+        order_by: [asc: a.id],
+        limit: 1
+    )
+  end
+
+  # Held to the end of the transaction, so keys for one bot are issued one at a
+  # time: one `bot-matrix:` app, and one live key for a device.
+  defp lock_bot_app(%OauthApp{id: id}),
+    do: AccountRepo.one(from a in OauthApp, where: a.id == ^id, lock: "FOR UPDATE")
 
   @doc """
   Give a token-only account (`create_bot/2`) a key for the Matrix
@@ -290,10 +305,11 @@ defmodule SukhiFedi.LocalAccounts do
       when is_uuid(admin_id) and is_uuid(bot_id) and is_map(attrs) do
     with :ok <- matrix_on(),
          %Account{is_bot: true, domain: nil} = bot <- Accounts.get(bot_id),
-         %OauthApp{} <- bot_app(bot),
+         %OauthApp{} = base <- bot_app(bot),
          {:ok, user_id} <- bot_matrix_user_id(bot),
          {:ok, device_id} <- bot_device_id(attrs["device_id"] || attrs[:device_id]) do
       Multi.new()
+      |> Multi.run(:lock, fn _repo, _ -> {:ok, lock_bot_app(base)} end)
       |> Multi.run(:app, fn _repo, _ ->
         case bot_matrix_app(bot) do
           %OauthApp{} = app ->
