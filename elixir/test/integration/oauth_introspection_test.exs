@@ -97,6 +97,20 @@ defmodule SukhiFedi.Integration.OAuthIntrospectionTest do
     assert {:error, :off} = Introspection.introspect(@basic, token)
   end
 
+  test "a local account's profile, for the client alone", %{account: account} do
+    assert {:ok, %{"username" => "seen", "display_name" => "seen", "avatar_url" => nil}} =
+             Introspection.profile(@basic, "seen")
+
+    assert {:ok, :not_found} = Introspection.profile(@basic, "nobody")
+    assert {:error, :unauthorized} = Introspection.profile("Basic bm8=", "seen")
+
+    account
+    |> Ecto.Changeset.change(suspended_at: DateTime.utc_now() |> DateTime.truncate(:second))
+    |> SukhiFedi.AccountRepo.update!()
+
+    assert {:ok, :not_found} = Introspection.profile(@basic, "seen")
+  end
+
   test "the router serves the metadata document, naming the endpoint" do
     previous = Application.get_env(:sukhi_fedi, :domain)
     Application.put_env(:sukhi_fedi, :domain, "sukhi.social")

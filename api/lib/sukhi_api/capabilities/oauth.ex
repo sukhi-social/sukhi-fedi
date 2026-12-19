@@ -8,6 +8,7 @@ defmodule SukhiApi.Capabilities.OAuth do
       POST  /oauth/token                    grant_type ∈ {authorization_code, refresh_token, client_credentials}
       POST  /oauth/revoke                   RFC 7009; idempotent
       POST  /oauth/introspect               RFC 7662, for the one client set for it
+      GET   /oauth/resource/users/:username a local account's name and picture, for the same client
       GET   /api/v1/sukhi/oauth/authorize   what the browser's session should be shown (JSON)
       POST  /api/v1/sukhi/oauth/authorize   the person said yes → the redirect that carries the code (JSON)
 
@@ -49,7 +50,8 @@ defmodule SukhiApi.Capabilities.OAuth do
       {:post, "/api/v1/sukhi/oauth/authorize", &approve/1},
       {:post, "/oauth/token", &token/1},
       {:post, "/oauth/revoke", &revoke/1},
-      {:post, "/oauth/introspect", &introspect/1}
+      {:post, "/oauth/introspect", &introspect/1},
+      {:get, "/oauth/resource/users/:username", &resource_user/1}
     ]
   end
 
@@ -390,20 +392,32 @@ defmodule SukhiApi.Capabilities.OAuth do
     end
   end
 
-  # ── POST /oauth/introspect ───────────────────────────────────────────────
+  # ── the resource server (sukhi-matrix) ───────────────────────────────────
 
   # Who may ask and what they learn is the gateway's (OAuth.Introspection).
   def introspect(req) do
-    authorization =
-      Enum.find_value(req[:headers] || [], fn {name, value} ->
-        if String.downcase(name) == "authorization", do: value
-      end)
-
     token = decode_token_body(req)["token"]
+    resource(:introspect, [authorization(req), token])
+  end
 
-    case GatewayRpc.run(@introspection, :introspect, [authorization, token]) do
-      {:ok, claims} ->
-        with_header(json(200, claims), {"cache-control", "no-store"})
+  def resource_user(req) do
+    username = to_string(req[:path_params]["username"] || "")
+    resource(:profile, [authorization(req), username])
+  end
+
+  defp authorization(req) do
+    Enum.find_value(req[:headers] || [], fn {name, value} ->
+      if String.downcase(name) == "authorization", do: value
+    end)
+  end
+
+  defp resource(function, args) do
+    case GatewayRpc.run(@introspection, function, args) do
+      {:ok, :not_found} ->
+        json(404, %{error: "not_found"})
+
+      {:ok, answer} ->
+        with_header(json(200, answer), {"cache-control", "no-store"})
 
       {:error, :unauthorized} ->
         with_header(json(401, %{error: "invalid_client"}), {"www-authenticate", "Basic"})

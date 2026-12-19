@@ -43,9 +43,11 @@ defmodule SukhiFedi.OAuthIntrospectionClientTest do
   end
 
   test "the client is neither queued nor counted; anyone else is both" do
-    client = ask("Basic " <> @encoded)
-    refute AdmissionQueue.heavy?(client)
-    assert Router.uncounted?(client)
+    for path <- ["/oauth/introspect", "/oauth/resource/users/seen"] do
+      client = ask("Basic " <> @encoded, path)
+      refute AdmissionQueue.heavy?(client)
+      assert Router.uncounted?(client)
+    end
 
     for other <- [ask("Basic bm8="), ask("Basic " <> @encoded, "/oauth/token")] do
       assert AdmissionQueue.heavy?(other)

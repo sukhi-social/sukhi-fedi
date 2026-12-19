@@ -14,6 +14,12 @@ defmodule SukhiApi.Capabilities.OAuthIntrospectTest do
       do: {:ok, {:error, :off}}
 
     def call(SukhiFedi.OAuth.Introspection, :introspect, _, _), do: {:ok, {:error, :unauthorized}}
+
+    def call(SukhiFedi.OAuth.Introspection, :profile, ["Basic ok", "seen"], _),
+      do: {:ok, {:ok, %{"username" => "seen"}}}
+
+    def call(SukhiFedi.OAuth.Introspection, :profile, ["Basic ok", _], _), do: {:ok, {:ok, :not_found}}
+    def call(SukhiFedi.OAuth.Introspection, :profile, _, _), do: {:ok, {:error, :unauthorized}}
   end
 
   setup do
@@ -49,5 +55,25 @@ defmodule SukhiApi.Capabilities.OAuthIntrospectTest do
     assert response.status == 401
     assert {"www-authenticate", "Basic"} in response.headers
     assert call("Basic off").status == 404
+  end
+
+  test "a profile, one not found, and a stranger" do
+    ask = fn authorization, username ->
+      {:ok, response} =
+        OAuth.resource_user(%{
+          headers: [{"authorization", authorization}],
+          path_params: %{"username" => username}
+        })
+
+      response
+    end
+
+    response = ask.("Basic ok", "seen")
+    assert response.status == 200
+    assert JSON.decode!(response.body) == %{"username" => "seen"}
+    assert {"cache-control", "no-store"} in response.headers
+
+    assert ask.("Basic ok", "nobody").status == 404
+    assert ask.("Basic no", "seen").status == 401
   end
 end
