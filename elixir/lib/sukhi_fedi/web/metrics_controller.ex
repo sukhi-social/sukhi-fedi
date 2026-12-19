@@ -146,6 +146,7 @@ defmodule SukhiFedi.Web.MetricsController do
       load: snap.load,
       disk: snap.disk,
       beam: snap.beam,
+      process: snap.process,
       outbox_dlq_depth: Metrics.dlq_depth(),
       ts: System.system_time(:second)
     }

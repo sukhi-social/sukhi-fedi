@@ -2,7 +2,16 @@
 defmodule SukhiFedi.SystemMetrics do
   @moduledoc """
   Host-OS resource snapshot — CPU utilisation, system memory, load
-  average, and disk usage — plus the BEAM's own memory footprint.
+  average, and disk usage — plus this OS process's memory, split into
+  what the BEAM accounts for and what it does not.
+
+  The split matters because the BEAM is not the whole of sukhi-fedi:
+  hosigraph (GHC, via the libhosi NIF) and khana-rkt (Racket, when
+  `HOSI_RACKET` is set) live in the same OS process, and the BEAM's
+  `:erlang.memory/0` never sees their heaps. `process.rss` is what the
+  kernel charges the container for; `process.outside_beam` is the part
+  the BEAM cannot explain (GHC, Racket, other NIFs, and the slack in the
+  BEAM's own allocator carriers).
 
   The single home for "how loaded is this box". Backed by `:os_mon`
   (`:cpu_sup` / `:memsup` / `:disksup`), which on Linux reads `/proc`
@@ -18,14 +27,17 @@ defmodule SukhiFedi.SystemMetrics do
   cgroup limits, so on a shared box they describe the whole machine.
   """
 
-  @doc "One full host snapshot: cpu, memory, load, disk, beam."
+  @doc "One full host snapshot: cpu, memory, load, disk, beam, process."
   def snapshot do
+    beam = beam_memory()
+
     %{
       cpu: cpu_util(),
       memory: memory(),
       load: load_avg(),
       disk: disk(),
-      beam: beam_memory()
+      beam: beam,
+      process: process_memory(beam)
     }
   end
 
@@ -84,12 +96,62 @@ defmodule SukhiFedi.SystemMetrics do
     end)
   end
 
-  @doc "The BEAM VM's own memory footprint in bytes — i.e. sukhi-fedi itself."
+  @doc """
+  What the BEAM's allocators hand out, in bytes. Not the whole of
+  sukhi-fedi: GHC and Racket in the same OS process are outside it —
+  see `process_memory/1`.
+  """
   def beam_memory do
     %{
       total: :erlang.memory(:total),
       processes: :erlang.memory(:processes),
       binary: :erlang.memory(:binary)
     }
+  end
+
+  @doc """
+  This OS process's memory in bytes, from `/proc/self/status`:
+
+    * `:rss` — resident now (`VmRSS`), what the container is charged for
+    * `:hwm` — the highest RSS since the process started (`VmHWM`)
+    * `:outside_beam` — `rss` minus the BEAM's `total`, floored at 0
+
+  `nil` where `/proc` is not there (macOS in development).
+  """
+  def process_memory(beam \\ beam_memory()) do
+    with {:ok, status} <- File.read("/proc/self/status"),
+         %{rss: rss} = mem when is_integer(rss) <- parse_proc_status(status) do
+      Map.put(mem, :outside_beam, max(rss - beam.total, 0))
+    else
+      _ -> nil
+    end
+  end
+
+  @doc """
+  Pull `VmRSS` and `VmHWM` out of a `/proc/<pid>/status` text, in bytes.
+  A line that is missing or unreadable comes back `nil`.
+  """
+  def parse_proc_status(text) when is_binary(text) do
+    fields =
+      for line <- String.split(text, "\n"),
+          [key, rest] <- [String.split(line, ":", parts: 2)],
+          key in ["VmRSS", "VmHWM"],
+          into: %{},
+          do: {key, kib_to_bytes(rest)}
+
+    %{rss: fields["VmRSS"], hwm: fields["VmHWM"]}
+  end
+
+  defp kib_to_bytes(rest) do
+    case rest |> String.trim() |> String.split() do
+      [n, "kB"] ->
+        case Integer.parse(n) do
+          {kib, ""} -> kib * 1024
+          _ -> nil
+        end
+
+      _ ->
+        nil
+    end
   end
 end
