@@ -34,6 +34,7 @@ defmodule SukhiFedi.AP.Instructions.Route do
           | :materialize_boost
           | :pin
           | :delete
+          | :actor_delete
           | :mirror_update
           | :actor_update
           | :move
@@ -57,7 +58,9 @@ defmodule SukhiFedi.AP.Instructions.Route do
     "Accept" => [:relay_reply, :follow_accept, :join_reply, :quote_accept],
     "Reject" => [:relay_reply, :join_reply, :quote_reject],
     "Update" => [:mirror_update, :actor_update],
-    "Delete" => [:delete],
+    # A note's Delete removes the mirror; an actor's own Delete (object = actor) closes its
+    # account here once its server confirms it is gone (`ActorDelete`).
+    "Delete" => [:delete, :actor_delete],
     "Add" => [:pin],
     "Remove" => [:pin],
     "Move" => [:move],

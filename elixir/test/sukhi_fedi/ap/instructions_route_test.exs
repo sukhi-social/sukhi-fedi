@@ -29,13 +29,17 @@ defmodule SukhiFedi.AP.InstructionsRouteTest do
     assert Route.forwarded("Announce") == [:materialize_boost, :relayed]
   end
 
+  test "a Delete is offered to the note mirror and to the actor's own close" do
+    assert Route.trusted("Delete") == [:delete, :actor_delete]
+  end
+
   test "Block and Flag are accepted with nothing acting on them" do
     assert Route.trusted("Block") == []
     assert Route.trusted("Flag") == []
   end
 
   test "a forwarded copy never reaches a handler that trusts the inline body" do
-    inline = [:dm, :mirror_create, :notify_boost, :reaction, :pin, :delete, :move, :undo]
+    inline = [:dm, :mirror_create, :notify_boost, :reaction, :pin, :delete, :actor_delete, :move, :undo]
 
     for kind <- Route.kinds(), step <- Route.forwarded(kind) do
       refute step in inline, "#{kind} forwarded reaches #{step}"
