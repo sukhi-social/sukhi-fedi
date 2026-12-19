@@ -82,6 +82,18 @@ up.on("up:location:changed", () =>
   document.dispatchEvent(new Event("closemenus")),
 );
 
+// 同じオリジンでも、郵便局の頁ではない頁(/ から飛ぶ案内の静的な頁、/about/ など)は、
+// Unpoly に差し込ませない。差し込むと、あちらの CSS がこちらの画面に混ざって崩れる。丸ごと読みなおす。
+// 目印は、郵便局の頁なら必ず持つ app.js。頁まるごと(<html>)の返事だけを見る(断片は触らない)。
+up.on("up:fragment:loaded", (event) => {
+  const res = event.response;
+  const text = res?.text;
+  if (!res?.ok || typeof text !== "string") return;
+  if (!/<html[\s>]/i.test(text) || text.includes("/assets/js/app.js")) return;
+  event.preventDefault();
+  location.assign(res.url);
+});
+
 // 「もっと読む」で足されたものは、ふわっと入る。
 up.on("up:fragment:inserted", (_event, fragment) => {
   if (

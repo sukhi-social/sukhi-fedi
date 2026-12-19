@@ -176,3 +176,9 @@ test('/.sukhi/web.json: gateway に渡す申告書。道は route() から作ら
   // ドット始まりの道は、申告できない(gateway が捨てる)── 自分から出さない。
   assert.ok(m.claims.every((c) => !c.path.split('/').some((s) => s.startsWith('.'))));
 });
+
+test('app.js: 郵便局の頁ではない頁(静的な案内など)は、差し込まずに丸ごと読みなおす', () => {
+  const src = readFileSync('public/js/app.js', 'utf8');
+  assert.match(src, /text\.includes\("\/assets\/js\/app\.js"\)/);
+  assert.match(src, /location\.assign\(res\.url\)/);
+});
