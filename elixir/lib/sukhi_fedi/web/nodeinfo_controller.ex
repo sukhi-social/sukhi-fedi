@@ -79,12 +79,22 @@ defmodule SukhiFedi.Web.NodeinfoController do
       # 招待制サーバ。完全 open になる日が来たら
       # `SukhiFedi.Config` か runtime env でひっくり返せるようにする。
       openRegistrations: false,
-      metadata: %{}
+      # what Misskey-family servers and directories read for the name and logo
+      metadata: site_metadata()
     }
 
     conn
     |> put_resp_content_type("application/json")
     |> send_resp(200, JSON.encode!(body))
+  end
+
+  defp site_metadata do
+    config = Application.get_env(:sukhi_fedi, :instance_config, %{})
+
+    %{
+      nodeName: Map.get(config, "site_name", "sukhi-fedi"),
+      iconUrl: SukhiShared.InstanceLogo.url(SukhiFedi.Config.domain!(), config["site_logo"])
+    }
   end
 
   # by their authors: asking every note whether it has no domain reads them all

@@ -45,6 +45,7 @@ defmodule SukhiApi.Capabilities.MastodonInstance do
     body = %{
       uri: domain,
       title: title,
+      thumbnail: logo_url(domain),
       short_description: "ActivityPub server (sukhi-fedi)",
       description: "ActivityPub server (sukhi-fedi)",
       email: "",
@@ -71,6 +72,7 @@ defmodule SukhiApi.Capabilities.MastodonInstance do
   def instance_v2(_req) do
     domain = SukhiApi.Config.domain!()
     title = Application.get_env(:sukhi_api, :title, "sukhi-fedi")
+    logo = logo_url(domain)
 
     body = %{
       domain: domain,
@@ -79,9 +81,10 @@ defmodule SukhiApi.Capabilities.MastodonInstance do
       source_url: "https://github.com/f3liz-casa/sukhi-fedi",
       description: "ActivityPub server (sukhi-fedi)",
       usage: %{users: %{active_month: 0}},
-      thumbnail: %{
-        url: Application.get_env(:sukhi_api, :site_logo) || "https://#{domain}/favicon.png"
-      },
+      thumbnail: %{url: logo},
+      # Mastodon 4.3+: the site icon, in the sizes clients ask for. One
+      # image serves every size (the client scales it).
+      icon: for(size <- ["64x64", "192x192", "512x512"], do: %{src: logo, size: size}),
       languages: ["en", "ja"],
       configuration: %{
         # streaming intentionally omitted — see instance_v1/1.
@@ -130,6 +133,10 @@ defmodule SukhiApi.Capabilities.MastodonInstance do
 
     json(200, body)
   end
+
+  # `site_logo` may be a `/…` path; other servers need the whole URL.
+  defp logo_url(domain),
+    do: SukhiShared.InstanceLogo.url(domain, Application.get_env(:sukhi_api, :site_logo))
 
   # Whether a newcomer needs an invite code. Mastodon has no field for
   # "invite-only", and `approval_required` is the nearest one clients

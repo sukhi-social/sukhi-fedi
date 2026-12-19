@@ -21,7 +21,7 @@ defmodule SukhiApi.Capabilities.MastodonInstanceTest do
 
   setup do
     prev =
-      for k <- [:gateway_rpc_impl, :enabled_addons, :fake_contact],
+      for k <- [:gateway_rpc_impl, :enabled_addons, :fake_contact, :site_logo],
           do: {k, Application.get_env(:sukhi_api, k)}
 
     Application.put_env(:sukhi_api, :gateway_rpc_impl, FakeRpc)
@@ -82,5 +82,16 @@ defmodule SukhiApi.Capabilities.MastodonInstanceTest do
 
     Application.put_env(:sukhi_api, :gateway_rpc_impl, Down)
     assert get("/api/v1/instance")["contact_account"] == nil
+  end
+
+  test "a path in site_logo reaches other servers as a whole URL, in v1 and v2" do
+    Application.put_env(:sukhi_api, :site_logo, "/uploads/logo.png")
+    logo = "http://localhost:4000/uploads/logo.png"
+
+    assert get("/api/v1/instance")["thumbnail"] == logo
+
+    v2 = get("/api/v2/instance")
+    assert v2["thumbnail"] == %{"url" => logo}
+    assert Enum.all?(v2["icon"], &(&1["src"] == logo))
   end
 end
