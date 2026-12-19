@@ -15,6 +15,8 @@ defmodule SukhiFedi.AP.MediaIngest do
 
   import SukhiShared.Uuid, only: [is_uuid: 1]
 
+  require Logger
+
   alias SukhiFedi.Addons.Media
   alias SukhiFedi.Repo
   alias SukhiFedi.Views.Note
@@ -66,6 +68,23 @@ defmodule SukhiFedi.AP.MediaIngest do
   end
 
   def create(_account_id, _), do: []
+
+  @doc """
+  `Media.mark_attached/1` for media a note already names, after the write that named them. The
+  note is written by then, so a failure here is logged and not passed on: the media stay usable,
+  only `update_media/3` is not refused for them yet.
+  """
+  @spec stamp_attached([String.t()]) :: :ok
+  def stamp_attached([]), do: :ok
+
+  def stamp_attached(media_ids) do
+    Media.mark_attached(media_ids)
+    :ok
+  rescue
+    e ->
+      Logger.warning("stamping media attached: #{Exception.message(e)}")
+      :ok
+  end
 
   @doc "True when the note already names at least one media."
   @spec has_media?(String.t()) :: boolean()

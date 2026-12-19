@@ -11,7 +11,6 @@ defmodule SukhiFedi.AP.Instructions.Mirror do
   alias SukhiFedi.AP.Instructions.{Extract, Resolve}
   alias SukhiFedi.AP.{Emojis, MediaIngest, Published}
   alias SukhiFedi.{Notifications, Polls, Repo}
-  alias SukhiFedi.Addons.Media
   alias SukhiFedi.Schema.Account
   alias SukhiFedi.Views.Note
 
@@ -183,7 +182,7 @@ defmodule SukhiFedi.AP.Instructions.Mirror do
     with ap_id when is_binary(ap_id) <- Extract.extract_object_id(object),
          true <- Extract.same_host?(ap_id, actor_uri),
          %Note{} = note <- Repo.get_by(Note, ap_id: ap_id) do
-      apply_update(note, object)
+      apply_update(note, object, actor_uri)
     end
 
     :ok
@@ -191,10 +190,26 @@ defmodule SukhiFedi.AP.Instructions.Mirror do
 
   def maybe_handle_update(_), do: :ok
 
-  # The edit `object` onto `note` as it was read. Public for the tests, which hand it a note read
-  # before another write.
+  # The edit `object` from `actor_uri` onto `note` as it was read. Public for the tests, which hand
+  # it a note read before another write.
+  #
+  # A shell (`SukhiFedi.RemoteRetention`) is filled only by its own author, and only with an edit
+  # that the origin still shows to everyone (public or unlisted), as `Federation.NoteRefill`
+  # would fill it. Any other edit leaves the shell as it is: its media are not made, and the row
+  # does not become an ordinary note under an audience the edit no longer has.
   @doc false
-  def apply_update(%Note{} = note, object) do
+  def apply_update(%Note{hollowed_at: %DateTime{}} = note, object, actor_uri) do
+    if fills_shell?(note, object, actor_uri), do: write_edit(note, object), else: {:ok, note}
+  end
+
+  def apply_update(%Note{} = note, object, _actor_uri), do: write_edit(note, object)
+
+  defp fills_shell?(%Note{account_id: account_id}, object, actor_uri) do
+    Extract.visibility_from(object) in SukhiFedi.Visibility.public_only() and
+      match?(%Account{id: ^account_id}, SukhiFedi.Accounts.by_actor_uri(actor_uri))
+  end
+
+  defp write_edit(%Note{} = note, object) do
     attrs =
       %{
         "content" => Extract.content_with_title(object),
@@ -214,7 +229,7 @@ defmodule SukhiFedi.AP.Instructions.Mirror do
           ok
 
         media_ids ->
-          Media.mark_attached(media_ids)
+          MediaIngest.stamp_attached(media_ids)
           ok
       end
     end
@@ -243,6 +258,11 @@ defmodule SukhiFedi.AP.Instructions.Mirror do
   # `hollowed_at`) and leaves this edit alone.
   @body_fields [:content, :title, :cw, :sensitive, :emojis, :mfm, :tags]
 
+  # An edit the changeset already refuses (a body over the limit) writes nothing, so it makes no
+  # media either.
+  defp fill_shell(%Ecto.Changeset{valid?: false} = changeset, _note, _attrs, _object),
+    do: changeset
+
   defp fill_shell(changeset, %Note{hollowed_at: %DateTime{}} = note, %{"content" => _}, object) do
     media_ids = MediaIngest.create(note.account_id, object["attachment"])
 
@@ -253,6 +273,8 @@ defmodule SukhiFedi.AP.Instructions.Mirror do
     |> Ecto.Changeset.put_change(:hollowed_at, nil)
     |> Ecto.Changeset.put_change(:refilled_at, DateTime.utc_now() |> DateTime.truncate(:second))
     |> Ecto.Changeset.force_change(:media_ids, media_ids)
+    # what the origin says now, as a refill writes it
+    |> Ecto.Changeset.force_change(:visibility, Extract.visibility_from(object))
   end
 
   defp fill_shell(changeset, _note, _attrs, _object), do: changeset

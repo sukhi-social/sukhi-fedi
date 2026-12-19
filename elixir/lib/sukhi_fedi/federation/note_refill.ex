@@ -22,7 +22,7 @@ defmodule SukhiFedi.Federation.NoteRefill do
   require Logger
 
   alias SukhiFedi.{Accounts, Repo, RemoteRetention, Visibility}
-  alias SukhiFedi.Addons.{Media, Moderation}
+  alias SukhiFedi.Addons.Moderation
   alias SukhiFedi.AP.{Emojis, MediaIngest}
   alias SukhiFedi.AP.Instructions.Extract
   alias SukhiFedi.Federation.FedifyClient
@@ -207,7 +207,7 @@ defmodule SukhiFedi.Federation.NoteRefill do
         |> Repo.update(stale_error_field: :hollowed_at)
         |> case do
           {:ok, filled} ->
-            if media_ids != [], do: Media.mark_attached(media_ids)
+            MediaIngest.stamp_attached(media_ids)
             {:ok, filled}
 
           {:error, %Ecto.Changeset{errors: [{:hollowed_at, _} | _]}} ->

@@ -41,8 +41,10 @@ defmodule SukhiFedi.Federation.NoteFetcher do
       %Note{} = n ->
         with {:ok, n} <- admit({:ok, n}, allowed) do
           # Someone points at a shell again (a boost, a reply, a quote): fill it for later. Only
-          # a note this caller may take; a refused one is left as it is.
-          NoteRefill.refill_later([n])
+          # a note this caller may take, and only for a caller that takes any visibility: a
+          # refill writes what the origin serves now, which a restricted caller (a relay) did not
+          # ask for. A refused one is left as it is.
+          if allowed == nil, do: NoteRefill.refill_later([n])
           {:ok, n}
         end
 

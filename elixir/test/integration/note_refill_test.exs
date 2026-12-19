@@ -217,13 +217,52 @@ defmodule SukhiFedi.Integration.NoteRefillTest do
 
       # then the edit, which read the note while it was still a shell
       newer = public_note(base <> "/notes/10", author.actor_uri, "<p>the newer body</p>")
-      assert {:ok, _} = SukhiFedi.AP.Instructions.Mirror.apply_update(shell, newer)
+      assert {:ok, _} = SukhiFedi.AP.Instructions.Mirror.apply_update(shell, newer, author.actor_uri)
 
       assert %Note{content: content, media_ids: [], tags: [], cw: cw, hollowed_at: nil} =
                Repo.get(Note, shell.id)
 
       assert content =~ "the newer body"
       assert cw in [nil, ""]
+    end
+
+    test "an edit that no longer shows the post to everyone leaves the shell as it is",
+         %{mock_remote_url: base, author: author} do
+      shell = shell!(author, base <> "/notes/11")
+
+      followers_only =
+        base
+        |> Kernel.<>("/notes/11")
+        |> public_note(author.actor_uri, "<p>for followers now</p>")
+        |> Map.put("to", [author.actor_uri <> "/followers"])
+        |> Map.put("attachment", [image(base <> "/media/11.png")])
+
+      update = %{"type" => "Update", "actor" => author.actor_uri, "object" => followers_only}
+      assert :ok = SukhiFedi.AP.Instructions.Mirror.maybe_handle_update(update)
+
+      assert %Note{content: "", media_ids: [], hollowed_at: %DateTime{}, visibility: "public"} =
+               Repo.get(Note, shell.id)
+    end
+
+    test "an edit from another actor of the same server leaves the shell as it is",
+         %{mock_remote_url: base, author: author} do
+      shell = shell!(author, base <> "/notes/12")
+
+      insert_account!(%Account{
+        username: "refill_other",
+        display_name: "refill_other",
+        summary: "",
+        domain: URI.parse(base).host,
+        actor_uri: base <> "/users/refill_other",
+        inbox_url: base <> "/users/refill_other/inbox"
+      })
+
+      object = public_note(base <> "/notes/12", base <> "/users/refill_other", "<p>not theirs</p>")
+
+      assert {:ok, _} =
+               SukhiFedi.AP.Instructions.Mirror.apply_update(shell, object, base <> "/users/refill_other")
+
+      assert %Note{content: "", hollowed_at: %DateTime{}} = Repo.get(Note, shell.id)
     end
 
     test "a note that is not a shell is handed back as it is", %{author: author} do
