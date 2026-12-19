@@ -8,8 +8,8 @@ defmodule SukhiFedi.Relays do
   A subscription is an outbound `Follow` whose object is the literal
   `as:Public` URI, sent to the relay's inbox and signed by a local
   actor (the admin who added it — this server has no instance actor).
-  The relay answers `Accept` (→ `accept/1`, state `accepted`) or
-  `Reject` (→ `reject/1`); only `accepted` rows join the outbound
+  The relay answers `Accept` (state `accepted`) or `Reject` (state
+  `rejected`), both through `settle/3`; only `accepted` rows join the outbound
   fan-out (`get_active_inbox_urls/0`, read by the delivery node) and
   only their host is trusted as a relayed *source*
   (`accepted_host?/1`, read by `AP.Instructions`).
@@ -99,11 +99,52 @@ defmodule SukhiFedi.Relays do
     end
   end
 
-  @doc "Mark a relay accepted (we received `Accept` from its actor)."
-  def accept(actor_uri) when is_binary(actor_uri), do: set_state(actor_uri, "accepted")
+  @doc """
+  A relay's answer to our subscription: `state` is `"accepted"` (an
+  `Accept`) or `"rejected"` (a `Reject`), `object` is what the answer says
+  it answers.
 
-  @doc "Mark a relay rejected (we received `Reject` from its actor)."
-  def reject(actor_uri) when is_binary(actor_uri), do: set_state(actor_uri, "rejected")
+  It settles the row only when the answer comes from the relay's actor
+  **and** answers the `Follow` we sent it (`answers_our_follow?/2`). A relay
+  actor may answer other things too: a Reject of some other Follow, or an
+  Accept of a QuoteRequest, used to flip the subscription as well, because
+  the actor alone was the gate (sara/PLAN.md §1.2 on #223).
+  """
+  @spec settle(String.t(), term(), String.t()) :: :ok
+  def settle(actor_uri, object, state)
+      when is_binary(actor_uri) and state in ["accepted", "rejected"] do
+    case get_by_actor_uri(actor_uri) do
+      %Relay{} = relay ->
+        if answers_our_follow?(relay, object), do: set_state(actor_uri, state)
+        :ok
+
+      nil ->
+        :ok
+    end
+  end
+
+  @doc """
+  True when `object` (the `object` of an Accept or Reject) is the `Follow`
+  we sent `relay`: its id is ours, or it is an embedded `Follow` of
+  `as:Public` (some relays echo the activity without its id, some echo only
+  the id).
+
+  A row from before `follow_activity_id` existed has no id to compare, so
+  for it a bare id is still taken at its word, as every answer was before.
+  """
+  @spec answers_our_follow?(Relay.t(), term()) :: boolean()
+  def answers_our_follow?(%Relay{follow_activity_id: id}, object) do
+    cond do
+      public_follow?(object) -> true
+      is_binary(id) -> Extract.extract_uri(object) == id
+      true -> is_binary(object)
+    end
+  end
+
+  defp public_follow?(%{"type" => "Follow", "object" => target}),
+    do: target |> Extract.extract_uri() |> Extract.public?()
+
+  defp public_follow?(_), do: false
 
   @doc "List all relays, newest first."
   def list do
