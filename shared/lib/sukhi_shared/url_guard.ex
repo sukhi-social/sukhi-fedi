@@ -16,8 +16,8 @@ defmodule SukhiShared.UrlGuard do
   rebinding) is rejected too.
 
   This is the one copy: the gateway and the delivery node both call it (it
-  lives in `shared/`, a path dependency of each). Change a rule here and add
-  a row to `shared/test/url_guard_test.exs`.
+  lives in `shared/`, a path dependency of each). Change a row of the table
+  below and add an example to `shared/test/fixtures/url_guard_ips.json`.
   """
 
   import Bitwise
@@ -104,61 +104,115 @@ defmodule SukhiShared.UrlGuard do
     end
   end
 
-  # ── IPv4 ───────────────────────────────────────────────────────────────
-  defp public_ip?({a, b, c, _d}) do
-    cond do
-      a == 0 -> false
-      a == 10 -> false
-      a == 127 -> false
-      a == 169 and b == 254 -> false
-      a == 172 and b in 16..31 -> false
-      a == 192 and b == 168 -> false
-      # 192.0.0.0/24 (IETF protocol assignments) and 192.0.2.0/24 (TEST-NET-1)
-      # only. `b == 0` refused 192.0.0.0/16 whole, which swallowed
-      # 192.0.64.0/18 — Automattic's (Gravatar, WordPress.com) ordinary public
-      # space; a remote avatar there came back 502 from /proxy/avatar
-      # (2026-09-22).
-      a == 192 and b == 0 and c in [0, 2] -> false
-      a == 100 and b in 64..127 -> false
-      a >= 224 -> false
-      true -> true
+  # ── The address table ──────────────────────────────────────────────────
+  #
+  # Every range that is not public, one row each: a name, a CIDR, and what
+  # the row does. `:refuse` refuses the address. `{:inner_v4, shift}` means
+  # the IPv6 address carries an IPv4 one (at `ip >>> shift`, 32 bits), and
+  # that inner address is judged by the IPv4 rows. Anything no row covers is
+  # public.
+  #
+  # The rows of one family never overlap, so their order says nothing and
+  # the row that refused an address is the only one that could have
+  # (`shared/test/url_guard_test.exs` checks this). Before the table, `::1`
+  # and `::` had rows of their own inside `::/96`, and which name a refusal
+  # got depended on the order of the clauses (sara/PLAN.md §1.5 on #223).
+  #
+  # `sara/fedi/ipguard.sara` (#223) is the same table written in sara;
+  # `shared/test/fixtures/url_guard_ips.json` is the set of examples both
+  # should answer alike.
+  @rows [
+    # IPv4
+    {"this network", "0.0.0.0/8", :refuse},
+    {"private", "10.0.0.0/8", :refuse},
+    {"carrier-grade NAT", "100.64.0.0/10", :refuse},
+    {"loopback", "127.0.0.0/8", :refuse},
+    {"link-local", "169.254.0.0/16", :refuse},
+    {"private", "172.16.0.0/12", :refuse},
+    # 192.0.0.0/24 (IETF protocol assignments) and 192.0.2.0/24 (TEST-NET-1)
+    # only. Refusing 192.0.0.0/16 whole swallowed 192.0.64.0/18, Automattic's
+    # (Gravatar, WordPress.com) ordinary public space; a remote avatar there
+    # came back 502 from /proxy/avatar (2026-09-22).
+    {"IETF protocol assignments", "192.0.0.0/24", :refuse},
+    {"documentation (TEST-NET-1)", "192.0.2.0/24", :refuse},
+    {"private", "192.168.0.0/16", :refuse},
+    {"multicast and reserved", "224.0.0.0/3", :refuse},
+    # IPv6
+    # The deprecated IPv4-compatible form; `::` and `::1` are inside it.
+    {"IPv4-compatible (unspecified, loopback)", "::/96", :refuse},
+    {"IPv4-mapped", "::ffff:0:0/96", {:inner_v4, 0}},
+    # NAT64 and 6to4 carry an IPv4 address inside the IPv6 one. A host whose
+    # AAAA record is `64:ff9b::7f00:1` names 127.0.0.1 through a translator.
+    {"NAT64", "64:ff9b::/96", {:inner_v4, 0}},
+    {"local-use NAT64", "64:ff9b:1::/48", :refuse},
+    {"discard-only", "100::/64", :refuse},
+    {"Teredo", "2001::/32", :refuse},
+    {"documentation", "2001:db8::/32", :refuse},
+    {"6to4", "2002::/16", {:inner_v4, 80}},
+    {"unique local", "fc00::/7", :refuse},
+    {"link-local", "fe80::/10", :refuse},
+    {"multicast", "ff00::/8", :refuse}
+  ]
+
+  @table (for {name, cidr, action} <- @rows do
+            [addr, len] = String.split(cidr, "/")
+            {:ok, ip} = addr |> String.to_charlist() |> :inet.parse_address()
+            words = Tuple.to_list(ip)
+            {family, width} = if length(words) == 4, do: {:v4, 8}, else: {:v6, 16}
+            bits = width * length(words)
+            lo = Enum.reduce(words, 0, fn w, acc -> (acc <<< width) ||| w end)
+            hi = lo ||| ((1 <<< (bits - String.to_integer(len))) - 1)
+            %{name: name, cidr: cidr, family: family, lo: lo, hi: hi, action: action}
+          end)
+
+  @doc """
+  The table `check_ip/1` reads: every non-public range, with its name, its
+  CIDR, its family (`:v4` / `:v6`), its first and last address as integers,
+  and its action. For tests (the rows must not overlap) and for anyone
+  holding another implementation of the same rules to this one.
+  """
+  @spec table() :: [map()]
+  def table, do: @table
+
+  @doc """
+  Whether `ip` (an `:inet` address tuple) is public, and if not, which row
+  says so. The only judgement of an address in the guard: `public_host?/1`,
+  `public_addrs/1` and `safe?/1` all come through here.
+
+      iex> SukhiShared.UrlGuard.check_ip({1, 1, 1, 1})
+      :public
+      iex> SukhiShared.UrlGuard.check_ip({10, 0, 0, 1})
+      {:refused, "private 10.0.0.0/8"}
+      iex> SukhiShared.UrlGuard.check_ip({0x2002, 0x0A00, 1, 0, 0, 0, 0, 0})
+      {:refused, "6to4 2002::/16 > private 10.0.0.0/8"}
+
+  Pure: no DNS, no config.
+  """
+  @spec check_ip(term()) :: :public | {:refused, String.t()}
+  def check_ip({_, _, _, _} = ip), do: judge(:v4, to_int(ip, 8))
+  def check_ip({_, _, _, _, _, _, _, _} = ip), do: judge(:v6, to_int(ip, 16))
+  def check_ip(_), do: {:refused, "not an address"}
+
+  defp public_ip?(ip), do: check_ip(ip) == :public
+
+  defp judge(family, n) do
+    case Enum.find(@table, &(&1.family == family and &1.lo <= n and n <= &1.hi)) do
+      nil ->
+        :public
+
+      %{action: :refuse} = row ->
+        {:refused, label(row)}
+
+      %{action: {:inner_v4, shift}} = row ->
+        case judge(:v4, (n >>> shift) &&& 0xFFFFFFFF) do
+          :public -> :public
+          {:refused, inner} -> {:refused, label(row) <> " > " <> inner}
+        end
     end
   end
 
-  # ── IPv6 ───────────────────────────────────────────────────────────────
-  defp public_ip?({0, 0, 0, 0, 0, 0, 0, 1}), do: false
-  defp public_ip?({0, 0, 0, 0, 0, 0, 0, 0}), do: false
+  defp label(%{name: name, cidr: cidr}), do: name <> " " <> cidr
 
-  # IPv4-mapped (::ffff:a.b.c.d) — unwrap and apply the IPv4 rules.
-  defp public_ip?({0, 0, 0, 0, 0, 0xFFFF, x, y}), do: public_ip?(embedded_v4(x, y))
-
-  # ::/96, the deprecated IPv4-compatible form: nothing legitimate lives here.
-  defp public_ip?({0, 0, 0, 0, 0, 0, _, _}), do: false
-
-  # NAT64 (64:ff9b::/96) and 6to4 (2002::/16) carry an IPv4 address inside
-  # the IPv6 one. A host whose AAAA record is `64:ff9b::7f00:1` is a way to
-  # name 127.0.0.1 through a translator, so the embedded address is judged by
-  # the IPv4 rules. The local-use NAT64 prefix (64:ff9b:1::/48) is private.
-  defp public_ip?({0x64, 0xFF9B, 0, 0, 0, 0, x, y}), do: public_ip?(embedded_v4(x, y))
-  defp public_ip?({0x64, 0xFF9B, 1, _, _, _, _, _}), do: false
-  defp public_ip?({0x2002, x, y, _, _, _, _, _}), do: public_ip?(embedded_v4(x, y))
-
-  # Teredo (2001::/32), documentation (2001:db8::/32), discard-only (100::/64).
-  defp public_ip?({0x2001, 0, _, _, _, _, _, _}), do: false
-  defp public_ip?({0x2001, 0xDB8, _, _, _, _, _, _}), do: false
-  defp public_ip?({0x100, 0, 0, 0, _, _, _, _}), do: false
-
-  defp public_ip?({w, _, _, _, _, _, _, _}) do
-    cond do
-      # fc00::/7 unique local, fe80::/10 link-local, ff00::/8 multicast
-      (w &&& 0xFE00) == 0xFC00 -> false
-      (w &&& 0xFFC0) == 0xFE80 -> false
-      (w &&& 0xFF00) == 0xFF00 -> false
-      true -> true
-    end
-  end
-
-  defp public_ip?(_), do: false
-
-  defp embedded_v4(x, y), do: {x >>> 8, x &&& 0xFF, y >>> 8, y &&& 0xFF}
+  defp to_int(ip, width),
+    do: ip |> Tuple.to_list() |> Enum.reduce(0, fn w, acc -> (acc <<< width) ||| w end)
 end
