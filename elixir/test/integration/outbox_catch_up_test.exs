@@ -16,7 +16,7 @@ defmodule SukhiFedi.Integration.OutboxCatchUpTest do
 
   alias SukhiFedi.{AccountRepo, Notes, Repo}
   alias SukhiFedi.Outbox.CatchUp
-  alias SukhiFedi.Schema.OutboxEvent
+  alias SukhiFedi.Schema.{Account, OutboxEvent}
   alias SukhiFedi.Views.Note
 
   @subject "sns.outbox.note.created"
@@ -83,5 +83,10 @@ defmodule SukhiFedi.Integration.OutboxCatchUpTest do
 
     CatchUp.run(now: DateTime.utc_now())
     assert events(note.id) == []
+  end
+
+  defp create_account!(username) do
+    %Account{username: username, display_name: username, summary: ""}
+    |> insert_account!()
   end
 end
