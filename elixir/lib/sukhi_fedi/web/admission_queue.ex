@@ -120,10 +120,13 @@ defmodule SukhiFedi.Web.AdmissionQueue do
   """
   @spec heavy?(Plug.Conn.t()) :: boolean()
   def heavy?(%Plug.Conn{} = conn) do
-    conn.method not in ["GET", "HEAD"] or
-      get_req_header(conn, "authorization") != [] or
-      get_req_header(conn, "x-queue-ticket") != [] or
-      Regex.match?(~r/(^|&)(max_id|since_id|min_id|offset)=/, conn.query_string)
+    # The introspection client has no ticket to come back with, and every
+    # request it serves waits on this one.
+    not SukhiFedi.OAuth.Introspection.request?(conn) and
+      (conn.method not in ["GET", "HEAD"] or
+         get_req_header(conn, "authorization") != [] or
+         get_req_header(conn, "x-queue-ticket") != [] or
+         Regex.match?(~r/(^|&)(max_id|since_id|min_id|offset)=/, conn.query_string))
   end
 
   @doc "`:background` when the client says nobody is watching; else `:interactive`."

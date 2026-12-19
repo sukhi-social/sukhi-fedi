@@ -17,14 +17,31 @@ defmodule SukhiFedi.OAuth.Introspection do
 
   @doc "Whether `authorization` (the header's value) is the client's Basic credentials."
   @spec client?(String.t() | nil) :: boolean()
-  def client?("Basic " <> given) do
-    case client() do
-      {id, secret} -> Plug.Crypto.secure_compare(given, Base.encode64(id <> ":" <> secret))
-      nil -> false
+  def client?(authorization) when is_binary(authorization) do
+    # The scheme's name is case-insensitive (RFC 9110 §11.1). The values are
+    # compared as sent: config/runtime.exs keeps them to characters that
+    # form-encoding (RFC 6749 §2.3.1) leaves unchanged.
+    with [scheme, given] <- String.split(authorization, " ", parts: 2),
+         "basic" <- String.downcase(scheme),
+         {id, secret} <- client() do
+      Plug.Crypto.secure_compare(given, Base.encode64(id <> ":" <> secret))
+    else
+      _ -> false
     end
   end
 
   def client?(_), do: false
+
+  @doc """
+  Whether `conn` is the client itself asking. The gateway's rate limit and
+  admission queue let it through: it asks once for every request it serves,
+  all from one address, and does not wait in line.
+  """
+  @spec request?(Plug.Conn.t()) :: boolean()
+  def request?(%Plug.Conn{request_path: "/oauth/introspect"} = conn),
+    do: conn |> Plug.Conn.get_req_header("authorization") |> List.first() |> client?()
+
+  def request?(_), do: false
 
   @doc """
   Answer the client about `token`. Anything that is not a live token of a
@@ -39,15 +56,18 @@ defmodule SukhiFedi.OAuth.Introspection do
     end
   end
 
+  # Only a token answered as active counts as used.
   defp claims(token) when is_binary(token) and token != "" do
-    case OAuth.verify_bearer(token) do
-      {:ok, %{account: %{domain: nil, suspended_at: nil} = account, app: app, scopes: scopes}} ->
+    case OAuth.peek_bearer(token) do
+      {:ok, %{account: %{domain: nil, suspended_at: nil} = account} = found} ->
+        OAuth.touch_token(found.token_id)
+
         %{
           "active" => true,
           "sub" => account.id,
           "username" => account.username,
-          "scope" => Enum.join(scopes, " "),
-          "client_id" => app.client_id,
+          "scope" => Enum.join(found.scopes, " "),
+          "client_id" => found.app.client_id,
           "token_type" => "Bearer"
         }
 

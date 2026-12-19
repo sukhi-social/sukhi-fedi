@@ -7,7 +7,7 @@ defmodule SukhiFedi.OAuth.Metadata do
 
   The registration and account-page entries are Matrix's, and are there only
   while the `:matrix` addon is on. The introspection endpoint is there only
-  where a client is set for it (`SukhiFedi.OAuth.Introspection`).
+  where it is served and a client is set for it (`SukhiFedi.OAuth.Introspection`).
   """
 
   alias SukhiFedi.Matrix.AccountManagement
@@ -26,6 +26,10 @@ defmodule SukhiFedi.OAuth.Metadata do
       "authorization_endpoint" => base <> "/oauth/authorize",
       "token_endpoint" => base <> "/oauth/token",
       "revocation_endpoint" => base <> "/oauth/revoke",
+      # Credentials are read from the body only; left out, a client would
+      # assume Basic (RFC 8414 §2). Public clients send none.
+      "token_endpoint_auth_methods_supported" => ["client_secret_post", "none"],
+      "revocation_endpoint_auth_methods_supported" => ["client_secret_post", "none"],
       "response_types_supported" => ["code"],
       "response_modes_supported" => ["query", "fragment"],
       "grant_types_supported" => ["authorization_code", "refresh_token"],
@@ -36,7 +40,8 @@ defmodule SukhiFedi.OAuth.Metadata do
   end
 
   defp introspection(base) do
-    if Introspection.configured?() do
+    # The route is the api node's, with the rest of /oauth (:mastodon_api).
+    if Introspection.configured?() and mastodon_api?() do
       %{
         "introspection_endpoint" => base <> "/oauth/introspect",
         "introspection_endpoint_auth_methods_supported" => ["client_secret_basic"]
@@ -44,6 +49,13 @@ defmodule SukhiFedi.OAuth.Metadata do
     else
       %{}
     end
+  end
+
+  # The same reading of the lists as the api node's registry.
+  defp mastodon_api? do
+    enabled = Application.get_env(:sukhi_fedi, :enabled_addons, :all)
+    disabled = Application.get_env(:sukhi_fedi, :disabled_addons, [])
+    (enabled == :all or :mastodon_api in enabled) and :mastodon_api not in disabled
   end
 
   defp matrix(_base, false), do: %{}

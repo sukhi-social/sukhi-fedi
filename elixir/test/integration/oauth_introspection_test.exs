@@ -10,10 +10,11 @@ defmodule SukhiFedi.Integration.OAuthIntrospectionTest do
   @moduletag :integration
 
   import Plug.Test
+  import Ecto.Query
 
   alias SukhiFedi.OAuth
   alias SukhiFedi.OAuth.Introspection
-  alias SukhiFedi.Schema.Account
+  alias SukhiFedi.Schema.{Account, OauthAccessToken}
 
   @secret String.duplicate("s", 32)
   @basic "Basic " <> Base.encode64("sukhi-matrix:" <> @secret)
@@ -54,6 +55,22 @@ defmodule SukhiFedi.Integration.OAuthIntrospectionTest do
             }} = Introspection.introspect(@basic, token)
   end
 
+  test "only a token answered as active is marked as used", %{account: account, token: token} do
+    account
+    |> Ecto.Changeset.change(suspended_at: DateTime.utc_now() |> DateTime.truncate(:second))
+    |> SukhiFedi.AccountRepo.update!()
+
+    assert {:ok, %{"active" => false}} = Introspection.introspect(@basic, token)
+    assert [%{last_used_at: nil}] = tokens_of(account)
+
+    SukhiFedi.AccountRepo.get!(Account, account.id)
+    |> Ecto.Changeset.change(suspended_at: nil)
+    |> SukhiFedi.AccountRepo.update!()
+
+    assert {:ok, %{"active" => true}} = Introspection.introspect(@basic, token)
+    assert [%{last_used_at: %DateTime{}}] = tokens_of(account)
+  end
+
   test "unknown, revoked and suspended are only inactive", %{account: account, token: token} do
     assert {:ok, %{"active" => false} = answer} = Introspection.introspect(@basic, "nope")
     assert map_size(answer) == 1
@@ -91,8 +108,13 @@ defmodule SukhiFedi.Integration.OAuthIntrospectionTest do
 
     assert %{
              "issuer" => "https://sukhi.social/",
-             "introspection_endpoint" => "https://sukhi.social/oauth/introspect"
+             "introspection_endpoint" => "https://sukhi.social/oauth/introspect",
+             "token_endpoint_auth_methods_supported" => ["client_secret_post", "none"]
            } = JSON.decode!(conn.resp_body)
+  end
+
+  defp tokens_of(account) do
+    SukhiFedi.AccountRepo.all(from(t in OauthAccessToken, where: t.account_id == ^account.id))
   end
 
   defp create_account!(username),

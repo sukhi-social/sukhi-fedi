@@ -5,18 +5,9 @@ defmodule SukhiFedi.Web.Router do
 
   @doc false
   def uncounted?(conn),
-    do: SukhiFedi.Web.AdmissionQueue.ticket_due?(conn) or introspection?(conn)
-
-  # The introspection client asks about a token on each request it serves,
-  # all from one address. Only with its own credentials.
-  defp introspection?(%Plug.Conn{request_path: "/oauth/introspect"} = conn) do
-    conn
-    |> Plug.Conn.get_req_header("authorization")
-    |> List.first()
-    |> SukhiFedi.OAuth.Introspection.client?()
-  end
-
-  defp introspection?(_), do: false
+    do:
+      SukhiFedi.Web.AdmissionQueue.ticket_due?(conn) or
+        SukhiFedi.OAuth.Introspection.request?(conn)
 
   alias SukhiFedi.Web.InboxController
   alias SukhiFedi.Web.WebfingerController
