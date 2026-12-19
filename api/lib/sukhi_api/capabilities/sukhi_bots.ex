@@ -8,19 +8,26 @@ defmodule SukhiApi.Capabilities.SukhiBots do
 
       POST /api/v1/sukhi/bots            {username, display_name}   write:accounts + admin
       POST /api/v1/sukhi/bots/:id/token                             write:accounts + admin
+      POST /api/v1/sukhi/bots/:id/matrix_token  {device_id?}        write:accounts + admin
       POST /api/v1/sukhi/tokens          {name, expires_in_days}    write:accounts
 
   最後の一本だけ admin では無く、いま入っている本人が、自分の垢の鍵を
   一本足す。名前と期限(1〜365日)は必須で、古い鍵は閉じない。
 
   一本目の返事にだけ鍵が載る。二本目は鍵の取り替えで、古い鍵は全部
-  その場で閉じる。
+  その場で閉じる(Matrix の鍵も)。
+
+  三本目は、同じ手だけの垢に Matrix の鍵を一本出す。Mastodon の鍵
+  ("read write")では Matrix の入口を通れないので、端末を一つ名乗った
+  別の鍵になる。`device_id` を省くと sukhi が決める。同じ端末でもう一度
+  頼むと、その端末の古い鍵だけ閉じる。matrix アドオンが切れていると断る。
 
   認可は `/api/admin/*` の admin scope ではなく「write scope + admin か」
   ── web も natadeco も token に admin scope を頼んでいないので、板を
   立てる口(`Deco`)と同じ流儀にしている。admin かどうかはルートの
   `admin: true` を見てルーター(`SukhiApi.AdminAuth`)が確かめる。
-  中身は gateway の `SukhiFedi.LocalAccounts.create_bot/2` と `rotate_bot_token/2`。
+  中身は gateway の `SukhiFedi.LocalAccounts.create_bot/2`、`rotate_bot_token/2`、
+  `issue_bot_matrix_token/3`。
   """
 
   use SukhiApi.Capability, addon: :mastodon_api
@@ -35,6 +42,8 @@ defmodule SukhiApi.Capabilities.SukhiBots do
     [
       {:post, "/api/v1/sukhi/bots", &create/1, scope: "write:accounts", admin: true},
       {:post, "/api/v1/sukhi/bots/:id/token", &rotate_token/1, scope: "write:accounts", admin: true},
+      {:post, "/api/v1/sukhi/bots/:id/matrix_token", &matrix_token/1,
+       scope: "write:accounts", admin: true},
       {:post, "/api/v1/sukhi/tokens", &issue_token/1, scope: "write:accounts"}
     ]
   end
@@ -51,6 +60,24 @@ defmodule SukhiApi.Capabilities.SukhiBots do
 
     with {:ok, id} <- SukhiShared.Uuid.cast(req[:path_params]["id"]) do
       call(:rotate_bot_token, [admin.id, id], &ok(200, render(&1)))
+    else
+      _ -> ok(400, %{error: "invalid_id"})
+    end
+  end
+
+  def matrix_token(req) do
+    admin = req.assigns.current_account
+    attrs = Map.take(decode_body(req), ["device_id"])
+
+    with {:ok, id} <- SukhiShared.Uuid.cast(req[:path_params]["id"]) do
+      call(:issue_bot_matrix_token, [admin.id, id, attrs], fn r ->
+        ok(200, %{
+          account: MastodonAccount.render(r.account),
+          token: r.token,
+          device_id: r.device_id,
+          user_id: r.user_id
+        })
+      end)
     else
       _ -> ok(400, %{error: "invalid_id"})
     end

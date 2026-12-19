@@ -155,6 +155,48 @@ defmodule SukhiApi.Capabilities.SukhiBotsTest do
     assert resp.status == 400
   end
 
+  test "Matrix の鍵は admin.id・bot の id・端末だけを gateway へ渡し、鍵と Matrix ID が返る" do
+    signed_in_as(@admin)
+
+    stub([
+      {{:issue_bot_matrix_token, [@u9, @u21, %{"device_id" => "LOKAWORLD01"}]},
+       {:ok,
+        %{
+          account: @bot,
+          token: "mx",
+          device_id: "LOKAWORLD01",
+          user_id: "@shiro:sukhi.social"
+        }}}
+    ])
+
+    {:ok, resp} =
+      post("/api/v1/sukhi/bots/#{@u21}/matrix_token", %{
+        device_id: "LOKAWORLD01",
+        scopes: "admin"
+      })
+
+    assert resp.status == 200
+
+    assert %{
+             "token" => "mx",
+             "device_id" => "LOKAWORLD01",
+             "user_id" => "@shiro:sukhi.social",
+             "account" => %{"username" => "shiro"}
+           } = JSON.decode!(resp.body)
+  end
+
+  test "Matrix の鍵も admin でなければ 403、matrix が切れていれば 422" do
+    {:ok, resp} = post("/api/v1/sukhi/bots/#{@u21}/matrix_token", %{})
+    assert resp.status == 403
+
+    signed_in_as(@admin)
+    stub([{{:issue_bot_matrix_token, [@u9, @u21, %{}]}, {:error, :matrix_disabled}}])
+
+    {:ok, resp} = post("/api/v1/sukhi/bots/#{@u21}/matrix_token", %{})
+    assert resp.status == 422
+    assert %{"error" => "matrix_disabled"} = JSON.decode!(resp.body)
+  end
+
   test "本人が名前と期限つきで鍵を足す(admin でなくてよい・余分な欄は渡らない)" do
     stub([
       {{:issue_personal_token, [@u7, %{"name" => "ci", "expires_in_days" => 30}]},

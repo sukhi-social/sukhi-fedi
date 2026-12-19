@@ -453,6 +453,31 @@ defmodule SukhiFedi.OAuth do
   end
 
   @doc """
+  Mint a token-only account's key for one Matrix device
+  (`LocalAccounts.issue_bot_matrix_token/3`): the Matrix API and that
+  device, no refresh token and no expiry, as `issue_bot_token/2`. The app's
+  ceiling is checked here as for every other grant, so the device id goes
+  through the same rule a Matrix client's own sign-in does.
+  """
+  @spec issue_bot_matrix_token(String.t(), String.t(), String.t()) ::
+          {:ok, map()} | {:error, :invalid_client | :invalid_scope}
+  def issue_bot_matrix_token(app_id, account_id, device_id)
+      when is_uuid(app_id) and is_uuid(account_id) and is_binary(device_id) do
+    # the two Matrix scopes, spelled as `check_scope_subset/2` below reads them
+    scopes = "urn:matrix:client:api:* urn:matrix:client:device:" <> device_id
+
+    case AccountRepo.get(OauthApp, app_id) do
+      nil ->
+        {:error, :invalid_client}
+
+      %OauthApp{} = app ->
+        with :ok <- check_scope_subset(scopes, app.scopes) do
+          mint_token(app_id, account_id, scopes, refresh: false, expires: false)
+        end
+    end
+  end
+
+  @doc """
   Mint one more access token for an ordinary account, valid for
   `ttl_seconds` (the caller has already bounded it). Nothing else the
   account holds is touched — a personal token is added, never a swap.
