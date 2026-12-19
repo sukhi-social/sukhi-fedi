@@ -82,6 +82,8 @@ services:
       # The server's own translator. Empty = none (people can still bring a
       # DeepL key). With `--profile translate`, set it to http://translate:5000.
       LIBRETRANSLATE_URL: ${LIBRETRANSLATE_URL:-}
+      # `closed` stops new applications to join. See docs/JOIN.md.
+      JOIN_APPLICATIONS: ${JOIN_APPLICATIONS:-open}
     labels:
       com.centurylinklabs.watchtower.enable: "true"
     depends_on:

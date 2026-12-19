@@ -245,3 +245,30 @@ test('トップとふつうのログインも、申し込みが先', async () =>
     assert.match(page, /href="\/signup">招待コードで加入する/);
   }
 });
+
+test('申し込みを止めているとき: /join は閉じた案内、入り口は招待コードの加入へ、書き直しのリンクは生きている', async () => {
+  const mock = (closed: number) => fetch(`http://localhost:4198/__mock/join?closed=${closed}`, { method: 'POST' });
+  await mock(1);
+  try {
+    const join = await fetch(`${BASE}/join`);
+    assert.equal(join.status, 403);
+    assert.match(await join.text(), /いまは、加入の申し込みを止めています/);
+
+    const sent = await fetch(`${BASE}/join`, { method: 'POST', headers: { origin: BASE }, body: new URLSearchParams({ email: 'closed@example.test' }) });
+    assert.equal(sent.status, 403);
+    assert.ok(!(await log()).some((l) => l.includes('closed@example.test')), '止めているのに、gateway へ送った');
+
+    for (const path of ['/', '/login?welcome=true']) {
+      const page = await (await fetch(`${BASE}${path}`)).text();
+      assert.match(page, /class="lane-door"[^>]*href="\/signup"/);
+      assert.doesNotMatch(page, /href="\/join"/);
+    }
+    assert.doesNotMatch(await (await fetch(`${BASE}/signup`)).text(), /href="\/join"/);
+
+    // すでに申し込んだ人の編集のリンクは、止めていても開く。
+    assert.equal((await fetch(`${BASE}/join/edit/mock-key`)).status, 200);
+  } finally {
+    await mock(0);
+  }
+  assert.equal((await fetch(`${BASE}/join`)).status, 200);
+});
