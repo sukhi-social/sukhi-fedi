@@ -289,7 +289,7 @@ export function statusCard(ctx: Ctx, s: Status, o: StatusOpts): SafeHtml {
       <span class="boost-row-mark" aria-hidden="true">${icon('repeat')}</span>
       <span class="boost-row-art" aria-hidden="true">${avatar(author.avatar, nameOf(author), 'quote-avatar')}</span>
       ${thumb ? html`<img class="boost-row-thumb" src="${thumb}" alt="" loading="lazy" aria-hidden="true" />` : ''}
-      <span class="boost-compact-preview">${raw(renderEmojis(phrase(toPlainText(s.reblog.content)), s.reblog.emojis))}</span>
+      <span class="boost-compact-preview">${raw(renderEmojis(phrase(decode(toPlainText(s.reblog.content))), s.reblog.emojis))}</span>
     </summary>
     <p class="boost-by">${icon('repeat')} ${boostedLine}</p>
     ${inner(ctx, s.reblog, { ...o, domId: boostInnerId(s.id) })}

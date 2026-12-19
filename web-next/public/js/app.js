@@ -101,9 +101,14 @@ document.addEventListener("alpine:init", () => {
     expanded: false,
     init() {
       if (full) return;
-      this.$nextTick(() => {
+      const measure = () => {
         this.tall = this.$refs.content.scrollHeight > 360;
-      });
+      };
+      this.$nextTick(measure);
+      // ブーストの行のなかは、閉じた <details> の中(display: none)で、まだ高さが 0。
+      // 開いたときに、測りなおす。
+      const box = this.$el.closest("details.boost");
+      if (box) box.addEventListener("toggle", () => box.open && measure());
     },
   }));
 
