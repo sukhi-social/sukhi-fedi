@@ -4,12 +4,14 @@
 **意図:** 動いている sukhi のメモリがどこへ行くかの見当をつけ、Elixir で書くのが不自然なモジュールを sara に移す順番を決める。メモリを減らす手と、sara に移す手を分けて書く。
 **読む人の困りごと(仮説):** 小さい箱(768 MB〜1 GB)で combined を動かすと、BEAM が言うメモリより実際のプロセスがずっと大きく、どこを削ればよいかが分からない。sara に移せば軽くなるのかも分からない。
 
-> 状態: **案。** コードは変えていない。2026-12-17 の main(8ca0609)と、hosigraph の main、cotta と saralib-std の main を読んだ。
+> 状態: **案。段階 0 は入った(#309)。** 本文は 2026-12-17 の main(8ca0609)、hosigraph の main、cotta と saralib-std の main を読んで書き、2026-12-19 に sukhi の main の変化(受信箱の振り分け表、IP の表、#309)を反映した。
+>
+> `#223` の `.sara` ファイル(`sara/fedi/…`)は main にはない。#223 は閉じた試作で、ブランチ `claude/sara-core` にある。下で「#223 の」と書くのは、そこから持ってくるという意味。
 > 自分で測ったのは sara の Port(`sara/matrix/runtime`)だけ。ほかの数字は、リポジトリの文書に書かれた測定(出どころを書く)か、コードを読んだうえでの**推測**で、そう書いてある。動いているサーバーでは測っていない。
 
 ## 先に結論
 
-- **一番大きいのは、BEAM の外にあるメモリだと推測する。** combined のプロセスには、BEAM のほかに hosigraph の GHC と、khana-rkt の Racket が同じプロセスの中にいる(`HOSI_RACKET`)。`:erlang.memory/0` はこの二つを数えない。`SystemMetrics.beam_memory/0` の説明「sukhi-fedi itself」は、もう成り立っていない。
+- **一番大きいのは、BEAM の外にあるメモリだと推測する。** combined のプロセスには、BEAM のほかに hosigraph の GHC と、khana-rkt の Racket が同じプロセスの中にいる(`HOSI_RACKET`)。`:erlang.memory/0` はこの二つを数えない。#309 で RSS と「BEAM の外」が見えるようになったので、この推測は測って確かめられる。
 - **BEAM の中で大きいのは、配達の本文の写し。** 一つの投稿を N か所に配ると、本文が `oban_jobs` に N 回、保管のジョブでさらに N 回入る。
 - **sara に移しても、メモリはほとんど減らない。** sara に移す理由は、全部の場合を挙げる形で規則を書けること(取りこぼしがコンパイルで止まる)と、同じ例で二つの実装を見張れること。メモリを減らすのは段階 0・1 の、sara と関係のない手。
 - **sara は Port で横に置く。** 前例(`SukhiFedi.Matrix.Rules.Sara`)があり、測ると待っているときで 1.6 MB、大きな頼み(77 万字の JSON)でも 12.4 MB だった。NIF は、cotta に「C から呼べるライブラリの形」ができてからの話にする。
@@ -35,7 +37,7 @@
 
 ### 最小で本質的な一歩
 
-**測る口を一つ作る**(段階 0)。RSS と BEAM の数字を並べて出し、その差を「BEAM の外(GHC・Racket・NIF)と、割り当て器の余り」として見えるようにする。どの手が効くかは、この数字が出てから決める。コードの変更は `SystemMetrics` の一か所で済む。
+**測る口を一つ作る**(段階 0、#309 で入った)。RSS と BEAM の数字が並んで出て、その差が「BEAM の外(GHC・Racket・NIF)と、割り当て器の余り」として見える。次は本番で測ること。どの手が効くかは、この数字を見てから決める。
 
 ---
 
@@ -101,7 +103,7 @@ Process.list() |> Enum.map(&{&1, Process.info(&1, [:memory, :registered_name])})
 '
 ```
 
-`VmRSS` から `beam MiB` の `total` を引いた残りが、GHC・Racket・NIF と、BEAM の割り当て器の余り。起動直後、静かなとき、配達が続いたあとの三回を比べると、どれが居座るかが分かる。
+`VmRSS` から `beam MiB` の `total` を引いた残りが、GHC・Racket・NIF と、BEAM の割り当て器の余り。RSS とこの残りは、今は `/admin/system` と `/api/metrics` にも出る(ETS と大きいプロセスの内訳は、上の一行で取る)。起動直後、静かなとき、配達が続いたあとの三回を比べると、どれが居座るかが分かる。
 
 ---
 
@@ -111,7 +113,7 @@ Process.list() |> Enum.map(&{&1, Process.info(&1, [:memory, :registered_name])})
 
 Elixir が得意なのは、プロセス、待つこと、落ちたら起こし直すこと、DB、HTTP。そうでないものは、次の形をしている。
 
-- **閉じた場合分けを、関数の頭のパターンで書いている。** 場合が一つ足りなくても、何も言われずに素通りする(#223 で見つかった「Block を受け取るが誰も処理しない」がこれ)。
+- **閉じた場合分けを、関数の頭のパターンで書いている。** 場合が一つ足りなくても、何も言われずに素通りする(#223 で見つかった「Block を受け取るが誰も処理しない」がこれ。今の main では `AP.Instructions.Route` の表に空の行として書いてある)。
 - **文字を 1 つずつ読む。** binary のパターンで書けるが、字句・構文の形が見えない。
 - **規則の表を `cond` で書いている。** 順番に意味があるのか、重なっていないのかが、形から分からない。
 - **DB も時刻も使わない。** 入れたものだけで答えが決まる。
@@ -122,9 +124,9 @@ Elixir が得意なのは、プロセス、待つこと、落ちたら起こし�
 
 | # | ところ | 行数 | なぜ不自然か | sara に向くか | すでにあるもの |
 |---|---|---|---|---|---|
-| A | 受信箱の分類と振り分け(`Fedi.Inbox`、`AP.Instructions.Extract` / `Route` / `Resolve` / `UndoMatch`) | 約 600 | 16 個の `maybe_*` が頭のパターンで反応する。活動の種類は閉じた和 | 向く | #223 の `sara/fedi/inbox.sara`(13 種、22 例) |
+| A | 受信箱の分類と振り分け(`Fedi.Inbox`、`AP.Instructions.Extract` / `Route` / `Resolve` / `UndoMatch`) | 約 600 | 振り分けは `Route` の表になった。分類は生の JSON のままで、ハンドラーは各自の頭のパターンで中身を確かめる。活動の種類は閉じた和 | 向く | `Route` の表、#223 の `sara/fedi/inbox.sara`(13 種、22 例) |
 | B | 公開範囲と見てよいか(`Visibility`、`Fedi.Audience`、`RelationGate.decide/1`) | 約 210 | 文字列の並びが範囲の代わり。`decide/1` は既に純粋 | 向く | #223 の `audience.sara` |
-| C | URL・IP・origin の判定(`SukhiShared.UrlGuard`、`DeliverySuspension.Origin`) | 約 410 | 遮断の表を `cond` と頭で書いている。重なりが見えない。害が大きい(SSRF、人を黙らせる取り違え) | 向く | #223 の `ipguard.sara`、`addr.sara` |
+| C | URL・IP・origin の判定(`SukhiShared.UrlGuard`、`DeliverySuspension.Origin`) | 約 410 | IP は重ならない行の表になった。origin の側は `cond` と頭のまま。害が大きい(SSRF、人を黙らせる取り違え) | 向く | main の `UrlGuard` の表と `shared/test/fixtures/url_guard_ips.json`、#223 の `ipguard.sara`、`addr.sara` |
 | D | FEP-f799 の通知の形の検査(`DeliverySuspension.Notice.parse/2`) | 約 320 | 下書きの仕様の §6.3〜6.4 を手で並べた形の検査。純粋 | 向く | なし |
 | E | HTTP 署名のヘッダの読み書き(`SukhiShared.HttpSignature` のうち文字の部分) | 約 500 のうち一部 | Signature / Signature-Input(RFC 8941 の構造化フィールド)の構文解析。暗号は `:public_key` に残す | 向く(構文だけ) | なし |
 | F | 本文のテキスト処理(linkify、OpenGraph、HTML の消毒、Markdown) | linkify 134、OG 70、ほかは依存 | 字句の処理。OG は正規表現を毎回コンパイルしている | linkify と OG は向く。消毒と Markdown は大きい | `SukhiFedi.Backend` の差し込み口 4 つ |
@@ -149,7 +151,7 @@ I と J は、不自然でも sara に移さない。I は ojak を本番にす�
 | 代価 | 両側で JSON を作って読む。77 万字の頼みで、読むところから書くところまで 0.19 秒(測った) | 項の変換だけ。ただし 1 ms を超えるなら dirty scheduler |
 | 作るもの | sara2c の C(リポジトリに置く)と `cc` だけ | cotta に「C から呼べるライブラリの形」が要る。2026-12-17 の cotta の main にはまだない(別のところで進んでいると聞いている。確かめていない) |
 
-**Port にする。** 一つの活動に一回呼ぶ程度(受信箱、公開範囲、URL の判定)なら、往復の代価は気にならない。メモリも別のプロセスに分かれ、居座らないことを確かめられる(`PN_STATS=1` で `live=0`)。NIF は、Port の往復が測って重いと分かったものだけ、cotta に形ができてから考える。
+**Port にする。** 一つの活動に一回呼ぶ程度(受信箱、公開範囲、URL の判定)なら、往復の代価は気にならない。メモリも別のプロセスに分かれ、居座らないことを確かめられる(`PN_STATS=1` で `live=0`)。NIF は、Port の往復が測って重いと分かったものだけ、cotta に形ができてから考える。#223 の `PLAN.md` は「本番で呼ぶのは cotta が BEAM から呼べる形を持ってから」としていた。その後 `Matrix.Rules.Sara` の Port ができたので、このプランは Port で先に呼ぶ(§5 の 4 で決める)。
 
 ### 3.2 形
 
@@ -180,8 +182,8 @@ caller → facade → SukhiFedi.Backend.call(seam, …)
 
 ### 段階 0: 測る口(sara なし)
 
-- `SystemMetrics.beam_memory/0` の隣に、プロセスの RSS と「BEAM の外 = RSS − BEAM」を出す。説明の「sukhi-fedi itself」を直す。
-- gov の「サーバーの様子」に、この三つを症状として出す(生の数字は `/api/metrics` に)。
+- **済(#309):** `SystemMetrics` にプロセスの RSS と「BEAM の外 = RSS − BEAM」を足し、`/admin/system`、`/api/metrics`、履歴に出す。
+- 残り: gov の「サーバーの様子」に、この三つを症状として出す。
 - hosigraph に、GHC と Racket のメモリを返す口を頼む(GHC は `getRTSStats`、Racket は `current-memory-use`)。これは hosigraph の側の変更。
 
 ### 段階 1: メモリを減らす(sara なし)。0 の数字を見て、効くものから
@@ -194,8 +196,8 @@ caller → facade → SukhiFedi.Backend.call(seam, …)
 ### 段階 2: sara の土台と、最初の一つ(URL・IP の判定)
 
 - `SukhiFedi.Sara`(Port の pool)と `sukhi-sara` の振り分けを作り、`Matrix.Rules.Sara` をその上に載せ替える。
-- `UrlGuard.public_ip?` を `Backend` の差し込み口にし、#223 の `ipguard.sara` を影で入れる。小さく、純粋で、間違えたときの害が大きいので、最初に見張る価値がある。
-- 例は JSON の fixture にして、Elixir の test と sara の test の両方で通す(#223 の進め方 2)。
+- `UrlGuard` の IP の判定を `Backend` の差し込み口にし、#223 の `ipguard.sara` を影で入れる。main の表は `ipguard.sara` と同じ行を持ち、同じ例の fixture(`shared/test/fixtures/url_guard_ips.json`)もあるので、最初の一つにしやすい。
+- ほかの部分も、例は同じように JSON の fixture にして、Elixir の test と sara の test の両方で通す(#223 の進め方 2)。
 
 ### 段階 3: 公開範囲と origin と f799 の形
 
@@ -204,7 +206,7 @@ caller → facade → SukhiFedi.Backend.call(seam, …)
 
 ### 段階 4: 受信箱の分類と振り分け
 
-- #223 の進め方 1(Elixir の中で `route/2` が手続きの列を返す形にする)を先にやる。それから `inbox.sara` を影に。
+- #223 の進め方 1 のうち、振り分けの表(`AP.Instructions.Route`)は main に入った。残りは、活動を 1 回だけ読んで型にすること。それから `inbox.sara` を影に。
 
 ### 段階 5: Matrix を同じバイナリへ
 
@@ -224,7 +226,7 @@ caller → facade → SukhiFedi.Backend.call(seam, …)
 
 ## 5. 決めてほしいこと
 
-1. 段階 0(測る口)を先にやってよいか。
+1. 段階 0 は入った。本番で三回(起動直後、静かなとき、配達のあと)測って、段階 1 のどれから始めるか。
 2. 配達の本文を一回だけ置く場所: 今の保管(内容で引く)か、outbox の行か。
 3. 小さい箱での Racket の読み手の数(2 を提案)。hosigraph に頼むかどうか。
 4. sara は Port だけで進め、NIF は測ってから、でよいか。
