@@ -112,6 +112,23 @@ test('/welcome: 歓迎の専用頁で、チュートリアル形式の PWA イ�
   assert.match(page, /data-pwa-start/);
 });
 
+test('/welcome: パスキーをすすめるのは、まだ一つも無い人にだけ', async () => {
+  const welcome = async () => (await fetch(`${BASE}/welcome`, { headers: { cookie: 'session_token=mock' } })).text();
+  const set = (none: number) => fetch(`http://localhost:4197/__mock/passkeys?none=${none}`, { method: 'POST' });
+  assert.doesNotMatch(await welcome(), /data-passkey-offer/);
+  await set(1);
+  try {
+    const page = await welcome();
+    assert.match(page, /data-pwa-step="passkey" data-passkey-offer data-shown-as="\?as=[^"]+" hidden/);
+    assert.match(page, /data-passkey-register/);
+    assert.match(page, /data-passkey-later/);
+    // cookie が無ければ、ここでは足せない(manageable: false)。
+    assert.doesNotMatch(await (await fetch(`${BASE}/welcome`)).text(), /data-passkey-offer/);
+  } finally {
+    await set(0);
+  }
+});
+
 test('pwa.js: Chrome の beforeinstallprompt を受け止め、歓迎の頁からインストール推薦を行う', () => {
   const src = readFileSync('public/js/pwa.js', 'utf8');
   assert.match(src, /addEventListener\("beforeinstallprompt"/);
