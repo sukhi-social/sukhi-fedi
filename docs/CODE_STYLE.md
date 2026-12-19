@@ -242,9 +242,12 @@ and don't copy their shape:
 - `Outbox.enqueue_multi/6` writes the PG `outbox` row as the last step of a
   store write (§4's "one `Ecto.Multi`" is step by step here, not one
   transaction across the two):
-  a node that stops between them leaves the store row with no event, and
-  nothing picks those up yet. Keep the outbox step last, so a later step
-  cannot fail after the event is out (docs/ARCHITECTURE.md §5.2).
+  a node that stops between them leaves the store row with no event.
+  `Outbox.CatchUp` queues a local post's `note.created` again; nothing picks
+  up the other events yet. Keep the outbox step last, so a later step
+  cannot fail after the event is out (docs/ARCHITECTURE.md §5.2). A payload
+  that a catch-up must make again is built in one function from what the
+  row keeps (`Notes.Create.created_payload/2`), not in the Multi's closure.
 
 ## 10. Web client: the same rule, in CSS
 
