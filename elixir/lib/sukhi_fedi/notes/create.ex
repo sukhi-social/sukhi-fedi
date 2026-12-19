@@ -208,6 +208,13 @@ defmodule SukhiFedi.Notes.Create do
       # 親の書いた人は書く前に読む: payload は書き込みの途中で作られる。
       reply_author_id = reply_author_id(attrs[:in_reply_to_ap_id])
 
+      # 添付の順番と親の書いた人も残す: store は添付の順番を持たず、
+      # 親はあとで消えるかもしれない。
+      attrs =
+        Map.update!(attrs, :federation, fn f ->
+          Map.merge(f, %{"media_ids" => media_ids, "in_reply_to_author_id" => reply_author_id})
+        end)
+
       # 画像だけの投稿: 本文が空でも、添付があれば通す。添付が自分のもの
       # かは `attach_media` が同じ transaction の中で確かめる。
       Multi.new()
@@ -247,7 +254,8 @@ defmodule SukhiFedi.Notes.Create do
   the note's other fields cannot say comes from `federation`, which `create_status/3` writes
   with the note. `known:` takes what the writer already has, so nothing is read in the middle of
   its write: `:media` (the attachment descriptors) and `:in_reply_to_author_id`; without them
-  they are read from the note's `media_ids` and `in_reply_to_ap_id`. The one place this payload
+  they come from what `federation` kept (the attachments in the author's order, the reply's
+  author as it was), or else from the note's `media_ids` and `in_reply_to_ap_id`. The one place this payload
   is made, so a catch-up (`Outbox.CatchUp`) sends what the post would have sent.
   """
   @spec created_payload(Note.t(), keyword()) :: map()
@@ -269,7 +277,8 @@ defmodule SukhiFedi.Notes.Create do
       sensitive: n.sensitive,
       media:
         Keyword.get_lazy(known, :media, fn ->
-          attachment_descriptors(n.media_ids || [], n.account_id)
+          ids = saved(extras, "media_ids", fn -> n.media_ids end) || []
+          attachment_descriptors(ids, n.account_id)
         end),
       quote_of_ap_id: n.quote_of_ap_id,
       in_reply_to_ap_id: n.in_reply_to_ap_id,
@@ -278,7 +287,7 @@ defmodule SukhiFedi.Notes.Create do
       # Pleroma の `/objects/<uuid>` は、URL に書いた人が出てこない)。
       in_reply_to_author_id:
         Keyword.get_lazy(known, :in_reply_to_author_id, fn ->
-          reply_author_id(n.in_reply_to_ap_id)
+          saved(extras, "in_reply_to_author_id", fn -> reply_author_id(n.in_reply_to_ap_id) end)
         end),
       emojis: n.emojis || [],
       local_only: n.local_only == true,
@@ -296,8 +305,19 @@ defmodule SukhiFedi.Notes.Create do
   end
 
   # The store may hand the map back with string or atom keys.
-  defp extra(extras, key),
-    do: Map.get_lazy(extras, key, fn -> Map.get(extras, String.to_existing_atom(key)) end)
+  defp extra(extras, key), do: saved(extras, key, fn -> nil end)
+
+  # What `federation` kept under `key`, a kept nil included; `fallback` when it has no such key
+  # (a note written before the key was).
+  defp saved(extras, key, fallback) do
+    atom = String.to_existing_atom(key)
+
+    cond do
+      Map.has_key?(extras, key) -> Map.get(extras, key)
+      Map.has_key?(extras, atom) -> Map.get(extras, atom)
+      true -> fallback.()
+    end
+  end
 
   # FEP-1b12 group posting. `group_id` (the group's account id) is the client's
   # way in; a caller-supplied `audience` is checked the same way, so neither

@@ -15,6 +15,7 @@ defmodule SukhiFedi.Outbox.CatchUp do
   local-only post and a direct message are left alone too: the first never federates, the
   second goes out as `sns.outbox.dm.created` and is not written by this path.
 
+  A post deleted meanwhile stays deleted: no Create goes out after its Delete (`queue/1`).
   A second event for the same post is harmless on the far side: delivery keeps one receipt per
   activity and inbox. Two runs at once are kept apart by the worker's uniqueness.
   """
@@ -28,6 +29,7 @@ defmodule SukhiFedi.Outbox.CatchUp do
   alias SukhiFedi.Views.Note
 
   @subject "sns.outbox.note.created"
+  @deleted "sns.outbox.note.deleted"
   # How far back a post is looked at, and the newest minutes left to a write still going on.
   @window_seconds 24 * 60 * 60
   @grace_seconds 5 * 60
@@ -50,20 +52,45 @@ defmodule SukhiFedi.Outbox.CatchUp do
       |> Enum.filter(&catchable?/1)
 
     have = with_event(notes)
-    missing = Enum.reject(notes, &MapSet.member?(have, to_string(&1.id)))
 
-    Enum.each(missing, fn n ->
-      {:ok, _} = Outbox.enqueue(@subject, "note", n.id, Create.created_payload(n))
-    end)
+    queued =
+      notes
+      |> Enum.reject(&MapSet.member?(have, to_string(&1.id)))
+      |> Enum.filter(&queue/1)
 
-    if missing != [] do
+    if queued != [] do
       Logger.warning(
-        "outbox catch-up: queued #{length(missing)} note.created event(s) left unwritten: " <>
-          Enum.map_join(missing, ", ", &to_string(&1.id))
+        "outbox catch-up: queued #{length(queued)} note.created event(s) left unwritten: " <>
+          Enum.map_join(queued, ", ", &to_string(&1.id))
       )
     end
 
-    %{checked: length(notes), queued: length(missing)}
+    %{checked: length(notes), queued: length(queued)}
+  end
+
+  # The post may have been deleted since it was read: the store and the outbox are two writes,
+  # so nothing here can hold the delete back. A post whose Delete row or tombstone is already
+  # there gets no Create. A Delete written between that look and the Create's row is caught on
+  # the delivery node, which sends no Create for a post whose Delete is in the outbox
+  # (`SukhiDelivery.Outbox.Handlers.Notes.created/1`); a later one follows the Create in the
+  # relay's order, so the far side forgets the post.
+  defp queue(%Note{} = n) do
+    if deleted?(n.id) do
+      false
+    else
+      {:ok, _} = Outbox.enqueue(@subject, "note", n.id, Create.created_payload(n))
+      true
+    end
+  end
+
+  defp deleted?(note_id) do
+    AccountRepo.exists?(
+      from(e in OutboxEvent,
+        where:
+          e.aggregate_type == "note" and e.aggregate_id == ^to_string(note_id) and
+            e.subject == ^@deleted
+      )
+    ) or not match?(%Note{}, Repo.get(Note, note_id))
   end
 
   defp catchable?(%Note{} = n) do

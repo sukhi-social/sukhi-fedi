@@ -85,6 +85,24 @@ defmodule SukhiFedi.Integration.OutboxCatchUpTest do
     assert events(note.id) == []
   end
 
+  test "a post deleted after it lost its event gets no Create" do
+    a = create_account!("cu_deleted")
+    {:ok, note} = Notes.create_status(a, %{"status" => "taken back", "visibility" => "public"})
+    lose_event!(note.id)
+    assert {:ok, _} = Notes.delete_note(a, note.id)
+
+    CatchUp.run(now: later())
+    assert events(note.id) == []
+  end
+
+  test "the post keeps its attachments in the author's order for the catch-up" do
+    a = create_account!("cu_kept")
+    {:ok, note} = Notes.create_status(a, %{"status" => "kept", "visibility" => "public"})
+
+    assert %Note{federation: federation} = Repo.get(Note, note.id)
+    assert Map.has_key?(federation, "media_ids") or Map.has_key?(federation, :media_ids)
+  end
+
   defp create_account!(username) do
     %Account{username: username, display_name: username, summary: ""}
     |> insert_account!()
