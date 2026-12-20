@@ -157,11 +157,10 @@ defmodule SukhiFedi.MixProject do
     ]
   end
 
-  # ecto_hosi 0.3.4 (sukhi-social/hosigraph#103, #104: khana-rkt closes the read snapshot a
-  # write leaves behind, so the store file stops growing; `KHANA_CACHE_MB`; a faster EDN
-  # reader); hosigraph-ex is unchanged there, so both take its tag. The image builds libhosi
-  # and khana-rkt from the commit mix.lock pins.
-  @hosigraph "ecto-hosi-v0.3.4"
+  # ecto_hosi 0.3.5 (sukhi-social/hosigraph#110: a schema that only adds attributes no longer
+  # makes the khana again); hosigraph-ex is unchanged there, so both take its tag. The image
+  # builds libhosi and khana-rkt from the commit mix.lock pins.
+  @hosigraph "ecto-hosi-v0.3.5"
 
   defp ecto_hosi_dep do
     case System.get_env("ECTO_HOSI_PATH") do
