@@ -99,8 +99,8 @@ defmodule SukhiApi.Capabilities.MastodonStatuses do
   # WebTransport エッジ karutte の両方へ fanout）。best-effort・レスポンス経路の外。
   # public のみ＝可視性ゲート不要（public は local/home どちらにも出てよい）。unlisted /
   # followers-only / direct の live 配信は後回し（DM は maybe_stream_dm）。
-  defp maybe_stream_new_post(%{visibility: "public"}, rendered, %{username: username})
-       when is_map(rendered) and is_binary(username) do
+  defp maybe_stream_new_post(%{visibility: v}, rendered, %{username: username})
+       when v in [:public, "public"] and is_map(rendered) and is_binary(username) do
     actor_id = "https://#{SukhiApi.Config.domain!()}/users/#{username}"
     Task.start(fn -> GatewayRpc.run(SukhiFedi.Streaming, :publish_new_post, [rendered, actor_id]) end)
     :ok

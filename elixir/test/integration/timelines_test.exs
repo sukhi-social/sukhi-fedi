@@ -55,7 +55,7 @@ defmodule SukhiFedi.Integration.TimelinesTest do
         |> Note.changeset(%{
           account_id: bob.id,
           content: "@alice hey",
-          visibility: "public",
+          visibility: :public,
           in_reply_to_ap_id: "https://#{domain}/users/alice_rep/statuses/1"
         })
         |> Repo.insert!()
@@ -190,7 +190,7 @@ defmodule SukhiFedi.Integration.TimelinesTest do
         |> Note.changeset(%{
           account_id: alice.id,
           content: "nsfw",
-          visibility: "public",
+          visibility: :public,
           sensitive: true
         })
         |> Repo.insert!()
@@ -200,7 +200,7 @@ defmodule SukhiFedi.Integration.TimelinesTest do
         |> Note.changeset(%{
           account_id: alice.id,
           content: "spoiler",
-          visibility: "public",
+          visibility: :public,
           cw: "warning"
         })
         |> Repo.insert!()
@@ -233,7 +233,7 @@ defmodule SukhiFedi.Integration.TimelinesTest do
         |> Note.changeset(%{
           account_id: bob.id,
           content: "nsfw",
-          visibility: "public",
+          visibility: :public,
           sensitive: true
         })
         |> Repo.insert!()
@@ -261,7 +261,7 @@ defmodule SukhiFedi.Integration.TimelinesTest do
         |> Note.changeset(%{
           account_id: bob.id,
           content: "a reply",
-          visibility: "public",
+          visibility: :public,
           in_reply_to_ap_id: "https://remote.example/users/x/statuses/1"
         })
         |> Repo.insert!()
@@ -289,7 +289,7 @@ defmodule SukhiFedi.Integration.TimelinesTest do
         |> Note.changeset(%{
           account_id: bob.id,
           content: "@alice hi",
-          visibility: "public",
+          visibility: :public,
           in_reply_to_ap_id: "https://#{domain}/users/alice_rtm/statuses/1"
         })
         |> Repo.insert!()
@@ -299,7 +299,7 @@ defmodule SukhiFedi.Integration.TimelinesTest do
         |> Note.changeset(%{
           account_id: bob.id,
           content: "talking to someone else",
-          visibility: "public",
+          visibility: :public,
           in_reply_to_ap_id: "https://remote.example/users/x/statuses/1"
         })
         |> Repo.insert!()
@@ -365,7 +365,7 @@ defmodule SukhiFedi.Integration.TimelinesTest do
         |> Note.changeset(%{
           account_id: noisy.id,
           content: "from a noisy place",
-          visibility: "public",
+          visibility: :public,
           ap_id: "https://loud.example/users/noisy/statuses/1",
           domain: "loud.example"
         })
@@ -402,7 +402,7 @@ defmodule SukhiFedi.Integration.TimelinesTest do
         |> Note.changeset(%{
           account_id: friend.id,
           content: "hi from next door",
-          visibility: "public",
+          visibility: :public,
           ap_id: "https://good.example/users/friend/statuses/1",
           domain: "good.example"
         })
@@ -414,7 +414,7 @@ defmodule SukhiFedi.Integration.TimelinesTest do
         |> Note.changeset(%{
           account_id: friend.id,
           content: "just for followers",
-          visibility: "followers",
+          visibility: :followers,
           ap_id: "https://good.example/users/friend/statuses/2",
           domain: "good.example"
         })
@@ -426,7 +426,7 @@ defmodule SukhiFedi.Integration.TimelinesTest do
         |> Note.changeset(%{
           account_id: stranger.id,
           content: "from the firehose",
-          visibility: "public",
+          visibility: :public,
           ap_id: "https://other.example/users/stranger/statuses/1",
           domain: "other.example"
         })

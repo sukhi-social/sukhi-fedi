@@ -144,7 +144,7 @@ defmodule SukhiFedi.Web.CollectionController do
     if account do
       notes =
         from(n in Note,
-          where: n.account_id == ^account.id and n.visibility == "public",
+          where: n.account_id == ^account.id and n.visibility == ^:public,
           order_by: [desc: n.id]
         )
         |> Repo.all()

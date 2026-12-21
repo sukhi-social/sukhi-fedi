@@ -12,7 +12,7 @@ defmodule SukhiFedi.Integration.PreviewCardsTest do
   describe "for_notes/1" do
     test "returns stored cards keyed by note id" do
       alice = %Account{username: "alice_pc", display_name: "alice", summary: ""} |> insert_account!()
-      note = %Note{account_id: alice.id, content: "see example.com", visibility: "public"} |> insert_note!()
+      note = %Note{account_id: alice.id, content: "see example.com", visibility: :public} |> insert_note!()
 
       note
       |> PreviewCard.for_note(%{
@@ -33,7 +33,7 @@ defmodule SukhiFedi.Integration.PreviewCardsTest do
 
     test "is empty for a note with no card" do
       alice = %Account{username: "bob_pc", display_name: "bob", summary: ""} |> insert_account!()
-      note = %Note{account_id: alice.id, content: "no links", visibility: "public"} |> insert_note!()
+      note = %Note{account_id: alice.id, content: "no links", visibility: :public} |> insert_note!()
 
       assert PreviewCards.for_notes([note.id]) == %{}
     end

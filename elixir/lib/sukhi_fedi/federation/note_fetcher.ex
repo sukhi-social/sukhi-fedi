@@ -26,8 +26,8 @@ defmodule SukhiFedi.Federation.NoteFetcher do
   @doc """
   The note at `uri`, from the mirror or fetched from its origin.
 
-  `visibility:` — a list of visibilities the caller will take (default:
-  any). A note outside it is refused with `{:error, :not_visible}`, the
+  `visibility:` — a list of visibilities (`t:SukhiFedi.Visibility.t/0`) the caller will
+  take (default: any). A note outside it is refused with `{:error, :not_visible}`, the
   one we already hold and the one the origin serves alike, and a refused
   fetch writes nothing. A relay uses it: the relay's word that a post is
   public is not the post's, so only what the origin itself serves as

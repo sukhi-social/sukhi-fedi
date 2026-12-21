@@ -508,7 +508,7 @@ defmodule SukhiFedi.Integration.RelaysTest do
     insert_note!(%Note{
       account_id: author.id,
       content: "relayed",
-      visibility: visibility,
+      visibility: SukhiFedi.Visibility.cast(visibility),
       ap_id: ap_id
     })
 

@@ -29,12 +29,12 @@ defmodule SukhiFedi.AP.Instructions.DMs do
   def maybe_handle_dm(%{"type" => "Create", "object" => object, "actor" => actor_uri})
       when is_map(object) and is_binary(actor_uri) do
     # A DM has no Public and no `/followers` audience. Followers-only is
-    # NOT a DM — `Mirror` stores it with `visibility: "followers"` — so
+    # NOT a DM — `Mirror` stores it with `visibility: :followers` — so
     # gate on the same `direct` verdict instead of "non-public", which
     # also matched followers-only and sent it down this path for nothing.
     authors = Extract.authors(object) ++ [actor_uri]
 
-    with "direct" <- Extract.visibility_from(object, authors),
+    with :direct <- Extract.visibility_from(object, authors),
          [_ | _] = local_recipients <- local_recipients(object),
          true <- Extract.same_host?(object["id"], actor_uri),
          author_uri = Extract.extract_uri(object["attributedTo"]) || actor_uri,
@@ -183,7 +183,7 @@ defmodule SukhiFedi.AP.Instructions.DMs do
       "account_id" => account_id,
       "content" => object["content"] || "",
       "ap_id" => object["id"],
-      "visibility" => "direct",
+      "visibility" => :direct,
       "cw" => Extract.content_warning(object),
       "sensitive" => object["sensitive"] == true,
       "emojis" => Emojis.from_tag(object["tag"]),

@@ -16,7 +16,7 @@ defmodule SukhiFedi.SelfCleanup do
   leaning on:
 
     * **pinned** — a note in `pinned_notes` (the featured profile shelf).
-    * **direct (DMs)** — `visibility == "direct"`; conversations aren't posts
+    * **direct (DMs)** — `visibility == :direct`; conversations aren't posts
       to tidy.
 
   `run/3` mirrors `Maintenance.WipeRemote`'s dry-run honesty: `:dry_run` counts
@@ -151,7 +151,7 @@ defmodule SukhiFedi.SelfCleanup do
       end
 
     direct =
-      from(n in base, where: n.visibility == "direct")
+      from(n in base, where: n.visibility == ^:direct)
       |> Repo.aggregate(:count, :id)
 
     %{pinned: pinned, direct: direct}

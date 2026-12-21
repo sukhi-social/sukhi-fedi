@@ -195,7 +195,7 @@ defmodule SukhiFedi.Integration.QuoteFederationTest do
         insert_note!(%Note{
           account_id: author.id,
           content: "old",
-          visibility: "public",
+          visibility: :public,
           ap_id: old,
           quote_of_ap_id: "https://remote.test/users/bob/notes/15",
           published_at: DateTime.utc_now() |> DateTime.truncate(:second)
@@ -211,7 +211,7 @@ defmodule SukhiFedi.Integration.QuoteFederationTest do
       author = create_account!("alice_private")
       bobs_post!(bob, "https://remote.test/users/bob/notes/16")
 
-      for {visibility, n} <- [{"followers", 1}, {"direct", 2}] do
+      for {visibility, n} <- [{:followers, 1}, {:direct, 2}] do
         note =
           insert_note!(%Note{
             account_id: author.id,
@@ -315,7 +315,7 @@ defmodule SukhiFedi.Integration.QuoteFederationTest do
     insert_note!(%Note{
       account_id: aid,
       content: "quoting remote",
-      visibility: "public",
+      visibility: :public,
       quote_of_ap_id: quoted_uri,
       published_at: DateTime.utc_now() |> DateTime.truncate(:second)
     })
@@ -352,7 +352,7 @@ defmodule SukhiFedi.Integration.QuoteFederationTest do
     insert_note!(%Note{
       account_id: id,
       content: "bob's post",
-      visibility: "public",
+      visibility: :public,
       ap_id: uri,
       domain: "remote.test",
       published_at: DateTime.utc_now() |> DateTime.truncate(:second)

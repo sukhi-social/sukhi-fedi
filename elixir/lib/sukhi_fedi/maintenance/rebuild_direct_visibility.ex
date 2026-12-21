@@ -69,7 +69,7 @@ defmodule SukhiFedi.Maintenance.RebuildDirectVisibility do
 
   @doc "Remote notes currently stored as `direct`."
   def target_notes do
-    from(n in Note, where: not is_nil(n.domain) and n.visibility == "direct", order_by: n.id)
+    from(n in Note, where: not is_nil(n.domain) and n.visibility == ^:direct, order_by: n.id)
     |> Repo.all()
   end
 
@@ -109,11 +109,11 @@ defmodule SukhiFedi.Maintenance.RebuildDirectVisibility do
   misread as `direct`, so `public` (Public in `to`) and `unlisted` (Public
   in `cc`) widen the row, and a followers-only audience leaves it as it is.
   """
-  @spec verdict(String.t(), String.t() | nil, map()) :: :keep | {:rewrite, String.t()}
+  @spec verdict(String.t(), String.t() | nil, map()) :: :keep | {:rewrite, :public | :unlisted}
   def verdict(ap_id, stored_content, json) when is_binary(ap_id) and is_map(json) do
     with ^ap_id <- Extract.extract_uri(json),
          true <- same_revision?(stored_content, json),
-         v when v in ["public", "unlisted"] <- Extract.visibility_from(json) do
+         v when v in [:public, :unlisted] <- Extract.visibility_from(json) do
       {:rewrite, v}
     else
       _ -> :keep

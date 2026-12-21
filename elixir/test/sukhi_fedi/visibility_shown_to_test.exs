@@ -15,10 +15,10 @@ defmodule SukhiFedi.VisibilityShownToTest do
 
   # 範囲 => 見てよい間柄
   @table %{
-    "public" => @relations,
-    "unlisted" => @relations,
-    "followers" => [:author, :follower],
-    "direct" => [:author, :recipient]
+    public: @relations,
+    unlisted: @relations,
+    followers: [:author, :follower],
+    direct: [:author, :recipient]
   }
 
   for {v, allowed} <- @table, r <- @relations do
@@ -34,7 +34,7 @@ defmodule SukhiFedi.VisibilityShownToTest do
   end
 
   test "an unknown visibility is shown to its author only" do
-    for v <- [nil, "limited", ""], r <- @relations do
+    for v <- [nil, :limited, ""], r <- @relations do
       assert Visibility.shown_to?(v, r) == (r == :author)
     end
   end

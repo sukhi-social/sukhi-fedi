@@ -71,12 +71,12 @@ defmodule SukhiFedi.Web.MapControllerTest do
         inbox_url: "https://remote.example/users/map_remote/inbox"
       })
 
-    insert_note!(%Note{account_id: local.id, content: "hi", visibility: "public"})
+    insert_note!(%Note{account_id: local.id, content: "hi", visibility: :public})
 
     insert_note!(%Note{
       account_id: remote.id,
       content: "hello",
-      visibility: "public",
+      visibility: :public,
       ap_id: "https://remote.example/notes/map-1",
       domain: "remote.example"
     })
@@ -129,7 +129,7 @@ defmodule SukhiFedi.Web.MapControllerTest do
     insert_note!(%Note{
       account_id: remote.id,
       content: "twinkle",
-      visibility: "public",
+      visibility: :public,
       ap_id: "https://starry.example/notes/map-star-1",
       domain: "starry.example"
     })
@@ -156,7 +156,7 @@ defmodule SukhiFedi.Web.MapControllerTest do
     body = show()
     # キャッシュ窓の内側なので、書き込んでも答えは変わらない。
     local = insert_account!(%Account{username: "map_cache", display_name: "c", summary: ""})
-    insert_note!(%Note{account_id: local.id, content: "cached?", visibility: "public"})
+    insert_note!(%Note{account_id: local.id, content: "cached?", visibility: :public})
     assert show() == body
   end
 end

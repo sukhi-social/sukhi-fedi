@@ -184,7 +184,7 @@ defmodule SukhiFedi.Integration.RebuildFromArchiveTest do
     insert_note!(%Note{
       account_id: author.id,
       content: "body",
-      visibility: "public",
+      visibility: :public,
       ap_id: ap_id,
       domain: URI.parse(ap_id).host,
       cw: opts[:cw],

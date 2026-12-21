@@ -44,7 +44,7 @@ defmodule SukhiFedi.Notes.Create do
         %{
           note_id: note.id,
           account_id: note.account_id,
-          visibility: note.visibility,
+          visibility: SukhiFedi.Visibility.dump(note.visibility),
           content: Note.html(note),
           misskey_content: SukhiFedi.HTML.unescape(note.content),
           emojis: note.emojis || []
@@ -151,7 +151,7 @@ defmodule SukhiFedi.Notes.Create do
     # フォームで来た `"false"` / `"0"` を真と読まない(`!!` だとそう読む)。
     as_article? = truthy?(params[:as_article] || params["as_article"])
 
-    if visibility == "direct" do
+    if visibility == :direct do
       create_direct_status(account_id, params, note_id)
     else
       content = params[:status] || params["status"] || ""
@@ -265,7 +265,7 @@ defmodule SukhiFedi.Notes.Create do
     %{
       note_id: n.id,
       account_id: n.account_id,
-      visibility: n.visibility,
+      visibility: SukhiFedi.Visibility.dump(n.visibility),
       # AP `content` is HTML, so the rendered form is what federates.
       content: Note.html(n),
       # Misskey's private content field is MFM/plain source, not HTML.
@@ -323,14 +323,14 @@ defmodule SukhiFedi.Notes.Create do
   # way in; a caller-supplied `audience` is checked the same way, so neither
   # path can skip the membership and visibility rules. A local `audience` is
   # a deco board, which its own write path (`Deco.Posts`) has authorized.
-  @spec resolve_post_audience(integer(), map(), String.t()) ::
+  @spec resolve_post_audience(integer(), map(), SukhiFedi.Visibility.t()) ::
           {:ok, String.t() | nil, boolean()} | {:error, atom()}
   defp resolve_post_audience(account_id, params, visibility) do
     explicit = params[:audience] || params["audience"]
     group_ref = params[:group_id] || params["group_id"]
 
     cond do
-      visibility == "direct" and (present?(explicit) or present?(group_ref)) ->
+      visibility == :direct and (present?(explicit) or present?(group_ref)) ->
         {:error, :group_visibility_mismatch}
 
       present?(group_ref) ->
@@ -355,7 +355,7 @@ defmodule SukhiFedi.Notes.Create do
 
   defp validate_group_post(account_id, %Account{} = group, visibility) do
     cond do
-      visibility != "public" ->
+      visibility != :public ->
         {:error, :group_visibility_mismatch}
 
       group.actor_type not in [nil, "Group"] ->
@@ -415,7 +415,7 @@ defmodule SukhiFedi.Notes.Create do
       account_id: note.account_id,
       # Without this the Update went to relays and to Public even for a
       # followers-only note (`Fedi.Builders`, `Handlers.Notes.relays_for/1`).
-      visibility: note.visibility,
+      visibility: SukhiFedi.Visibility.dump(note.visibility),
       content: Note.html(note),
       misskey_content: SukhiFedi.HTML.unescape(note.content),
       cw: note.cw,
@@ -510,7 +510,7 @@ defmodule SukhiFedi.Notes.Create do
           content: content,
           cw: params[:spoiler_text] || params["spoiler_text"] || params[:cw] || params["cw"],
           sensitive: params[:sensitive] || params["sensitive"] || false,
-          visibility: "direct"
+          visibility: :direct
         }
         |> resolve_in_reply_to(params)
         |> maybe_extract_emojis()
@@ -1107,7 +1107,12 @@ defmodule SukhiFedi.Notes.Create do
       fn _ -> note.id end,
       fn _ ->
         # `visibility` says whether relays had the note (`Handlers.Notes.relays_for/1`)
-        %{note_id: note.id, ap_id: ap_id, account_id: note.account_id, visibility: note.visibility}
+        %{
+          note_id: note.id,
+          ap_id: ap_id,
+          account_id: note.account_id,
+          visibility: SukhiFedi.Visibility.dump(note.visibility)
+        }
       end
     )
   end
@@ -1130,8 +1135,8 @@ defmodule SukhiFedi.Notes.Create do
     end
   end
 
-  defp normalize_visibility(v) when v in ["public", "unlisted", "followers", "direct"], do: v
-  # Mastodon's "private" maps to our "followers"
-  defp normalize_visibility("private"), do: "followers"
-  defp normalize_visibility(_), do: "public"
+  # What the client sent (a string from the API, an atom from inside this app) as our atom.
+  # Mastodon's "private" is our :followers; anything else unknown posts in public, as before.
+  defp normalize_visibility("private"), do: :followers
+  defp normalize_visibility(v), do: SukhiFedi.Visibility.cast(v) || :public
 end

@@ -157,15 +157,18 @@ defmodule SukhiFedi.MixProject do
     ]
   end
 
-  # ecto_hosi 0.3.5 (sukhi-social/hosigraph#110: a schema that only adds attributes no longer
-  # makes the khana again); hosigraph-ex is unchanged there, so both take its tag. The image
-  # builds libhosi and khana-rkt from the commit mix.lock pins.
-  @hosigraph "ecto-hosi-v0.3.5"
+  # ecto_hosi 0.3.6 (sukhi-social/hosigraph#106: a `hosi_keyword` field may be an `Ecto.Enum`,
+  # which a note's visibility is); hosigraph-ex is unchanged there, so both take its release.
+  # The image builds libhosi and khana-rkt from the commit mix.lock pins.
+  #
+  # Until the tag `ecto-hosi-v0.3.6` is made, both point at its commit on the branch
+  # `claude/ecto-hosi-0.3.6` (0.3.5 with #106 only); the tag replaces the ref.
+  @hosigraph [ref: "fd8b21fe9889d17587b0ac1c3d1fb0a31466f2f6"]
 
   defp ecto_hosi_dep do
     case System.get_env("ECTO_HOSI_PATH") do
       nil ->
-        {:ecto_hosi, github: "sukhi-social/hosigraph", sparse: "ecto_hosi", tag: @hosigraph}
+        {:ecto_hosi, [github: "sukhi-social/hosigraph", sparse: "ecto_hosi"] ++ @hosigraph}
 
       path ->
         {:ecto_hosi, path: path, override: true}
@@ -177,11 +180,7 @@ defmodule SukhiFedi.MixProject do
   defp hosi_dep do
     case System.get_env("HOSI_PATH") do
       nil ->
-        {:hosi,
-         github: "sukhi-social/hosigraph",
-         sparse: "hosigraph-ex",
-         tag: @hosigraph,
-         override: true}
+        {:hosi, [github: "sukhi-social/hosigraph", sparse: "hosigraph-ex"] ++ @hosigraph ++ [override: true]}
 
       path ->
         {:hosi, path: path, override: true}

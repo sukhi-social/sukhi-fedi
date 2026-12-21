@@ -273,7 +273,11 @@ defmodule SukhiApi.Views.MastodonStatus do
   # Our notes store the AP-flavoured "followers"; Mastodon's StatusPrivacy
   # enum calls that "private". A Gson client (Moshidon) rejects the whole
   # status when `visibility` isn't one of its four known values, so map it
-  # and fall back to "public" for anything unexpected.
+  # and fall back to "public" for anything unexpected. A note from the core node holds an atom
+  # (`SukhiFedi.Visibility`); a plain map built here may hold the string.
+  defp mastodon_visibility(v) when is_atom(v) and not is_nil(v),
+    do: mastodon_visibility(Atom.to_string(v))
+
   defp mastodon_visibility("followers"), do: "private"
   defp mastodon_visibility(v) when v in ["public", "unlisted", "private", "direct"], do: v
   defp mastodon_visibility(_), do: "public"

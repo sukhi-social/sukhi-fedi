@@ -256,7 +256,7 @@ defmodule SukhiFedi.Integration.NotificationsTest do
     %Note{
       account_id: account_id,
       content: content,
-      visibility: "public"
+      visibility: :public
     }
     |> insert_note!()
   end

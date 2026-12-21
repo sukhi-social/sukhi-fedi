@@ -421,7 +421,7 @@ defmodule SukhiFedi.Integration.GroupMembershipTest do
   end
 
   defp remote_note!(author, ap_id, extra \\ []) do
-    %Note{content: "hello", visibility: "public", account_id: author.id, ap_id: ap_id}
+    %Note{content: "hello", visibility: :public, account_id: author.id, ap_id: ap_id}
     |> struct(Map.new(extra))
     |> Repo.insert!()
   end

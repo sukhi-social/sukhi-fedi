@@ -471,7 +471,7 @@ DB writes + (sometimes) an Oban job (e.g. an Accept back)
 
 `Instructions.execute/1` also catches incoming `Delete` to scrub local
 object mirrors and `Undo(Follow)` to remove follow rows. DMs are
-materialised into local notes with `visibility = "direct"` and
+materialised into local notes with `visibility = :direct` and
 conversation participants are recorded.
 
 **The signer, not the actor, is what we know.** `execute/3` takes the

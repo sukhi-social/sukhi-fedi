@@ -82,7 +82,7 @@ defmodule SukhiFedi.Integration.WipeRemoteTest do
     insert_note!(%Note{
       account_id: account_id,
       content: "remote body",
-      visibility: "public",
+      visibility: :public,
       ap_id: ap_id,
       domain: URI.parse(ap_id).host
     })
@@ -92,7 +92,7 @@ defmodule SukhiFedi.Integration.WipeRemoteTest do
     insert_note!(%Note{
       account_id: account_id,
       content: content,
-      visibility: "public"
+      visibility: :public
     })
   end
 end

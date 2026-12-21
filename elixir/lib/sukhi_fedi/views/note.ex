@@ -23,9 +23,9 @@ defmodule SukhiFedi.Views.Note do
     mark: :deleted_at
   )
 
-  # A string here, a keyword in the store. The list is `Visibility.all/0`, the one place that
-  # says what this server accepts: a value outside it raises before anything is written.
-  hosi_keyword(:visibility, SukhiFedi.Visibility.all())
+  # An atom here (`Ecto.Enum`), a keyword in the store. The list is `Visibility.all/0`, the one
+  # place that says what this server accepts: a value outside it raises before anything is written.
+  hosi_keyword(:visibility, SukhiFedi.Visibility.keywords())
 
   @primary_key {:id, Ecto.Hosi.UUIDv7, read_after_writes: true}
   schema "notes" do
@@ -50,7 +50,10 @@ defmodule SukhiFedi.Views.Note do
       quote_authorization_ap_id: :quote_authorization
     )
 
-    field :visibility, :string, default: "public", source: :"note/visibility"
+    field :visibility, Ecto.Enum,
+      values: SukhiFedi.Visibility.all(),
+      default: :public,
+      source: :"note/visibility"
     # Locality: nil = local (written here), a host = remote. Derived from `ap_id` when written.
     field :domain, :string, source: :"note/domain"
     # What the author typed, rendered, set once when a local note is written (Markdown → HTML).

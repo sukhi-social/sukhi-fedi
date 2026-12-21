@@ -126,7 +126,10 @@ defmodule SukhiApi.Capabilities.MastodonConversations do
   this guard; kept here so there's one place that decides "is this a
   DM" instead of two that could drift.
   """
-  def maybe_stream_dm(%{visibility: "direct", conversation_ap_id: cid}) when is_binary(cid) do
+  # The note comes from the core node, where its visibility is an atom; a plain map may hold the
+  # string.
+  def maybe_stream_dm(%{visibility: v, conversation_ap_id: cid})
+      when v in [:direct, "direct"] and is_binary(cid) do
     Task.start(fn -> stream_new_dm(cid) end)
     :ok
   end
