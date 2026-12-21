@@ -25,6 +25,14 @@ defmodule SukhiApi.Views.MastodonStatusTest do
       assert MastodonStatus.render(note("direct")).visibility == "direct"
     end
 
+    test "the atom a note from the core node holds maps the same way" do
+      assert MastodonStatus.render(note(:followers)).visibility == "private"
+      assert MastodonStatus.render(note(:public)).visibility == "public"
+      assert MastodonStatus.render(note(:unlisted)).visibility == "unlisted"
+      assert MastodonStatus.render(note(:direct)).visibility == "direct"
+      assert MastodonStatus.render(note(:weird)).visibility == "public"
+    end
+
     test "nil or an unknown value falls back to \"public\" (never null)" do
       assert MastodonStatus.render(note(nil)).visibility == "public"
       assert MastodonStatus.render(note("weird")).visibility == "public"

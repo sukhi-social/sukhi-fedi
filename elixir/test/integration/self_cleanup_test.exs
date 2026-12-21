@@ -173,7 +173,7 @@ defmodule SukhiFedi.Integration.SelfCleanupTest do
   # A direct (DM) note: minimal insert with visibility "direct".
   defp make_dm!(%Account{id: account_id}) do
     %Note{}
-    |> Note.changeset(%{account_id: account_id, content: "secret", visibility: "direct"})
+    |> Note.changeset(%{account_id: account_id, content: "secret", visibility: :direct})
     |> Repo.insert()
   end
 

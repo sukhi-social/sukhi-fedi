@@ -94,7 +94,7 @@ defmodule SukhiFedi.Outbox.CatchUp do
   end
 
   defp catchable?(%Note{} = n) do
-    is_map(n.federation) and n.local_only != true and n.visibility != "direct"
+    is_map(n.federation) and n.local_only != true and n.visibility != :direct
   end
 
   defp with_event([]), do: MapSet.new()

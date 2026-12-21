@@ -34,7 +34,7 @@ defmodule SukhiFedi.Integration.NoteCreateKeysTest do
     alice = create_account!("keys_alice")
 
     assert {:ok, note} =
-             Notes.create_note(%{account_id: alice.id, content: "hello", visibility: "public"})
+             Notes.create_note(%{account_id: alice.id, content: "hello", visibility: :public})
 
     assert note.ap_id =~ ~r{/users/keys_alice/notes/}
   end

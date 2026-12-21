@@ -15,8 +15,8 @@ defmodule SukhiFedi.Maintenance.RebuildDirectVisibilityTest do
 
   describe "verdict/3" do
     test "widens only on the fetched document that names the stored note" do
-      assert {:rewrite, "public"} = verdict(doc(%{"to" => [@public]}))
-      assert {:rewrite, "public"} = verdict(doc(%{"to" => [%{"id" => @public}]}))
+      assert {:rewrite, :public} = verdict(doc(%{"to" => [@public]}))
+      assert {:rewrite, :public} = verdict(doc(%{"to" => [%{"id" => @public}]}))
     end
 
     test "a document with another id (a redirect elsewhere) keeps the row direct" do
@@ -26,7 +26,7 @@ defmodule SukhiFedi.Maintenance.RebuildDirectVisibilityTest do
     end
 
     test "only a Public address widens: followers-only keeps the row direct" do
-      assert {:rewrite, "unlisted"} = verdict(doc(%{"cc" => [@public]}))
+      assert {:rewrite, :unlisted} = verdict(doc(%{"cc" => [@public]}))
 
       assert :keep =
                verdict(
@@ -55,7 +55,7 @@ defmodule SukhiFedi.Maintenance.RebuildDirectVisibilityTest do
       article = doc(%{"type" => "Article", "name" => "Title", "to" => [@public]})
       stored = SukhiFedi.HTML.sanitize(SukhiFedi.AP.Instructions.Extract.content_with_title(article))
 
-      assert {:rewrite, "public"} = RebuildDirectVisibility.verdict(@ap_id, stored, article)
+      assert {:rewrite, :public} = RebuildDirectVisibility.verdict(@ap_id, stored, article)
     end
 
     test "a content that is not text keeps the row instead of failing the run" do

@@ -410,7 +410,7 @@ defmodule SukhiFedi.Integration.NoteFederationTest do
                })
 
       note = Repo.get_by(Note, ap_id: note_uri)
-      assert note.visibility == "direct"
+      assert note.visibility == :direct
       # Authored by the remote sender — not the local recipient.
       assert note.account_id == alice.id
       assert note.conversation_ap_id == note_uri
@@ -659,7 +659,7 @@ defmodule SukhiFedi.Integration.NoteFederationTest do
                  ])
                )
 
-      assert %Note{visibility: "direct"} = Repo.get_by(Note, ap_id: note_uri)
+      assert %Note{visibility: :direct} = Repo.get_by(Note, ap_id: note_uri)
       assert %{unread: true} = participant(note_uri, bob.id)
     end
   end

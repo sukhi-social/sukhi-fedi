@@ -162,7 +162,7 @@ defmodule SukhiFedi.Integration.NoteRefillTest do
         "cc" => ["https://www.w3.org/ns/activitystreams#Public"]
       })
 
-      assert {:ok, %Note{visibility: "unlisted", hollowed_at: nil}} = NoteRefill.refill(shell)
+      assert {:ok, %Note{visibility: :unlisted, hollowed_at: nil}} = NoteRefill.refill(shell)
     end
 
     test "an edit from the origin fills the shell, and a late refill leaves it alone", %{
@@ -240,7 +240,7 @@ defmodule SukhiFedi.Integration.NoteRefillTest do
       update = %{"type" => "Update", "actor" => author.actor_uri, "object" => followers_only}
       assert :ok = SukhiFedi.AP.Instructions.Mirror.maybe_handle_update(update)
 
-      assert %Note{content: "", media_ids: [], hollowed_at: %DateTime{}, visibility: "public"} =
+      assert %Note{content: "", media_ids: [], hollowed_at: %DateTime{}, visibility: :public} =
                Repo.get(Note, shell.id)
     end
 
@@ -266,7 +266,7 @@ defmodule SukhiFedi.Integration.NoteRefillTest do
     end
 
     test "a note that is not a shell is handed back as it is", %{author: author} do
-      note = insert_note!(%Note{account_id: author.id, content: "whole", visibility: "public"})
+      note = insert_note!(%Note{account_id: author.id, content: "whole", visibility: :public})
       assert {:ok, ^note} = NoteRefill.refill(note)
     end
   end
@@ -329,7 +329,7 @@ defmodule SukhiFedi.Integration.NoteRefillTest do
           id: Ids.id_at(days_ago(120)),
           account_id: remote.id,
           content: "filled again",
-          visibility: "public",
+          visibility: :public,
           ap_id: "https://remote.example/notes/refilled"
         })
 
@@ -351,7 +351,7 @@ defmodule SukhiFedi.Integration.NoteRefillTest do
         id: Ids.id_at(days_ago(120)),
         account_id: account_id,
         content: "the old body",
-        visibility: "public",
+        visibility: :public,
         ap_id: ap_id
       })
 
@@ -371,7 +371,7 @@ defmodule SukhiFedi.Integration.NoteRefillTest do
     insert_note!(%Note{
       account_id: account_id,
       content: "remote body",
-      visibility: "public",
+      visibility: :public,
       ap_id: "https://remote.example/notes/#{slug}"
     })
   end

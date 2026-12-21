@@ -48,7 +48,7 @@ defmodule SukhiFedi.Views.Timelines do
           pattern = Map.fetch!(opts, :reply_here)
           where(q, [n], n.account_id not in ^m or like(n.in_reply_to_ap_id, ^pattern))
         end)
-        |> where([n], n.visibility in ["public", "unlisted", "followers"])
+        |> where([n], n.visibility in ^SukhiFedi.Visibility.not_direct())
         |> gate(gates.only_media, fn q, m ->
           where(q, [n], n.account_id not in ^m or not is_nil(n.media_ids))
         end)
@@ -98,7 +98,7 @@ defmodule SukhiFedi.Views.Timelines do
         join: n in Note,
         on: n.id == b.note_id,
         where: b.id in ^ids,
-        where: n.visibility in ["public", "unlisted"],
+        where: n.visibility in ^SukhiFedi.Visibility.public_only(),
         where: is_nil(n.hollowed_at),
         order_by: [desc: b.id],
         limit: ^limit,
@@ -120,7 +120,7 @@ defmodule SukhiFedi.Views.Timelines do
     newest(Note, authors -- Map.get(opts, :hidden, []), limit, opts, fn ids ->
       Note
       |> where([n], n.id in ^ids)
-      |> where([n], n.visibility == "public")
+      |> where([n], n.visibility == ^:public)
       |> skip_shells()
       |> only_media(opts[:only_media])
       |> hide_sensitive(opts[:hide_sensitive])
@@ -133,7 +133,7 @@ defmodule SukhiFedi.Views.Timelines do
 
   defp public_page(opts) do
     Note
-    |> where([n], n.visibility == "public")
+    |> where([n], n.visibility == ^:public)
     |> where([n], n.account_id not in ^Map.get(opts, :hidden, []))
     |> skip_shells()
     |> local_only(Map.get(opts, :local, true))
@@ -148,7 +148,7 @@ defmodule SukhiFedi.Views.Timelines do
 
   defp bubble_page(domains, opts) do
     Note
-    |> where([n], n.visibility == "public" and n.domain in ^domains)
+    |> where([n], n.visibility == ^:public and n.domain in ^domains)
     |> skip_shells()
     |> gate(Map.get(opts, :hidden, []), fn q, m -> where(q, [n], n.account_id not in ^m) end)
     |> only_media(opts[:only_media])
@@ -163,7 +163,7 @@ defmodule SukhiFedi.Views.Timelines do
     name = hashtag |> String.trim_leading("#") |> String.downcase()
 
     Note
-    |> where([n], ^name in n.tags and n.visibility == "public")
+    |> where([n], ^name in n.tags and n.visibility == ^:public)
     |> skip_shells()
     |> local_only(Map.get(opts, :local, true))
     |> only_media(opts[:only_media])

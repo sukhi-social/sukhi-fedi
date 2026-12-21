@@ -111,7 +111,7 @@ defmodule SukhiFedi.AP.Instructions.Relayed do
   defp fetch_from_origin(uri) do
     case origin_gate(uri) do
       :open ->
-        case NoteFetcher.fetch_and_mirror(uri, visibility: ["public"]) do
+        case NoteFetcher.fetch_and_mirror(uri, visibility: [:public]) do
           {:ok, %Note{}} -> :mirrored
           # The origin serves it (or we hold it) as anything but public:
           # the relay said otherwise, and the relay is not the author.
@@ -191,7 +191,7 @@ defmodule SukhiFedi.AP.Instructions.Relayed do
   # "Public" here means AS#Public in `to` — the same reading of an
   # audience every other inbound path uses. An unlisted post (public only
   # in `cc`) is not a relay's to carry, so it stops here.
-  defp public?(map) when is_map(map), do: Extract.visibility_from(map) == "public"
+  defp public?(map) when is_map(map), do: Extract.visibility_from(map) == :public
   defp public?(_), do: false
 
   defp downcase(nil), do: nil

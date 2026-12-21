@@ -71,7 +71,7 @@ defmodule SukhiFedi.Integration.LegacyNumbersTest do
   test "an imported note's old address still names the note" do
     alice = create_account!("legacy_note_alice")
     old = "https://#{domain()}/users/legacy_note_alice/notes/123"
-    note = insert_note!(%Note{account_id: alice.id, content: "old", visibility: "public", ap_id: old})
+    note = insert_note!(%Note{account_id: alice.id, content: "old", visibility: :public, ap_id: old})
 
     assert NoteIds.local_note_id_from_uri(old) == note.id
     assert NoteIds.local_note_id_from_uri(String.replace(old, "123", "124")) == nil

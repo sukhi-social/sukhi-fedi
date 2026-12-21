@@ -620,7 +620,7 @@ defmodule SukhiFedi.AP.Instructions.Follows do
     case SukhiFedi.Accounts.by_local_username(username) do
       %Account{id: account_id} ->
         from(n in Note,
-          where: n.account_id == ^account_id and n.visibility == "public",
+          where: n.account_id == ^account_id and n.visibility == ^:public,
           order_by: [desc: n.id],
           limit: ^@backfill_limit,
           select: %{

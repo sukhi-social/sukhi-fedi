@@ -47,7 +47,7 @@ defmodule SukhiFedi.Tags do
       []
     else
       from(n in Note,
-        where: n.visibility == "public",
+        where: n.visibility == ^:public,
         order_by: [desc: n.id],
         limit: @search_window,
         select: n.tags

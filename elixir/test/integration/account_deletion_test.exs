@@ -35,7 +35,7 @@ defmodule SukhiFedi.Integration.AccountDeletionTest do
   end
 
   defp note!(account, visibility) do
-    insert_note!(%Note{account_id: account.id, content: "hi", visibility: visibility})
+    insert_note!(%Note{account_id: account.id, content: "hi", visibility: SukhiFedi.Visibility.cast(visibility)})
   end
 
   defp proof_for(email) do

@@ -136,7 +136,7 @@ defmodule SukhiFedi.Addons.Deco.Boards do
     from(dn in DecoNote,
       join: n in Note,
       on: n.id == dn.note_id,
-      where: dn.deco_id in ^deco_ids and n.visibility == "public",
+      where: dn.deco_id in ^deco_ids and n.visibility == ^:public,
       group_by: dn.deco_id,
       select: {dn.deco_id, max(n.registered_at)}
     )
@@ -435,7 +435,7 @@ defmodule SukhiFedi.Addons.Deco.Boards do
         from(dn in DecoNote,
           join: n in Note,
           on: n.id == dn.note_id,
-          where: dn.deco_id == ^d.id and n.visibility == "public",
+          where: dn.deco_id == ^d.id and n.visibility == ^:public,
           select: n.tags
         )
 

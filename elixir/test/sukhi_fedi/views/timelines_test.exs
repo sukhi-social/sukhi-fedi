@@ -25,8 +25,8 @@ defmodule SukhiFedi.Views.TimelinesTest do
 
   test "home: my notes and accepted follows', newest first, without direct notes" do
     a = note!(@me)
-    b = note!(@friend, visibility: "followers")
-    note!(@friend, visibility: "direct")
+    b = note!(@friend, visibility: :followers)
+    note!(@friend, visibility: :direct)
     note!(@other)
 
     assert ids(home()) == [b.id, a.id]
@@ -37,7 +37,7 @@ defmodule SukhiFedi.Views.TimelinesTest do
   test "home: boosts of public notes are interleaved by time" do
     old = DateTime.add(DateTime.utc_now(:second), -60)
     theirs = note!(@other, id: SukhiFedi.Views.Ids.id_at(old))
-    quiet = note!(@other, visibility: "followers", id: SukhiFedi.Views.Ids.id_at(old))
+    quiet = note!(@other, visibility: :followers, id: SukhiFedi.Views.Ids.id_at(old))
     mine = note!(@me)
     boost = boost!(@friend, theirs)
     boost!(@friend, quiet)
@@ -172,7 +172,7 @@ defmodule SukhiFedi.Views.TimelinesTest do
 
   test "public from known authors: their public notes, newest first, with gates and pages" do
     a = note!(@me)
-    note!(@friend, visibility: "unlisted")
+    note!(@friend, visibility: :unlisted)
     b = note!(@friend, sensitive: true)
     note!(@other)
     c = note!(@me)
@@ -190,7 +190,7 @@ defmodule SukhiFedi.Views.TimelinesTest do
   test "public and tag: local public notes only" do
     local = note!(@friend, content: "#xy")
     remote = note!(@other, content: "#xy", ap_id: "https://far.test/notes/9")
-    note!(@friend, visibility: "unlisted", content: "#xy")
+    note!(@friend, visibility: :unlisted, content: "#xy")
     gone = note!(@friend, content: "#xy")
     {:ok, _} = Repo.delete(gone)
 

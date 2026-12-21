@@ -54,7 +54,7 @@ defmodule SukhiFedi.Integration.PublicPreviewTest do
   end
 
   defp insert_note!(account_id, content, visibility) do
-    %Note{account_id: account_id, content: content, visibility: visibility}
+    %Note{account_id: account_id, content: content, visibility: SukhiFedi.Visibility.cast(visibility)}
     |> insert_note!()
   end
 

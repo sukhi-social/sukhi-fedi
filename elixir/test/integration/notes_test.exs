@@ -30,7 +30,7 @@ defmodule SukhiFedi.Integration.NotesTest do
                Notes.create_status(a, %{"status" => "**hello**", "visibility" => "public"})
 
       assert note.content == "**hello**"
-      assert note.visibility == "public"
+      assert note.visibility == :public
       assert note.account_id == a.id
 
       ev =
@@ -206,7 +206,7 @@ defmodule SukhiFedi.Integration.NotesTest do
                  "visibility" => "direct"
                })
 
-      assert note.visibility == "direct"
+      assert note.visibility == :direct
 
       # New thread → conversation_ap_id is the note's own synthesized AP id.
       expected_cid = "https://#{SukhiFedi.Config.domain!()}/users/alice_dm_send/notes/#{note.id}"
@@ -464,7 +464,7 @@ defmodule SukhiFedi.Integration.NotesTest do
         %Note{
           account_id: bob.id,
           content: "original",
-          visibility: "public",
+          visibility: :public,
           ap_id: "https://remote.example/notes/ctx_root"
         }
         |> insert_note!()
@@ -481,7 +481,7 @@ defmodule SukhiFedi.Integration.NotesTest do
         %Note{
           account_id: bob.id,
           content: "remote reply",
-          visibility: "public",
+          visibility: :public,
           ap_id: "https://remote.example/notes/ctx_reply",
           in_reply_to_ap_id: mid_uri
         }
@@ -605,7 +605,7 @@ defmodule SukhiFedi.Integration.NotesTest do
       # Insert one note per visibility directly — exercises the list-level
       # filter regardless of which visibilities the local create path accepts.
       for v <- ["public", "unlisted", "followers", "direct"] do
-        insert_note!(%Note{account_id: author.id, content: v, visibility: v})
+        insert_note!(%Note{account_id: author.id, content: v, visibility: String.to_existing_atom(v)})
       end
 
       vis = fn viewer_id ->
@@ -615,15 +615,15 @@ defmodule SukhiFedi.Integration.NotesTest do
       end
 
       # Public/unauthenticated and strangers: only public + unlisted.
-      assert vis.(nil) == ["public", "unlisted"]
-      assert vis.(stranger.id) == ["public", "unlisted"]
+      assert vis.(nil) == [:public, :unlisted]
+      assert vis.(stranger.id) == [:public, :unlisted]
 
       # An accepted follower additionally sees followers-only — never the DM.
-      assert vis.(follower.id) == ["followers", "public", "unlisted"]
+      assert vis.(follower.id) == [:followers, :public, :unlisted]
 
       # The owner sees their own followers-only too; a profile timeline never
       # lists direct messages (those live in conversations).
-      assert vis.(author.id) == ["followers", "public", "unlisted"]
+      assert vis.(author.id) == [:followers, :public, :unlisted]
     end
 
     test "list_statuses interleaves the account's boosts as reblog rows" do
@@ -847,7 +847,7 @@ defmodule SukhiFedi.Integration.NotesTest do
   end
 
   defp note!(account, ap_id, content, extra \\ []) do
-    %Note{content: content, visibility: "public", account_id: account.id, ap_id: ap_id}
+    %Note{content: content, visibility: :public, account_id: account.id, ap_id: ap_id}
     |> struct(Map.new(extra))
     |> Repo.insert!()
   end
@@ -960,7 +960,7 @@ defmodule SukhiFedi.Integration.NotesTest do
           account_id: a.id,
           content: "remote",
           ap_id: "https://other.example/notes/7",
-          visibility: "public"
+          visibility: :public
         })
         |> Repo.insert()
 

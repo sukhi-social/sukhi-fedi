@@ -19,7 +19,7 @@ defmodule SukhiFedi.Notes.Replies do
   @spec public_reply_uris([String.t()]) :: [String.t()]
   def public_reply_uris(parent_ap_ids) when is_list(parent_ap_ids) do
     from(n in Note,
-      where: n.in_reply_to_ap_id in ^parent_ap_ids and n.visibility == "public",
+      where: n.in_reply_to_ap_id in ^parent_ap_ids and n.visibility == ^:public,
       order_by: [asc: n.id],
       # only what `shown_to_peers?/1` weighs, not the bodies
       select: %{ap_id: n.ap_id, visibility: n.visibility, local_only: n.local_only}

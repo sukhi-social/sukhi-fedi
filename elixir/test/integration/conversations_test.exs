@@ -289,7 +289,7 @@ defmodule SukhiFedi.Integration.ConversationsTest do
     %Note{
       account_id: account_id,
       content: content,
-      visibility: "direct",
+      visibility: :direct,
       conversation_ap_id: conversation_ap_id
     }
     |> insert_note!()

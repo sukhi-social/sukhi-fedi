@@ -356,7 +356,7 @@ defmodule SukhiFedi.Integration.PollsTest do
     %Note{
       account_id: author.id,
       content: "q",
-      visibility: "public",
+      visibility: :public,
       ap_id: ap_id,
       domain: URI.parse(ap_id).host
     }

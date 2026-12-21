@@ -418,6 +418,15 @@ defmodule SukhiFedi.Legacy.Import do
   defp value({:array, :map}, text), do: text |> json() |> List.wrap() |> Enum.map(&inner_json/1)
   defp value({:array, _}, text), do: json(text)
   defp value(:binary, text), do: Base.decode64!(text)
+
+  # An enum (a note's visibility) is its name as text in the old row, an atom here.
+  defp value(t, v) when is_tuple(t) and elem(t, 0) == :parameterized do
+    case Ecto.Type.cast(t, v) do
+      {:ok, cast} -> cast
+      _ -> v
+    end
+  end
+
   defp value(_, v), do: v
 
   ## Writing

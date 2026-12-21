@@ -21,7 +21,24 @@ defmodule SukhiFedi.Visibility do
 
   だから名前をつける。`not_direct()` と書いてあれば、書き忘れは
   「一覧が違う」ではなく「関数を呼んでいない」になって、目に入る。
+
+  ## アトムで持つ
+
+  投稿(`Views.Note`)の `visibility` は `:public` `:unlisted` `:followers`
+  `:direct` のどれか。保存先(hosigraph)では keyword、Elixir ではアトム、
+  JSON と API に出すときだけ文字列になる。
+
+  文字列のままだと、`v == "publc"` のような書きまちがいも、通ったまま
+  何も起きない。アトムなら、知らない値は `cast/1` で `nil` になり、
+  一覧にない値は changeset で止まる。外から来る文字列(API の引数、
+  AP の audience、配送の payload)は、`cast/1` を通してから比べる。
   """
+
+  @values [:public, :unlisted, :followers, :direct]
+  @keywords Enum.map(@values, &Atom.to_string/1)
+
+  @typedoc "投稿を見せる範囲。"
+  @type t :: :public | :unlisted | :followers | :direct
 
   @doc """
   DM 以外ぜんぶ。**「その人の投稿」と言えるもの**の範囲。
@@ -29,8 +46,8 @@ defmodule SukhiFedi.Visibility do
   フォロワー限定も入る ── 見える人には見える投稿なので、投稿ではある。
   DM は、少ない相手に向けた投稿ではなく、手紙。
   """
-  @spec not_direct() :: [String.t()]
-  def not_direct, do: ["public", "unlisted", "followers"]
+  @spec not_direct() :: [t()]
+  def not_direct, do: [:public, :unlisted, :followers]
 
   @doc """
   誰にでも見せるもの。ログインしていない人に出していい範囲。
@@ -38,16 +55,56 @@ defmodule SukhiFedi.Visibility do
   `unlisted` が入るのは、あれが「公開だが一覧に載せない」だから ──
   見せない、ではない。
   """
-  @spec public_only() :: [String.t()]
-  def public_only, do: ["public", "unlisted"]
+  @spec public_only() :: [t()]
+  def public_only, do: [:public, :unlisted]
 
-  @doc "この鯖が受け付ける、ぜんぶ。"
-  @spec all() :: [String.t()]
-  def all, do: ["public", "unlisted", "followers", "direct"]
+  @doc "この鯖が受け付ける、ぜんぶ。`Views.Note` の `Ecto.Enum` の値。"
+  @spec all() :: [t()]
+  def all, do: @values
 
-  @doc "手紙か。"
-  @spec direct?(String.t() | nil) :: boolean()
-  def direct?(v), do: v == "direct"
+  @doc """
+  `all/0` を文字列で。保存先の keyword の一覧(`hosi_keyword`)と、
+  JSON や API に出す形。
+  """
+  @spec keywords() :: [String.t()]
+  def keywords, do: @keywords
+
+  @doc """
+  外から来た値を、範囲のアトムにする。アトムはそのまま、文字列は
+  同じ名前のアトムに。どちらでもない値は `nil`。
+
+      iex> SukhiFedi.Visibility.cast("followers")
+      :followers
+      iex> SukhiFedi.Visibility.cast(:direct)
+      :direct
+      iex> SukhiFedi.Visibility.cast("private")
+      nil
+
+  Mastodon の `"private"` を `:followers` と読むのは、投稿を作る所
+  (`Notes.Create`)だけ。ここでは知らない値として扱う。
+  """
+  @spec cast(term()) :: t() | nil
+  def cast(v) when v in @values, do: v
+  def cast(v) when v in @keywords, do: String.to_existing_atom(v)
+  def cast(_), do: nil
+
+  @doc """
+  JSON に出す形(配送の payload、API)。アトムを文字列に、`nil` は `nil` のまま
+  ── payload の受け手は「範囲が無い」を公開として読むので、空の文字列にしない。
+
+      iex> SukhiFedi.Visibility.dump(:unlisted)
+      "unlisted"
+      iex> SukhiFedi.Visibility.dump(nil)
+      nil
+  """
+  @spec dump(t() | String.t() | nil) :: String.t() | nil
+  def dump(nil), do: nil
+  def dump(v) when is_atom(v), do: Atom.to_string(v)
+  def dump(v) when is_binary(v), do: v
+
+  @doc "手紙か。アトムでも文字列でも受ける。"
+  @spec direct?(term()) :: boolean()
+  def direct?(v), do: cast(v) == :direct
 
   @doc """
   この鯖の中だけに置く投稿か。外へは、作るときも直すときも消すときも
@@ -73,7 +130,7 @@ defmodule SukhiFedi.Visibility do
   渡していた。
   """
   @spec shown_to_peers?(map() | nil) :: boolean()
-  def shown_to_peers?(%{visibility: "public"} = note), do: not local_only?(note)
+  def shown_to_peers?(%{visibility: v} = note), do: cast(v) == :public and not local_only?(note)
   def shown_to_peers?(_), do: false
   @typedoc """
   見る人と投稿の間柄。DB を見て決めるのは `Notes.Read`、その間柄で
@@ -100,10 +157,10 @@ defmodule SukhiFedi.Visibility do
   書いた人は、範囲が何であっても自分の投稿を見られる(前と同じ)。
   知らない範囲は、ほかの誰にも見せない。
   """
-  @spec shown_to?(String.t() | nil, relation()) :: boolean()
-  def shown_to?(v, _relation) when v in ["public", "unlisted"], do: true
+  @spec shown_to?(t() | nil, relation()) :: boolean()
+  def shown_to?(v, _relation) when v in [:public, :unlisted], do: true
   def shown_to?(_v, :author), do: true
-  def shown_to?("followers", :follower), do: true
-  def shown_to?("direct", :recipient), do: true
+  def shown_to?(:followers, :follower), do: true
+  def shown_to?(:direct, :recipient), do: true
   def shown_to?(_v, _relation), do: false
 end

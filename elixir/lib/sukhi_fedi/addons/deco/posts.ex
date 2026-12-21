@@ -457,7 +457,7 @@ defmodule SukhiFedi.Addons.Deco.Posts do
           %{}
         else
           from(r in Note,
-            where: r.in_reply_to_ap_id in ^ap_ids and r.visibility == "public",
+            where: r.in_reply_to_ap_id in ^ap_ids and r.visibility == ^:public,
             group_by: r.in_reply_to_ap_id,
             select: {r.in_reply_to_ap_id, max(r.registered_at)}
           )
@@ -535,7 +535,7 @@ defmodule SukhiFedi.Addons.Deco.Posts do
         from(dn in DecoNote,
           join: n in Note,
           on: n.id == dn.note_id,
-          where: dn.deco_id == ^deco_id and n.visibility == "public",
+          where: dn.deco_id == ^deco_id and n.visibility == ^:public,
           order_by: [desc: n.id],
           limit: ^limit,
           select: {n, dn}
@@ -629,7 +629,7 @@ defmodule SukhiFedi.Addons.Deco.Posts do
              from(dn in DecoNote,
                join: n in Note,
                on: n.id == dn.note_id,
-               where: dn.note_id == ^id and n.visibility == "public",
+               where: dn.note_id == ^id and n.visibility == ^:public,
                select: n.ap_id
              )
            ) do
@@ -704,7 +704,7 @@ defmodule SukhiFedi.Addons.Deco.Posts do
         from(n in Note,
           left_join: dn in DecoNote,
           on: dn.note_id == n.id,
-          where: n.in_reply_to_ap_id == ^ap_id and n.visibility == "public",
+          where: n.in_reply_to_ap_id == ^ap_id and n.visibility == ^:public,
           order_by: [asc: n.id],
           select: {n, dn}
         )
@@ -842,7 +842,7 @@ defmodule SukhiFedi.Addons.Deco.Posts do
       ap_id ->
         Repo.one(
           from(r in Note,
-            where: r.in_reply_to_ap_id == ^ap_id and r.visibility == "public",
+            where: r.in_reply_to_ap_id == ^ap_id and r.visibility == ^:public,
             select: count(r.id)
           )
         ) || 0

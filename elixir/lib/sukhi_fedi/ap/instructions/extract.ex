@@ -189,7 +189,8 @@ defmodule SukhiFedi.AP.Instructions.Extract do
   end
 
   @doc """
-  The audience of `note` as one of our visibilities. `followers` means the
+  The audience of `note` as one of our visibilities (`t:SukhiFedi.Visibility.t/0`, an atom).
+  `:followers` means the
   author's own followers may see it, so a `…/followers` address counts only
   when it is a collection on the author's own server: anyone can write
   another server's followers address into `to`, and that says nothing about
@@ -197,7 +198,10 @@ defmodule SukhiFedi.AP.Instructions.Extract do
   `actor`; `visibility_from/2` takes it from the caller when the note alone
   does not carry it (an object read out of its `Create`).
   """
+  @spec visibility_from(map()) :: SukhiFedi.Visibility.t()
   def visibility_from(note), do: visibility_from(note, authors(note))
+
+  @spec visibility_from(map(), [String.t()]) :: SukhiFedi.Visibility.t()
 
   def visibility_from(note, authors) when is_list(authors) do
     to = normalize_collection(note["to"] || [])
@@ -208,10 +212,10 @@ defmodule SukhiFedi.AP.Instructions.Extract do
     has_followers_addr = Enum.any?(to ++ cc, &authors_followers?(&1, authors))
 
     cond do
-      public_in_to -> "public"
-      public_in_cc -> "unlisted"
-      has_followers_addr -> "followers"
-      true -> "direct"
+      public_in_to -> :public
+      public_in_cc -> :unlisted
+      has_followers_addr -> :followers
+      true -> :direct
     end
   end
 

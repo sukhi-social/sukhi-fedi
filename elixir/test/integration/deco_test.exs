@@ -399,7 +399,7 @@ defmodule SukhiFedi.Integration.DecoTest do
       # notes.visibility 自体は "public" のまま ── 見える範囲は変えず、
       # 連合に出すかどうかだけを変える。
       note = SukhiFedi.Repo.get(SukhiFedi.Views.Note, post.id)
-      assert note.visibility == "public"
+      assert note.visibility == :public
     end
 
     test "outbox イベントにも local_only が乗る ── 配達側が見る場所", %{author: author, deco: deco} do

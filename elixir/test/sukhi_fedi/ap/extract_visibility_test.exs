@@ -29,12 +29,12 @@ defmodule SukhiFedi.AP.ExtractVisibilityTest do
     # expanded-URL-only check missed, so public posts were stored direct.
     for spelling <- [@public_url, "as:Public", "Public"] do
       test "to: #{spelling} ⇒ public" do
-        assert Extract.visibility_from(%{"to" => [unquote(spelling)]}) == "public"
+        assert Extract.visibility_from(%{"to" => [unquote(spelling)]}) == :public
       end
 
       test "cc: #{spelling} (to a person) ⇒ unlisted" do
         note = %{"to" => ["https://hollo.social/@x"], "cc" => [unquote(spelling)]}
-        assert Extract.visibility_from(note) == "unlisted"
+        assert Extract.visibility_from(note) == :unlisted
       end
     end
 
@@ -44,12 +44,12 @@ defmodule SukhiFedi.AP.ExtractVisibilityTest do
         "to" => ["https://hollo.social/@x/followers"]
       }
 
-      assert Extract.visibility_from(note) == "followers"
+      assert Extract.visibility_from(note) == :followers
     end
 
     test "no public marker anywhere ⇒ direct (a real DM)" do
       note = %{"to" => ["https://buttersc.one/users/afffx907uj"]}
-      assert Extract.visibility_from(note) == "direct"
+      assert Extract.visibility_from(note) == :direct
     end
   end
 
@@ -63,19 +63,19 @@ defmodule SukhiFedi.AP.ExtractVisibilityTest do
         "to" => ["https://remote.test/users/bob/followers"]
       }
 
-      assert Extract.visibility_from(note) == "direct"
+      assert Extract.visibility_from(note) == :direct
     end
 
     test "a followers address with no author to own it ⇒ direct" do
       assert Extract.visibility_from(%{"to" => ["https://remote.test/users/bob/followers"]}) ==
-               "direct"
+               :direct
     end
 
     test "the author can come from the caller (an object read out of its Create)" do
       note = %{"to" => ["https://remote.test/users/bob/followers"]}
 
-      assert Extract.visibility_from(note, ["https://remote.test/users/bob"]) == "followers"
-      assert Extract.visibility_from(note, ["https://evil.test/users/mallory"]) == "direct"
+      assert Extract.visibility_from(note, ["https://remote.test/users/bob"]) == :followers
+      assert Extract.visibility_from(note, ["https://evil.test/users/mallory"]) == :direct
     end
 
     test "the activity's actor counts as the author" do
@@ -85,7 +85,7 @@ defmodule SukhiFedi.AP.ExtractVisibilityTest do
         "to" => ["https://remote.test/users/alice"]
       }
 
-      assert Extract.visibility_from(note) == "followers"
+      assert Extract.visibility_from(note) == :followers
     end
   end
 
@@ -109,12 +109,12 @@ defmodule SukhiFedi.AP.ExtractVisibilityTest do
         "to" => [%{"id" => "https://remote.test/users/bob/followers", "type" => "Collection"}]
       }
 
-      assert Extract.visibility_from(note) == "followers"
+      assert Extract.visibility_from(note) == :followers
     end
 
     test "an embedded person in cc, Public in to ⇒ public" do
       note = %{"to" => [@public_url], "cc" => [%{"id" => "https://remote.test/users/bob"}]}
-      assert Extract.visibility_from(note) == "public"
+      assert Extract.visibility_from(note) == :public
     end
 
     test "a single embedded object (not a list) is read as one entry" do

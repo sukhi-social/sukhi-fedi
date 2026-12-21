@@ -104,7 +104,7 @@ defmodule SukhiFedi.Translate do
   defp shown(_note, _auto?), do: :ok
 
   # A direct message was written for named people; it is not sent to any engine.
-  defp engine(_account, %{visibility: "direct"}), do: {:error, :not_translatable}
+  defp engine(_account, %{visibility: :direct}), do: {:error, :not_translatable}
 
   defp engine(%Account{translate_engine: "deepl", translate_deepl_key: sealed, id: id}, %{visibility: v}) do
     cond do

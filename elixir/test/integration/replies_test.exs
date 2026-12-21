@@ -47,7 +47,7 @@ defmodule SukhiFedi.Integration.RepliesTest do
       ap_id: "https://#{SukhiFedi.Config.domain!()}/users/#{account.username}/notes/#{id}",
       account_id: account.id,
       content: content,
-      visibility: visibility,
+      visibility: SukhiFedi.Visibility.cast(visibility),
       in_reply_to_ap_id: in_reply_to_ap_id
     }
     |> insert_note!()

@@ -91,8 +91,8 @@ defmodule SukhiFedi.Notes.Read do
     cond do
       not is_uuid(viewer_id) -> :anonymous
       note.account_id == viewer_id -> :author
-      v == "followers" and local_follower?(viewer_id, note.account_id) -> :follower
-      v == "direct" and dm_participant?(note, viewer_id) -> :recipient
+      v == :followers and local_follower?(viewer_id, note.account_id) -> :follower
+      v == :direct and dm_participant?(note, viewer_id) -> :recipient
       true -> :other
     end
   end

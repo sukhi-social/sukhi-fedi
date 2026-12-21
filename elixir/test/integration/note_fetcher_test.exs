@@ -54,7 +54,7 @@ defmodule SukhiFedi.Integration.NoteFetcherTest do
       "to" => ["#{base}/users/nobody/followers"]
     })
 
-    assert {:error, :not_visible} = NoteFetcher.fetch_and_mirror(uri, visibility: ["public"])
+    assert {:error, :not_visible} = NoteFetcher.fetch_and_mirror(uri, visibility: [:public])
     assert Repo.get_by(Note, ap_id: uri) == nil
     # Refused before the author was looked up: no shadow account either.
     assert SukhiFedi.Accounts.by_actor_uri("#{base}/users/nobody") == nil

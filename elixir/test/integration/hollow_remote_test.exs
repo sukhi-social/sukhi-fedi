@@ -24,8 +24,8 @@ defmodule SukhiFedi.Integration.HollowRemoteTest do
     test "counts what would be hollowed and changes nothing", %{remote: remote, local: local} do
       old = remote_note!(remote, "old-1", days_ago: 120)
       _recent = remote_note!(remote, "recent-1", days_ago: 10)
-      _followers = remote_note!(remote, "followers-1", days_ago: 120, visibility: "followers")
-      _direct = remote_note!(remote, "direct-1", days_ago: 120, visibility: "direct")
+      _followers = remote_note!(remote, "followers-1", days_ago: 120, visibility: :followers)
+      _direct = remote_note!(remote, "direct-1", days_ago: 120, visibility: :direct)
       _local = local_note!(local, days_ago: 120)
 
       assert %{mode: :dry_run, hollowable: 1} = HollowRemote.run(:dry_run, settings: @settings)
@@ -72,7 +72,7 @@ defmodule SukhiFedi.Integration.HollowRemoteTest do
       assert shell.ap_id == old.ap_id
       assert shell.account_id == remote.id
       assert shell.registered_at == old.registered_at
-      assert shell.visibility == "public"
+      assert shell.visibility == :public
 
       # unlinked, not deleted: a record that names a file goes only through erase
       assert %Media{} = Repo.get(Media, media.id)
@@ -91,7 +91,7 @@ defmodule SukhiFedi.Integration.HollowRemoteTest do
     test "leaves local notes, recent notes and followers-only notes as they are",
          %{remote: remote, local: local} do
       recent = remote_note!(remote, "recent-4", days_ago: 10)
-      followers = remote_note!(remote, "followers-4", days_ago: 120, visibility: "followers")
+      followers = remote_note!(remote, "followers-4", days_ago: 120, visibility: :followers)
       own = local_note!(local, days_ago: 120)
 
       assert %{hollowed: 0} = HollowRemote.run(:execute, settings: @settings)
@@ -188,7 +188,7 @@ defmodule SukhiFedi.Integration.HollowRemoteTest do
       account_id: account_id,
       content: "remote body #cats",
       cw: opts[:cw],
-      visibility: opts[:visibility] || "public",
+      visibility: opts[:visibility] || :public,
       media_ids: opts[:media_ids] || [],
       ap_id: "https://remote.example/notes/#{slug}"
     })
@@ -199,7 +199,7 @@ defmodule SukhiFedi.Integration.HollowRemoteTest do
       id: Ids.id_at(days_ago(opts[:days_ago])),
       account_id: account_id,
       content: "a local post",
-      visibility: "public"
+      visibility: :public
     })
   end
 
