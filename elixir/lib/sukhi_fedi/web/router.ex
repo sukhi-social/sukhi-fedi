@@ -693,18 +693,20 @@ defmodule SukhiFedi.Web.Router do
   # handles them. The pages — sign in, pick an account, consent — are the
   # web front's; the api only decides which of them to show
   # (`/api/v1/sukhi/oauth/authorize`).
-  # Matrix client registration is the gateway's own (the :matrix addon).
+  # Matrix client registration is the gateway's own. It is served where
+  # Matrix clients sign in with us: the :matrix addon, or sukhi-matrix
+  # connected (Metadata.matrix_sign_in/0); 404 otherwise.
   match "/oauth/register" do
-    matrix(conn)
+    if SukhiFedi.OAuth.Metadata.matrix_sign_in(),
+      do: SukhiFedi.Matrix.Plug.call(conn, []),
+      else: send_resp(conn, 404, "not found")
   end
 
   # What our authorization server says about itself (RFC 8414).
   get "/.well-known/oauth-authorization-server" do
-    matrix? = SukhiFedi.Addon.Registry.enabled?(:matrix)
-
     conn
     |> put_resp_content_type("application/json")
-    |> send_resp(200, JSON.encode!(SukhiFedi.OAuth.Metadata.document(matrix?)))
+    |> send_resp(200, JSON.encode!(SukhiFedi.OAuth.Metadata.document(SukhiFedi.OAuth.Metadata.matrix_sign_in())))
   end
 
   match "/oauth/*_" do

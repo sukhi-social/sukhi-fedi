@@ -175,7 +175,7 @@ defmodule SukhiFedi.Web.WebSurfaceTest do
     # endpoint addresses only.
     "get /.well-known/oauth-authorization-server",
     # Matrix clients register themselves before anyone signs in (RFC 7591);
-    # ClientRegistration decides what is accepted. 404 while the addon is off.
+    # ClientRegistration decides what is accepted. 404 unless the addon is on or sukhi-matrix is connected.
     "match /oauth/register",
     # Token, revoke and authorize; introspect answers only its one client's
     # credentials, and is 404 while none is set.
