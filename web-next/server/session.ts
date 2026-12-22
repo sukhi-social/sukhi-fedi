@@ -43,6 +43,8 @@ export type Session = {
   signupDraft?: { username: string; email: string; invite: string };
   // 迎えのメールの入場リンク(/welcome/:key)から来た人の鍵。URL には残さず、ここに預けて /signup で使う(一度きり・14日)。
   entry?: string;
+  // 殻(Android アプリ)からのログイン受け渡し。/_app/login が置き、/_app/login/confirm が使う。
+  handoff?: { challenge: string; state: string; nonce: string; at: number };
   // ログイン後に戻る先(/oauth/authorize から弾かれて来たとき)。
   next?: string;
   // 次の一枚の頁にだけ見せる、ひとこと。

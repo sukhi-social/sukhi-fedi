@@ -190,6 +190,8 @@ route("GET", "/app/callback", async (ctx) => {
     await alignBrowser(ctx, { primary: me.username });
     if (!back) ctx.flash("notice", ctx.t("accounts.now", { acct: me.acct }));
   }
+  // 殻から来たログインなら、受け渡しの確認(/_app/login/confirm)へ戻る。
+  if (s.handoff && !back) return redirect("/_app/login/confirm");
   return redirect(back ?? "/");
 });
 
