@@ -140,6 +140,9 @@ export function layout(ctx: Ctx, p: Page): SafeHtml {
   <meta name="theme-color" content="${theme.color.dark}" media="(prefers-color-scheme: dark)" />
   <link rel="stylesheet" href="${assetUrl('/assets/vendor/unpoly/unpoly.min.css')}" />
   <link rel="stylesheet" href="${assetUrl('/assets/css/app.css')}" />
+  <link rel="stylesheet" href="${assetUrl('/assets/css/tokens.css')}" />
+  <link rel="stylesheet" href="${assetUrl('/assets/css/base.css')}" />
+  <link rel="stylesheet" href="${assetUrl('/assets/css/primitives.css')}" />
   <link rel="stylesheet" href="${assetUrl('/assets/css/components.css')}" />
   <link rel="stylesheet" href="${assetUrl('/assets/css/extra.css')}" />
   ${theme.css ? html`<link rel="stylesheet" href="${assetUrl(theme.css)}" />` : ''}

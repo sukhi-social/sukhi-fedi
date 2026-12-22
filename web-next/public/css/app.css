@@ -9,9 +9,9 @@
 
 @layer tokens, base, components, primitives;
 
-@import './tokens.css';
-@import './base.css';
-@import './primitives.css';
+/* tokens / base / primitives は @import せず、layout の <link> で app.css のすぐ後に読む。
+ * @import は、<link> より後で取りに行くので、シェル(Blitz)では「まだ読み込み中」と数えられず、
+ * 色や字の定義が届く前の素の頁が一瞬見えた。レイヤーの順序は、この頁の先頭の宣言が決める。 */
 
 @layer components {
 /* どのページも上にひと呼吸ぶん余白を持たせる。homepage の hero
