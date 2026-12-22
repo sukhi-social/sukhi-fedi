@@ -42,3 +42,14 @@ test('頁の head は app.css のすぐ後に tokens / base / primitives を <li
   assert.equal(at('base'), at('app') + 2);
   assert.equal(at('primitives'), at('app') + 3);
 });
+
+test('?v= つきの /assets/ は immutable、付いていないものは毎回確かめる', async () => {
+  const body = await (await fetch(`${BASE}/login`)).text();
+  const href = body.match(/href="(\/assets\/css\/app\.css\?v=[0-9a-f]+)"/)?.[1];
+  assert.ok(href, 'versioned app.css link');
+  const versioned = await fetch(`${BASE}${href}`);
+  assert.equal(versioned.status, 200);
+  assert.match(versioned.headers.get('cache-control') ?? '', /max-age=31536000, immutable/);
+  const plain = await fetch(`${BASE}/assets/css/app.css`);
+  assert.equal(plain.headers.get('cache-control'), 'no-cache');
+});
