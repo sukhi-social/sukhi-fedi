@@ -1044,3 +1044,17 @@ a, button, summary, label, select, [role="button"], [role="menuitem"] {
     background-color 0.2s cubic-bezier(0.2, 0, 0, 1),
     transform 0.2s cubic-bezier(0.2, 0, 0, 1);
 }
+
+/* ── 「きょう」(/today) ── ui-lab/mocks/today-tabs から。色・字・間は tokens.css のまま。 */
+.today { display: grid; gap: 1.25rem; max-width: var(--measure); margin-inline: auto; width: 100%; }
+.today-hello { margin: 0; font-size: 1.375rem; line-height: 1.4; }
+.today-sec { margin: 0 0 .4rem; font-size: .75rem; font-weight: 700; color: var(--color-text-muted); }
+.today-since ul { margin: 0; padding: 0; list-style: none; display: grid; gap: .25rem; }
+.today-since p { margin: 0; }
+.today-go { margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--color-border); }
+.today-go li + li { border-top: 1px solid var(--color-border); }
+.today-go a { display: flex; align-items: center; gap: .75rem; min-height: 3.5rem; padding: .5rem .25rem; text-decoration: none; color: inherit; border-radius: 10px; }
+.today-go a:hover { background: var(--color-accent-soft); }
+.today-go .nav-ico { width: 1.25rem; height: 1.25rem; flex: none; color: var(--color-accent-strong); }
+.today-go b { display: block; }
+.today-go small { display: block; color: var(--color-text-muted); font-size: .75rem; }
