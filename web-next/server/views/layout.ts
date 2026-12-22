@@ -6,6 +6,7 @@
 // <main> の外に置き、ログイン・ログアウト・ことば替えは、ふつうのフォーム(フルリロード)にする。
 // 頁そのものは、View Transitions の下絵(@view-transition)が、静かにつなぐ。
 
+import { isShell } from '../shell.ts';
 import { assetUrl } from '../assets.ts';
 import { config } from '../config.ts';
 import { html, type SafeHtml } from '../html.ts';
@@ -35,11 +36,14 @@ const FLOW: Record<string, Flow> = {
   compose: { href: '/compose', key: 'nav.compose', icon: 'compose' },
   home: { href: '/', key: 'nav.home', icon: 'home' },
   notifications: { href: '/notifications', key: 'nav.notifications', icon: 'bell' },
-  search: { href: '/search', key: 'nav.search', icon: 'search' }
+  search: { href: '/search', key: 'nav.search', icon: 'search' },
+  // sukhi のシェル(アプリ)の下の帯だけに出る二枚。
+  today: { href: '/today', key: 'nav.today', icon: 'sun' },
+  rooms: { href: '/rooms', key: 'rooms.title', icon: 'users' }
 };
 
 function flowLink(ctx: Ctx, f: Flow, where: Where): SafeHtml {
-  const current = ctx.url.pathname === f.href || (f.href === '/' && ctx.url.pathname === '/timeline');
+  const current = ctx.url.pathname === f.href || (f === FLOW.rooms && ctx.url.pathname.startsWith('/rooms')) || (f.href === '/' && ctx.url.pathname === '/timeline');
   // 通知だけ、未見のしるしを抱える。置き場は空で来て、頁が描かれたあとに public/js/app.js が満たす
   // (頁を待たせない。数え方は server/notify.ts)。バッジにはしない ── 赤も丸もなく、ただの数と、育つかたち。
   return html`<a class="nav-link nav-flow" href="${f.href}" up-preload aria-current="${current ? 'page' : null}">
@@ -70,7 +74,10 @@ function accountItems(ctx: Ctx): SafeHtml {
 function appNav(ctx: Ctx, me: Account): SafeHtml {
   const name = me.display_name || me.username;
   const top = [FLOW.compose, FLOW.home, FLOW.notifications, FLOW.search];
-  const bottom = [FLOW.home, FLOW.search, FLOW.compose, FLOW.notifications];
+  // シェル(アプリ)では、開いたら「きょう」。下の帯は きょう / ホーム / ふたりの部屋 / 通知 の四枚。
+  const bottom = isShell(ctx)
+    ? [FLOW.today, FLOW.home, FLOW.rooms, FLOW.notifications]
+    : [FLOW.home, FLOW.search, FLOW.compose, FLOW.notifications];
   const profileHref = `/@${me.acct}`;
   const others = ctx.session?.others ?? [];
   return html`<header class="app-nav" data-me="${me.id}" data-notif="/notifications/unseen" data-notif-stream="/notifications/stream">

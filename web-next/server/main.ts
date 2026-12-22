@@ -38,6 +38,7 @@ import './routes/data.ts';
 import './routes/push.ts';
 import './routes/oauth.ts';
 import './routes/welcome.ts';
+import './routes/today.ts';
 
 // 頁が見つからない・戸が閉まっている・向こうに届かない、のとき。責めずに、帰り道を置く。
 setErrorPage((ctx, status) => {

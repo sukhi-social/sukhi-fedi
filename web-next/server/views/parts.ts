@@ -10,9 +10,11 @@ import type { Ctx } from '../http.ts';
 // ── 線画のアイコン(NavIcon.svelte と同じ形。currentColor、色は持たない)────
 export type IconName =
   | 'home' | 'bell' | 'search' | 'compose' | 'user' | 'logout' | 'plus'
-  | 'star' | 'repeat' | 'quote' | 'reply' | 'more' | 'trash' | 'flag' | 'bookmark' | 'pin' | 'image' | 'settings' | 'list' | 'mail' | 'smile';
+  | 'star' | 'repeat' | 'quote' | 'reply' | 'more' | 'trash' | 'flag' | 'bookmark' | 'pin' | 'image' | 'settings' | 'list' | 'mail' | 'smile' | 'sun' | 'users';
 
 const PATHS: Record<IconName, string> = {
+  sun: '<circle cx="12" cy="12" r="4" /><path d="M12 3.5v2M12 18.5v2M3.5 12h2M18.5 12h2M6 6l1.4 1.4M16.6 16.6 18 18M18 6l-1.4 1.4M7.4 16.6 6 18" />',
+  users: '<circle cx="9" cy="9" r="3" /><path d="M3.5 19a5.5 5.5 0 0 1 11 0" /><circle cx="17" cy="10" r="2.3" /><path d="M16 14.2A4.5 4.5 0 0 1 20.5 19" />',
   home: '<path d="M3.5 11.5 12 4l8.5 7.5" /><path d="M6 10v9.5h12V10" />',
   smile: '<circle cx="12" cy="12" r="8.5" /><path d="M8.5 14c.9 1.4 2.2 2.1 3.5 2.1s2.6-.7 3.5-2.1" /><circle cx="9" cy="10" r=".9" fill="currentColor" stroke="none" /><circle cx="15" cy="10" r=".9" fill="currentColor" stroke="none" />',
   mail: '<rect x="3.5" y="5.5" width="17" height="13" rx="2" /><path d="M4 7.5l8 6 8-6" />',
