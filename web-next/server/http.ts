@@ -325,7 +325,10 @@ async function serveStatic(req: IncomingMessage, res: ServerResponse, pathname: 
       ? locateIn(config.publicDir, ROOT_ALIAS[pathname], false)
       : locate(pathname);
   if (!at) return false;
-  const { full, immutable } = at;
+  const { full } = at;
+  // ?v=<中身のハッシュ>(assetUrl が付ける)つきの URL は、中身が変われば URL が変わる。いつまでも使ってよい。
+  // 付いていない URL は、毎回確かめる(no-cache)。
+  const immutable = at.immutable || (pathname.startsWith('/assets/') && /[?&]v=[0-9a-f]{6,}(?:&|$)/.test(req.url ?? ''));
   const st = await stat(full).catch(() => null);
   if (!st?.isFile()) return false;
 

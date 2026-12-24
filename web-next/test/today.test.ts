@@ -74,3 +74,10 @@ test('下の帯: ブラウザは今のまま、シェルは四枚(きょう/ホ�
   const onToday = bottomOf((await text('/today', 'SukhiShell/1')).body);
   assert.match(onToday, /href="\/today"[^>]*aria-current="page"/);
 });
+
+test('isLongBody: 短い投稿は畳まず、長文と改行の多い投稿は畳む', async () => {
+  const { isLongBody } = await import('../server/views/status.ts');
+  assert.equal(isLongBody('<p>おはよう</p>'), false);
+  assert.equal(isLongBody(`<p>${'あ'.repeat(201)}</p>`), true);
+  assert.equal(isLongBody('<p>a<br>b<br>c<br>d<br>e<br>f<br>g</p>'), true);
+});
