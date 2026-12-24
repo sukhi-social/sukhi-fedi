@@ -157,13 +157,11 @@ defmodule SukhiFedi.MixProject do
     ]
   end
 
-  # ecto_hosi 0.3.6 (sukhi-social/hosigraph#106: a `hosi_keyword` field may be an `Ecto.Enum`,
-  # which a note's visibility is); hosigraph-ex is unchanged there, so both take its release.
-  # The image builds libhosi and khana-rkt from the commit mix.lock pins.
-  #
-  # Until the tag `ecto-hosi-v0.3.6` is made, both point at its commit on the branch
-  # `claude/ecto-hosi-0.3.6` (0.3.5 with #106 only); the tag replaces the ref.
-  @hosigraph [ref: "fd8b21fe9889d17587b0ac1c3d1fb0a31466f2f6"]
+  # ecto_hosi and hosigraph-ex of one hosigraph commit; the images and the CI action `libhosi`
+  # build libhosi from the same one (mix.lock). It has to hold sukhi-social/hosigraph#106 (a
+  # `hosi_keyword` field may be an `Ecto.Enum`, which a note's visibility is) and #119 (the Rust
+  # khana reads `KHANA_CACHE_MB`). A tag that has both may replace the ref.
+  @hosigraph [ref: "465d6e27d2df0146c130be85c13561ff55de35b4"]
 
   defp ecto_hosi_dep do
     case System.get_env("ECTO_HOSI_PATH") do
