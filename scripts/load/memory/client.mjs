@@ -6,8 +6,10 @@
 //   node client.mjs read N          N reads, a fixed mix, 8 at a time
 //   node client.mjs inbound N       N signed Creates, each from another actor
 //   node client.mjs post N          N posts by load0 (each goes to every follower's host)
+//   node client.mjs write N         N posts by the others, 4 at a time; the ids the server
+//                                   acknowledged go to $BENCH_DIR/posted
 import http from 'node:http';
-import { readFileSync } from 'node:fs';
+import { appendFileSync, readFileSync } from 'node:fs';
 import { createHash, createSign, randomUUID } from 'node:crypto';
 
 const DIR = process.env.BENCH_DIR ?? '/tmp/bench';
@@ -113,6 +115,14 @@ if (cmd === 'stub') {
   await pool(count, 2, async (i) => {
     const r = await fetch(`${BASE}/api/v1/statuses`, { method: 'POST', signal: AbortSignal.timeout(60_000), headers: { 'content-type': 'application/json', authorization: `Bearer ${token}`, 'cf-connecting-ip': ip(i) }, body: JSON.stringify({ status: `memory test ${i} ${'a line of an ordinary post. '.repeat(20)}`, visibility: 'public' }) });
     if (!r.ok) console.log(r.status, (await r.text()).slice(0, 300)); else await r.text();
+    return r.status;
+  });
+} else if (cmd === 'write') {
+  const tokens = read('tokens').split('\n').filter(Boolean).slice(1);
+  await pool(count, 4, async (i) => {
+    const r = await fetch(`${BASE}/api/v1/statuses`, { method: 'POST', signal: AbortSignal.timeout(20_000), headers: { 'content-type': 'application/json', authorization: `Bearer ${tokens[i % tokens.length]}`, 'cf-connecting-ip': ip(i) }, body: JSON.stringify({ status: `written before a kill ${i}`, visibility: 'public' }) });
+    const body = await r.text();
+    if (r.ok) appendFileSync(`${DIR}/posted`, JSON.parse(body).id + '\n');
     return r.status;
   });
 }

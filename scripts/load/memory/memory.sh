@@ -8,6 +8,10 @@
 #   export IMAGE=ghcr.io/…/sukhi-fedi-combined:sha-…
 #   scripts/load/memory/memory.sh seed STORE.tar                      # once
 #   scripts/load/memory/memory.sh measure STORE.tar LABEL [ENV=VALUE …]
+#   OTHER=image scripts/load/memory/memory.sh switch STORE.tar LABEL [ENV=VALUE …]
+#
+# `switch` checks instead of measuring: the store of IMAGE opened by OTHER and
+# back, the same answers from both, and OTHER killed while it writes.
 #
 # ENV=VALUE go to the measured container (KHANA_CACHE_MB=32, ERL_FLAGS=…).
 # Every label starts from the same store. Needs docker, node, openssl and the
@@ -15,8 +19,8 @@
 # are not production's.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
-CMD="${1:?seed or measure}"; STORE="$(realpath -m "${2:?store tar}")"; shift 2
-if [ "$CMD" = measure ]; then LABEL="${1:?label}"; shift; else LABEL=seed; fi
+CMD="${1:?seed, measure or switch}"; STORE="$(realpath -m "${2:?store tar}")"; shift 2
+if [ "$CMD" != seed ]; then LABEL="${1:?label}"; shift; else LABEL=seed; fi
 IMAGE="${IMAGE:?image}"
 OUT="${OUT:-$HERE/out}"; mkdir -p "$OUT"
 RES="$OUT/$LABEL.jsonl"; : >"$RES"
@@ -33,7 +37,7 @@ docker network create bench >/dev/null 2>&1 || true
 docker rm -f b-pg b-nats b-s3 b-node >/dev/null 2>&1 || true
 docker volume rm -f b-data b-pgdata >/dev/null 2>&1 || true
 vols=(-v b-data:/s/data -v b-pgdata:/s/pg -v "$BENCH_DIR:/s/bench" -v "$(dirname "$STORE"):/tar")
-if [ "$CMD" = measure ]; then docker run --rm "${vols[@]}" alpine tar -C /s -xf "/tar/$(basename "$STORE")"; cp "$HERE"/*.exs "$BENCH_DIR/"; fi
+if [ "$CMD" != seed ]; then docker run --rm "${vols[@]}" alpine tar -C /s -xf "/tar/$(basename "$STORE")"; cp "$HERE"/*.exs "$BENCH_DIR/"; fi
 docker run -d --name b-pg --network bench --memory=512m -v b-pgdata:/var/lib/postgresql -e POSTGRES_USER=sukhi -e POSTGRES_DB=sukhi_fedi -e POSTGRES_PASSWORD=pw \
   "${PG_IMAGE:-postgres:18-alpine}" postgres -c shared_buffers=64MB -c max_connections=60 >/dev/null
 docker run -d --name b-nats --network bench nats:2-alpine -js >/dev/null
@@ -60,8 +64,10 @@ start() { # limits… -- ENV…
     -e ERL_FULLSWEEP_AFTER=10 -e "ERL_FLAGS=+S 2:2 +SDcpu 1:1 +SDio 4 +sbwt none +sbwtdcpu none +sbwtdio none +MBas aobf +MHas aobf" \
     -e SEED_HOSTS -e STUB_PORT -e SEED_LOCALS -e SEED_REMOTES -e SEED_NOTES \
     "${envs[@]}" "$IMAGE" >/dev/null
+  local t0; t0=$(date +%s)
   for _ in $(seq 1 300); do curl -fs http://127.0.0.1:4000/up >/dev/null && break; sleep 1; done
   curl -fs http://127.0.0.1:4000/up >/dev/null || { docker logs --tail 60 b-node; docker inspect -f '{{json .State}}' b-node; exit 1; }
+  up_s=$(($(date +%s) - t0))
   # the stub is on a private address over http: only this bench node may talk to it
   docker exec b-node /app/bin/combined rpc 'Application.put_env(:sukhi_shared, :disable_url_guard, true)'
 }
@@ -85,6 +91,24 @@ if [ "$CMD" = seed ]; then
   docker stop -t 90 b-node >/dev/null; docker stop -t 60 b-pg >/dev/null
   docker run --rm "${vols[@]}" alpine sh -c 'du -sm /s/data /s/pg; find /s/data -type f -size +512k | xargs ls -l'
   docker run --rm "${vols[@]}" alpine tar -C /s -cf "/tar/$(basename "$STORE")" .
+  exit 0
+fi
+
+check() {
+  { echo "{\"check\":\"$1\",\"up_s\":$up_s}"; docker exec b-node /app/bin/combined rpc 'Code.eval_file("/bench/check.exs")' | sed -n 's/^CHECK //p'; } | tee -a "$RES"
+}
+if [ "$CMD" = switch ]; then
+  main_image="$IMAGE"
+  start --memory=2g --cpus=2 -- "$@"; check before; docker stop -t 90 b-node >/dev/null
+  IMAGE="$OTHER"; start --memory=1g --cpus=2 -- "$@"; check other
+  for n in 1 2 3; do
+    node "$HERE/client.mjs" write 2000 >/dev/null 2>&1 & w=$!
+    sleep $((6 + n * 3)); docker kill -s KILL b-node >/dev/null; wait $w || true
+    start --memory=1g --cpus=2 -- "$@"; check "killed $n"
+  done
+  docker stop -t 90 b-node >/dev/null
+  IMAGE="$main_image"; start --memory=2g --cpus=2 -- "$@"; check back
+  docker logs b-node >"$OUT/$LABEL.log" 2>&1
   exit 0
 fi
 
