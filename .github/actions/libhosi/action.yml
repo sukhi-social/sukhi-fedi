@@ -45,6 +45,7 @@ runs:
         path: |
           ${{ steps.setup.outputs.cabal-store }}
           .hosigraph/dist-newstyle
+          .hosigraph/khana-rs/target
         key: libhosi-${{ runner.os }}-${{ runner.arch }}-${{ steps.ref.outputs.ref }}
         restore-keys: |
           libhosi-${{ runner.os }}-${{ runner.arch }}-
@@ -53,6 +54,7 @@ runs:
       shell: bash
       working-directory: .hosigraph
       run: |
+        sh scripts/khana-rs.sh
         cabal update
         cabal build hosigraph-abi:flib:hosi
         lib=$(find dist-newstyle -type f \( -name 'libhosi.so*' -o -name 'libhosi.dylib' \) | head -n 1)

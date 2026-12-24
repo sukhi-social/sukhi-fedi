@@ -153,7 +153,7 @@ application code reaches as if it were Ecto (`docs/STORE.md`).
                                 │
                   Ecto.Adapters.Hosi (ecto_hosi)
                   Ecto queries compiled to Datalog;
-                  hosigraph, its khana (khana-rkt) in this process;
+                  hosigraph, its khana (khana-rs) in this process;
                   one database, one writer.
                   Not crash-atomic. docs/STORE.md
 
