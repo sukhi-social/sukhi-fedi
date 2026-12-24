@@ -206,6 +206,12 @@ export const ko: Dict = {
   'emojiPicker.empty': '찾지 못했어요',
   'emojiPicker.none': '이 서버에는 아직 커스텀 이모지가 없어요. 일반 이모지는 기기의 키보드에서 넣어 주세요.',
   'emojiPicker.close': '닫기',
+  'emojiCredits.link': '이모지 제작자와 이용 조건',
+  'emojiCredits.title': '이모지 제작자와 이용 조건',
+  'emojiCredits.tagline': '사용하기 전에 각 조건을 읽어 주세요.',
+  'emojiCredits.terms': '이용 조건:',
+  'emojiCredits.unknown': '제작자 기록이 없습니다',
+  'emojiCredits.none': '이 서버에는 아직 커스텀 이모지가 없습니다.',
 
   // ── 팔로우 버튼 ──────────────────────────────────────
   'follow.following': '팔로잉',

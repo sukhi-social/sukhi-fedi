@@ -205,6 +205,12 @@ export const ja = {
   'emojiPicker.empty': '見つかりませんでした',
   'emojiPicker.none': 'このサーバには、まだカスタム絵文字がありません。ふつうの絵文字は、端末のキーボードから入れてください。',
   'emojiPicker.close': 'とじる',
+  'emojiCredits.link': '絵文字の作者と利用条件',
+  'emojiCredits.title': '絵文字の作者と利用条件',
+  'emojiCredits.tagline': '使う前に、それぞれの条件を読んでください。',
+  'emojiCredits.terms': '利用条件:',
+  'emojiCredits.unknown': '作者の記録がありません',
+  'emojiCredits.none': 'このサーバには、まだカスタム絵文字がありません。',
 
   // ── フォローボタン ───────────────────────────────────
   'follow.following': 'フォロー中',

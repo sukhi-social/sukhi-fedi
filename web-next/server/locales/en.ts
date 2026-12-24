@@ -209,6 +209,12 @@ export const en: Dict = {
   'emojiPicker.empty': 'Nothing found',
   'emojiPicker.none': 'This server has no custom emoji yet. For ordinary emoji, use your device’s keyboard.',
   'emojiPicker.close': 'Close',
+  'emojiCredits.link': 'Emoji credits',
+  'emojiCredits.title': 'Who made these emoji',
+  'emojiCredits.tagline': 'Please read each set’s terms before using them.',
+  'emojiCredits.terms': 'Terms:',
+  'emojiCredits.unknown': 'No credit recorded',
+  'emojiCredits.none': 'This server has no custom emoji yet.',
 
   // ── Follow button ────────────────────────────────────
   'follow.following': 'Following',

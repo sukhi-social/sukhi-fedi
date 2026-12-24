@@ -329,7 +329,7 @@ const ROUTES = [
   [/^\/api\/v1\/announcements\/[^/]+\/dismiss$/, () => ({})],
   ['/api/v1/feedback', () => ({ id: 'f1' })],
   ['/api/v1/custom_emojis', () => [
-    { shortcode: 'tea', url: EMOJI_SVG('🍵'), static_url: EMOJI_SVG('🍵'), category: 'くらし', visible_in_picker: true },
+    { shortcode: 'tea', url: EMOJI_SVG('🍵'), static_url: EMOJI_SVG('🍵'), category: 'くらし', visible_in_picker: true, author: 'おちゃ工房', license: 'https://example.com/terms' },
     { shortcode: 'cat', url: EMOJI_SVG('🐈'), static_url: EMOJI_SVG('🐈'), category: 'くらし', visible_in_picker: true },
     { shortcode: 'star', url: EMOJI_SVG('⭐'), static_url: EMOJI_SVG('⭐'), category: null, visible_in_picker: true }
   ]],

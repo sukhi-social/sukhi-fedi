@@ -40,7 +40,9 @@ defmodule SukhiApi.Capabilities.MastodonEmojis do
       static_url: e.static_url || e.image_url,
       visible_in_picker: e.visible_in_picker,
       category: e.category,
-      aliases: e.aliases || []
+      aliases: e.aliases || [],
+      author: Map.get(e, :author),
+      license: Map.get(e, :license)
     }
   end
 

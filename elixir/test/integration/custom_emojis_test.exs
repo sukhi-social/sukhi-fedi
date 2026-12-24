@@ -121,6 +121,16 @@ defmodule SukhiFedi.Integration.CustomEmojisTest do
     defp item(name, extra \\ %{}),
       do: Map.merge(%{"shortcode" => name, "image_url" => "https://example.com/#{name}.png"}, extra)
 
+    test "keeps who made it and on what terms, and replaces them on re-send" do
+      admin = admin!("imp_admin_credit")
+      sent = item("imp_credit", %{"author" => "  Volpeon ", "license" => "Apache-2.0"})
+      assert {:ok, %{imported: 1}} = CustomEmojis.import_many([sent], admin.id)
+      assert %{author: "Volpeon", license: "Apache-2.0"} = CustomEmojis.get_local("imp_credit")
+
+      assert {:ok, %{imported: 1}} = CustomEmojis.import_many([item("imp_credit", %{"author" => " "})], admin.id)
+      assert %{author: nil, license: nil} = CustomEmojis.get_local("imp_credit")
+    end
+
     test "writes every valid item, reports each in input order, audits once" do
       admin = admin!("imp_admin")
 
