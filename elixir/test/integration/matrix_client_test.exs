@@ -25,12 +25,18 @@ defmodule SukhiFedi.Integration.MatrixClientTest do
   @redirect "io.element.app:/callback"
   @verifier String.duplicate("q1W2e3R4t5", 5)
 
+  # The homeserver is the addon's here (`SukhiFedi.MatrixAccount.where/0`).
   setup do
-    prev = Application.get_env(:sukhi_fedi, :domain)
-    Application.put_env(:sukhi_fedi, :domain, "sukhi.social")
+    settings = [domain: "sukhi.social", enabled_addons: :all, disabled_addons: [], matrix_configured: true]
+    previous = for {key, _} <- settings, do: {key, Application.get_env(:sukhi_fedi, key)}
+    for {key, value} <- settings, do: Application.put_env(:sukhi_fedi, key, value)
 
     on_exit(fn ->
-      if prev, do: Application.put_env(:sukhi_fedi, :domain, prev), else: Application.delete_env(:sukhi_fedi, :domain)
+      for {key, value} <- previous do
+        if value == nil,
+          do: Application.delete_env(:sukhi_fedi, key),
+          else: Application.put_env(:sukhi_fedi, key, value)
+      end
     end)
   end
 
