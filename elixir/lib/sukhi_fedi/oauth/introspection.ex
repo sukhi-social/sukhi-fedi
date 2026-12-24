@@ -3,14 +3,15 @@ defmodule SukhiFedi.OAuth.Introspection do
   @moduledoc """
   Token introspection (RFC 7662) for one confidential client: a resource
   server that takes our tokens but does not share our database (sukhi-matrix).
-  The same client may ask for a local account's public profile.
+  The same client may ask for a local account's public profile, and for the
+  Matrix devices it is signed in on.
 
   The client is set by `OAUTH_INTROSPECTION_CLIENT_ID` and
   `OAUTH_INTROSPECTION_CLIENT_SECRET`; unset, there is no such endpoint. This
   is the one place that says who may ask and what they are told.
   """
 
-  alias SukhiFedi.{Accounts, OAuth}
+  alias SukhiFedi.{Accounts, MatrixServer, OAuth}
 
   @doc "Whether an introspection client is set."
   @spec configured?() :: boolean()
@@ -41,8 +42,9 @@ defmodule SukhiFedi.OAuth.Introspection do
   @spec request?(Plug.Conn.t()) :: boolean()
   def request?(%Plug.Conn{request_path: "/oauth/introspect"} = conn), do: from_client?(conn)
 
-  def request?(%Plug.Conn{method: "GET", path_info: ["oauth", "resource", "users", _]} = conn),
-    do: from_client?(conn)
+  def request?(%Plug.Conn{method: "GET", path_info: ["oauth", "resource", "users", _ | rest]} = conn)
+      when rest in [[], ["devices"]],
+      do: from_client?(conn)
 
   def request?(_), do: false
 
@@ -66,6 +68,16 @@ defmodule SukhiFedi.OAuth.Introspection do
   def profile(authorization, username),
     do: as_client(authorization, fn -> public_profile(username) end)
 
+  @doc """
+  The Matrix devices the local account `username` is signed in on, for the
+  client: `%{"username", "devices" => [%{"device_id", "display_name", "last_seen_ts"}]}`,
+  the name being the app's. `:not_found` as for `profile/2`.
+  """
+  @spec devices(String.t() | nil, term()) ::
+          {:ok, map() | :not_found} | {:error, :off | :unauthorized}
+  def devices(authorization, username),
+    do: as_client(authorization, fn -> signed_in_devices(username) end)
+
   defp as_client(authorization, answer) do
     cond do
       not configured?() -> {:error, :off}
@@ -74,21 +86,29 @@ defmodule SukhiFedi.OAuth.Introspection do
     end
   end
 
-  defp public_profile(username) when is_binary(username) and username != "" do
-    case Accounts.by_local_username(username) do
-      %{suspended_at: nil} = account ->
-        %{
-          "username" => account.username,
-          "display_name" => account.display_name,
-          "avatar_url" => account.avatar_url
-        }
-
-      _ ->
-        :not_found
+  defp public_profile(username) do
+    with %{} = account <- in_good_standing(username) do
+      %{
+        "username" => account.username,
+        "display_name" => account.display_name,
+        "avatar_url" => account.avatar_url
+      }
     end
   end
 
-  defp public_profile(_), do: :not_found
+  defp signed_in_devices(username) do
+    with %{} = account <- in_good_standing(username),
+         do: %{"username" => account.username, "devices" => MatrixServer.devices(account.id)}
+  end
+
+  defp in_good_standing(username) when is_binary(username) and username != "" do
+    case Accounts.by_local_username(username) do
+      %{suspended_at: nil} = account -> account
+      _ -> :not_found
+    end
+  end
+
+  defp in_good_standing(_), do: :not_found
 
   # Only a token answered as active counts as used.
   defp claims(token) when is_binary(token) and token != "" do
