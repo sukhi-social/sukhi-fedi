@@ -8,11 +8,12 @@ defmodule SukhiFedi.OAuth.Metadata do
   The registration and account-page entries are Matrix's. They are there in
   two cases (`matrix_sign_in/0`): the `:matrix` addon is on (the homeserver is
   inside sukhi), or an introspection client is set, which is how sukhi-matrix,
-  the separate homeserver, is connected. In the second case there is no
-  addon and no device page here yet, so the account page is the user's
-  security settings and no action is named. The introspection endpoint is
-  there only where it is served and a client is set for it
-  (`SukhiFedi.OAuth.Introspection`).
+  the separate homeserver, is connected. The account page is where a user
+  looks after their Matrix devices and keys (`SukhiFedi.MatrixAccount`); a
+  sukhi-matrix that asks us but that we cannot ask (no `MATRIX_SERVER_URL`)
+  has no such page, so it is the security settings then, and no action is
+  named. The introspection endpoint is there only where it is served and a
+  client is set for it (`SukhiFedi.OAuth.Introspection`).
   """
 
   alias SukhiFedi.Matrix.AccountManagement
@@ -85,10 +86,12 @@ defmodule SukhiFedi.OAuth.Metadata do
   defp matrix(_base, false), do: %{}
 
   defp matrix(base, :remote) do
-    %{
-      "registration_endpoint" => base <> registration_path(),
-      "account_management_uri" => base <> "/settings/security"
-    }
+    if SukhiFedi.MatrixServer.connected?(),
+      do: matrix(base, :addon),
+      else: %{
+        "registration_endpoint" => base <> registration_path(),
+        "account_management_uri" => base <> "/settings/security"
+      }
   end
 
   defp matrix(base, true), do: matrix(base, :addon)

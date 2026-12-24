@@ -403,11 +403,10 @@ defmodule SukhiFedi.OAuth do
          token when is_binary(token) <- token do
       h = hash(token)
 
-      _ =
-        from(t in OauthAccessToken,
-          where: t.app_id == ^app.id and (t.token_hash == ^h or t.refresh_token_hash == ^h)
-        )
-        |> AccountRepo.update_all(set: [revoked_at: utc_now()])
+      from(t in OauthAccessToken,
+        where: t.app_id == ^app.id and (t.token_hash == ^h or t.refresh_token_hash == ^h)
+      )
+      |> revoke()
     end
 
     :ok
@@ -494,11 +493,7 @@ defmodule SukhiFedi.OAuth do
   """
   @spec revoke_account_tokens(String.t()) :: non_neg_integer()
   def revoke_account_tokens(account_id) when is_uuid(account_id) do
-    {n, _} =
-      from(t in OauthAccessToken, where: t.account_id == ^account_id and is_nil(t.revoked_at))
-      |> AccountRepo.update_all(set: [revoked_at: utc_now()])
-
-    n
+    revoke(from(t in OauthAccessToken, where: t.account_id == ^account_id and is_nil(t.revoked_at)))
   end
 
   @doc """
@@ -549,16 +544,22 @@ defmodule SukhiFedi.OAuth do
       |> Enum.map(&elem(&1, 0))
 
     case ids do
-      [] ->
-        0
-
-      ids ->
-        {n, _} =
-          from(t in OauthAccessToken, where: t.id in ^ids and is_nil(t.revoked_at))
-          |> AccountRepo.update_all(set: [revoked_at: utc_now()])
-
-        n
+      [] -> 0
+      ids -> revoke(from(t in OauthAccessToken, where: t.id in ^ids and is_nil(t.revoked_at)))
     end
+  end
+
+  # Every revocation comes through here but a refresh's, which puts a new token
+  # in the old one's place. The tokens may have been a Matrix device's, and
+  # then sukhi-matrix hears of it. Answers how many were revoked.
+  defp revoke(query) do
+    {n, revoked} =
+      query
+      |> select([t], {t.account_id, t.scopes})
+      |> AccountRepo.update_all(set: [revoked_at: utc_now()])
+
+    :ok = SukhiFedi.MatrixServer.signed_out(revoked)
+    n
   end
 
   # ── internals ────────────────────────────────────────────────────────────

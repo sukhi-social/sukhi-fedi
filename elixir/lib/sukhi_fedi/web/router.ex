@@ -272,20 +272,20 @@ defmodule SukhiFedi.Web.Router do
     SecurityController.session_revoke(conn)
   end
 
-  # ── Matrix account page (cookie-gated; the addon's third door) ──────────
+  # ── Matrix account page (cookie-gated) ──────────────────────────────────
   # Where a Matrix client sends its user to sign a device out or approve
   # new cross-signing keys. See MatrixSettingsController.
 
   get "/settings/matrix/state" do
-    matrix(conn, &MatrixSettingsController.state/1)
+    matrix_settings(conn, &MatrixSettingsController.state/1)
   end
 
   post "/settings/matrix/devices/:device_id/sign_out" do
-    matrix(conn, &MatrixSettingsController.sign_out/1)
+    matrix_settings(conn, &MatrixSettingsController.sign_out/1)
   end
 
   post "/settings/matrix/reset" do
-    matrix(conn, &MatrixSettingsController.reset/1)
+    matrix_settings(conn, &MatrixSettingsController.reset/1)
   end
 
   # ── Self-cleanup (archive own old posts; cookie-gated, reauth on execute) ─
@@ -965,9 +965,16 @@ defmodule SukhiFedi.Web.Router do
 
   # Reads the addon config at request time — set via env vars in
   # config/runtime.exs (ENABLED_ADDONS, DISABLE_ADDONS, ADDON_PRESETS).
-  # The one check that the :matrix addon is on, for all of its doors.
-  defp matrix(conn, serve \\ &SukhiFedi.Matrix.Plug.call(&1, [])) do
+  # The one check that the :matrix addon is on, for its two doors.
+  defp matrix(conn) do
     if SukhiFedi.Addon.Registry.enabled?(:matrix),
+      do: SukhiFedi.Matrix.Plug.call(conn, []),
+      else: send_resp(conn, 404, "not found")
+  end
+
+  # The account page is there with a homeserver, the addon or sukhi-matrix.
+  defp matrix_settings(conn, serve) do
+    if SukhiFedi.MatrixAccount.where(),
       do: serve.(conn),
       else: send_resp(conn, 404, "not found")
   end

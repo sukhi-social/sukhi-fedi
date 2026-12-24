@@ -182,13 +182,14 @@ export async function startApiServer({ port = Number(process.env.PORT ?? 4000), 
     pending_email: null,
     totp_enabled: false,
     passkeys: [{ id: 1, nickname: 'ノート PC', created_at: '2026-09-01T00:00:00Z', last_used_at: '2026-10-28T06:00:00Z' }],
-    // Matrix のアプリの端末(アドオンの頁 /settings/matrix)。作りなおしの許しは、10 分。
+    // Matrix のアプリの端末(/settings/matrix)。作りなおしの許しは、10 分。
     matrix: {
       devices: [
         { device_id: 'PHONEABCDE', display_name: 'Element', last_seen_ts: Date.now() },
         { device_id: 'LAPTOPABCD', display_name: 'Element Desktop', last_seen_ts: Date.parse('2026-10-20T10:00:00Z') }
       ],
-      reset_until: null
+      reset_until: null,
+      refuse: null // 作りなおしを断るか(POST /__mock/matrix)
     },
     sessions: [
       { id: 1, ip: '203.0.113.x', user_agent: 'Mozilla/5.0 (X11; Linux x86_64; rv:130.0) Gecko/20100101 Firefox/130.0', created_at: '2026-10-01T00:00:00Z', last_seen_at: new Date().toISOString(), current: true },
@@ -284,6 +285,7 @@ export async function startApiServer({ port = Number(process.env.PORT ?? 4000), 
       }
       if (path === '/settings/matrix/reset') {
         if (!this.reauthOk(b)) return [403, { error: 'reauth' }];
+        if (this.matrix.refuse) return [this.matrix.refuse === 'matrix_unavailable' ? 503 : 409, { error: this.matrix.refuse }];
         this.matrix.reset_until = Date.now() + 600000;
         requestLog.push('matrix/reset');
         return [200, { reset_until: this.matrix.reset_until }];
@@ -509,6 +511,13 @@ export async function startApiServer({ port = Number(process.env.PORT ?? 4000), 
       security.email_verified = q.get('verified') !== '0';
       const address = q.get('address');
       if (address) security.email = address === 'none' ? null : address;
+      res.writeHead(204);
+      res.end();
+      return;
+    }
+    // 鍵の作りなおしを断る(sukhi-matrix が答えない・まだ使っていない、を試すため)。POST /__mock/matrix?refuse=no_matrix_account(空で戻る)。
+    if (pathname === '/__mock/matrix' && method === 'POST') {
+      security.matrix.refuse = new URL(req.url ?? '/', 'http://localhost').searchParams.get('refuse') || null;
       res.writeHead(204);
       res.end();
       return;

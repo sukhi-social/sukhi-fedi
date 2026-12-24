@@ -104,6 +104,22 @@ test('鍵の作りなおし: アプリから来たら開いていて、本人確
   assert.match(await text('/settings/matrix'), /いま、作りなおせます/);
 });
 
+test('鍵の作りなおし: まだ使っていない・サーバーが答えないときは、そのわけを言い、許さない', async () => {
+  const refuse = (code: string) => fetch(`http://localhost:${MOCK_PORT}/__mock/matrix?refuse=${code}`, { method: 'POST' });
+  const before = (await log()).filter((l) => l === 'matrix/reset').length;
+  for (const [code, words] of [
+    ['no_matrix_account', /まだ Matrix を使っていない/],
+    ['matrix_unavailable', /Matrix のサーバーにつながりません/]
+  ] as const) {
+    await refuse(code);
+    const res = await go('/settings/matrix/reset', { form: { reauth_code: '123456' } });
+    assert.equal(res.status, 422);
+    assert.match(await res.text(), words);
+  }
+  await refuse('');
+  assert.equal((await log()).filter((l) => l === 'matrix/reset').length, before);
+});
+
 test('確認コードを送ったら、押した折りたたみを開いて戻る', async () => {
   const res = await go('/settings/matrix/reauth', { form: { open: 'dev:PHONEABCDE' } });
   assert.equal(res.status, 303);

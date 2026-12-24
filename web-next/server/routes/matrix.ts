@@ -7,7 +7,7 @@
 //   org.matrix.cross_signing_reset        → 「作りなおしを認める」を開いておく
 //   ほか(一覧・見る)                    → 一覧を出すだけ
 // どちらの操作も本人確認つき。ログインと安全の頁と同じ欄(reauthField)を使う。
-// Matrix アドオンが止まっているときは、gateway が 404 を返すので、この頁も 404。
+// Matrix のサーバー(アドオンか、別に立てた sukhi-matrix)が無いときは、gateway が 404 を返すので、この頁も 404。
 
 import { gwCookie, type CookieReply } from '../gateway.ts';
 import { html, type SafeHtml } from '../html.ts';
@@ -126,6 +126,8 @@ async function matrixPage(ctx: Ctx, o: Opts = {}): Promise<Reply> {
 
 function explainMatrix(ctx: Ctx, code: string | undefined, hasPassword: boolean): string {
   if (code === 'not_found') return ctx.t('matrix.deviceGone');
+  if (code === 'no_matrix_account') return ctx.t('matrix.notUsed');
+  if (code === 'matrix_unavailable') return ctx.t('matrix.unavailable');
   return explain(ctx, code, hasPassword);
 }
 
