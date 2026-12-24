@@ -133,4 +133,42 @@ defmodule SukhiFedi.Integration.OAuthIntrospectionTest do
 
   defp create_account!(username),
     do: insert_account!(%Account{username: username, display_name: username, summary: "test"})
+
+  test "a Matrix client's token: scope carries the api and the device, as sukhi-matrix reads it", %{account: account} do
+    assert {:ok, registered} =
+             SukhiFedi.Matrix.ClientRegistration.register(%{
+               "client_name" => "Element",
+               "client_uri" => "https://element.io",
+               "application_type" => "native",
+               "redirect_uris" => ["io.element.app:/callback"],
+               "token_endpoint_auth_method" => "none"
+             })
+
+    app = SukhiFedi.AccountRepo.get_by!(SukhiFedi.Schema.OauthApp, client_id: registered["client_id"])
+    scopes = "urn:matrix:client:api:* urn:matrix:client:device:ELEMENTDEV01"
+    verifier = String.duplicate("q1W2e3R4t5", 5)
+
+    {:ok, %{code: code}} =
+      OAuth.create_authorization_code(app, account, %{
+        redirect_uri: "io.element.app:/callback",
+        scopes: scopes,
+        code_challenge: :crypto.hash(:sha256, verifier) |> Base.url_encode64(padding: false),
+        code_challenge_method: "S256"
+      })
+
+    {:ok, %{access_token: token}} =
+      OAuth.exchange_code_for_token(%{
+        "client_id" => app.client_id,
+        "code" => code,
+        "redirect_uri" => "io.element.app:/callback",
+        "code_verifier" => verifier
+      })
+
+    id = account.id
+
+    assert {:ok, %{"active" => true, "sub" => ^id, "username" => "seen", "scope" => answered}} =
+             Introspection.introspect(@basic, token)
+
+    assert Enum.sort(String.split(answered)) == Enum.sort(String.split(scopes))
+  end
 end
