@@ -25,6 +25,9 @@ defmodule SukhiFedi.Views.Emoji do
     field :category, :string, source: :"emoji/category"
     field :aliases, {:array, :string}, default: [], source: :"emoji/alias"
     field :visible_in_picker, :boolean, default: true, source: :"emoji/visible-in-picker"
+    # Who drew it and on what terms: a name, and a licence name or the URL of the terms.
+    field :author, :string, source: :"emoji/author"
+    field :license, :string, source: :"emoji/license"
     field :last_fetched_at, :utc_datetime, source: :"emoji/last-fetched-at"
   end
 
@@ -38,9 +41,13 @@ defmodule SukhiFedi.Views.Emoji do
       :category,
       :aliases,
       :visible_in_picker,
+      :author,
+      :license,
       :last_fetched_at
     ])
     |> validate_required([:shortcode, :image_url])
+    |> validate_length(:author, max: 200)
+    |> validate_length(:license, max: 500)
     |> SukhiFedi.Views.Ids.put_new_id(:registered_at)
     |> unique_constraint(:shortcode, name: "emojis_shortcode_index")
     |> unique_constraint([:shortcode, :domain], name: "emojis_shortcode_domain_index")

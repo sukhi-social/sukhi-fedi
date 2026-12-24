@@ -79,7 +79,7 @@ defmodule SukhiFedi.CustomEmojis do
 
   @doc """
   Register or update a custom emoji.
-  Accepts shortcode/name, image_url/url, static_url, category, aliases, visible_in_picker, domain.
+  Accepts shortcode/name, image_url/url, static_url, category, aliases, visible_in_picker, author, license, domain.
   """
   @spec register(map()) :: {:ok, %Emoji{}} | {:error, term()}
   def register(attrs) when is_map(attrs) do
@@ -113,6 +113,9 @@ defmodule SukhiFedi.CustomEmojis do
     category =
       Map.get(attrs, :category) ||
         Map.get(attrs, "category")
+
+    author = text_or_nil(Map.get(attrs, :author) || Map.get(attrs, "author"))
+    license = text_or_nil(Map.get(attrs, :license) || Map.get(attrs, "license"))
 
     aliases =
       case Map.get(attrs, :aliases) || Map.get(attrs, "aliases") do
@@ -152,6 +155,8 @@ defmodule SukhiFedi.CustomEmojis do
          category: category,
          aliases: aliases,
          visible_in_picker: visible_in_picker,
+         author: author,
+         license: license,
          last_fetched_at: now
        }}
     else
@@ -159,7 +164,16 @@ defmodule SukhiFedi.CustomEmojis do
     end
   end
 
-  @replaced [:image_url, :static_url, :category, :aliases, :visible_in_picker, :last_fetched_at]
+  @replaced [
+    :image_url,
+    :static_url,
+    :category,
+    :aliases,
+    :visible_in_picker,
+    :author,
+    :license,
+    :last_fetched_at
+  ]
 
   # Insert-or-replace by (shortcode, domain).
   #
@@ -553,6 +567,15 @@ defmodule SukhiFedi.CustomEmojis do
   rescue
     ArgumentError -> true
   end
+
+  defp text_or_nil(s) when is_binary(s) do
+    case String.trim(s) do
+      "" -> nil
+      text -> text
+    end
+  end
+
+  defp text_or_nil(_), do: nil
 
   defp normalize_shortcode(nil), do: ""
 

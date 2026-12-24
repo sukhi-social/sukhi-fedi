@@ -30,3 +30,18 @@ export function byCategory(list: Emoji[]): [string | null, Emoji[]][] {
   }
   return [...groups.entries()].sort((a, b) => (a[0] === null ? 1 : b[0] === null ? -1 : a[0].localeCompare(b[0])));
 }
+
+/** 作者と利用条件が同じものを、ひとまとまりに。どちらも分からないものは、最後。 */
+export function byCredit(list: Emoji[]): { author: string | null; license: string | null; list: Emoji[] }[] {
+  const groups = new Map<string, { author: string | null; license: string | null; list: Emoji[] }>();
+  for (const e of list) {
+    const author = e.author?.trim() || null;
+    const license = e.license?.trim() || null;
+    const key = JSON.stringify([author, license]);
+    const g = groups.get(key) ?? { author, license, list: [] };
+    g.list.push(e);
+    groups.set(key, g);
+  }
+  const unknown = (g: { author: string | null; license: string | null }) => !g.author && !g.license;
+  return [...groups.values()].sort((a, b) => Number(unknown(a)) - Number(unknown(b)) || (a.author ?? '').localeCompare(b.author ?? ''));
+}

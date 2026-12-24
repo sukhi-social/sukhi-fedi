@@ -73,3 +73,11 @@ test('@ の候補: 名前と acct だけの小さな一覧(押したときに入
   assert.match(frag, /data-acct="nabi"/);
   assert.equal(await text('/people/suggest?q='), '');
 });
+
+test('作者の頁: 作者と利用条件ごとに並ぶ。記録のないものは最後。URL の条件は開ける', async () => {
+  const page = await text('/emojis');
+  assert.match(page, /おちゃ工房/);
+  assert.match(page, /<a href="https:\/\/example\.com\/terms" rel="noopener noreferrer">/);
+  assert.ok(page.indexOf('おちゃ工房') < page.indexOf('作者の記録がありません'));
+  assert.match(await text('/statuses/1001/react?d=st-1001'), /href="\/emojis"/);
+});

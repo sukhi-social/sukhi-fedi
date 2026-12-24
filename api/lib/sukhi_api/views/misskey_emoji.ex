@@ -22,7 +22,7 @@ defmodule SukhiApi.Views.MisskeyEmoji do
       category: category,
       host: domain,
       url: image_url,
-      license: nil,
+      license: Map.get(emoji, :license) || Map.get(emoji, "license"),
       isSensitive: false,
       localOnly: is_nil(domain),
       roleIdsThatCanBeUsedThisEmojiAsReaction: []

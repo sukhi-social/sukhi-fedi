@@ -13,6 +13,8 @@ export type Emoji = {
   category?: string | null;
   aliases?: string[];
   visible_in_picker?: boolean;
+  author?: string | null;
+  license?: string | null;
 };
 
 // Misskey 系の飾り。angle は一周=1、offset はアイコンの大きさに対する割合。

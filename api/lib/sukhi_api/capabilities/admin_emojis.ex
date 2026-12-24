@@ -7,12 +7,13 @@ defmodule SukhiApi.Capabilities.AdminEmojis do
 
       POST /api/admin/emojis
       {"emojis": [{"shortcode": "blobcat", "image_url": "https://…/blobcat.png",
-                   "category": "Cats", "aliases": ["neko"]}, …],
+                   "category": "Cats", "aliases": ["neko"],
+                   "author": "Volpeon", "license": "Apache-2.0"}, …],
        "dry_run": false}
 
   It is an upsert keyed by shortcode (a local emoji; `domain` is not
-  accepted here): sending an existing shortcode replaces its image, category
-  and aliases, so a pack can be re-sent safely. Items are checked first and
+  accepted here): sending an existing shortcode replaces its image, category,
+  aliases, author and license, so a pack can be re-sent safely. Items are checked first and
   the valid ones are written in one transaction; an invalid item is reported
   and skipped, not fatal. `dry_run: true` checks and reports without writing.
 
@@ -69,6 +70,8 @@ defmodule SukhiApi.Capabilities.AdminEmojis do
       category: Map.get(e, :category),
       aliases: Map.get(e, :aliases) || [],
       visible_in_picker: Map.get(e, :visible_in_picker, true),
+      author: Map.get(e, :author),
+      license: Map.get(e, :license),
       created_at: SukhiApi.Views.Timestamp.iso8601(Map.get(e, :registered_at))
     }
   end
