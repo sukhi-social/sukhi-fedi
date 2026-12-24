@@ -5,28 +5,36 @@
 # production does (one container, its limits and flags), seeds a store, loads
 # it in fixed steps and probes the process after each.
 #
-#   IMAGE=ghcr.io/…/sukhi-fedi-combined:sha-… scripts/load/memory/memory.sh LABEL [ENV=VALUE …]
+#   export IMAGE=ghcr.io/…/sukhi-fedi-combined:sha-…
+#   scripts/load/memory/memory.sh seed STORE.tar                      # once
+#   scripts/load/memory/memory.sh measure STORE.tar LABEL [ENV=VALUE …]
 #
 # ENV=VALUE go to the measured container (KHANA_CACHE_MB=32, ERL_FLAGS=…).
-# Needs docker, node and openssl. Writes $OUT/LABEL.jsonl. The numbers of two
-# labels compare; they are not production's.
+# Every label starts from the same store. Needs docker, node, openssl and the
+# aws cli. Writes $OUT/LABEL.jsonl. The numbers of two labels compare; they
+# are not production's.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
-LABEL="${1:?label}"; shift
+CMD="${1:?seed or measure}"; STORE="$(realpath -m "${2:?store tar}")"; shift 2
+if [ "$CMD" = measure ]; then LABEL="${1:?label}"; shift; else LABEL=seed; fi
 IMAGE="${IMAGE:?image}"
 OUT="${OUT:-$HERE/out}"; mkdir -p "$OUT"
 RES="$OUT/$LABEL.jsonl"; : >"$RES"
 export BENCH_DIR="${BENCH_DIR:-/tmp/sukhi-memory}" STUB_PORT="${STUB_PORT:-8099}" SEED_HOSTS="${SEED_HOSTS:-300}" BENCH_DOMAIN=bench.test
 rm -rf "$BENCH_DIR"; mkdir -p "$BENCH_DIR"; chmod 777 "$BENCH_DIR"
 cp "$HERE"/*.exs "$BENCH_DIR/"
-echo '{"site_name":"bench","frontends":{"relay":{"type":"builtin"}},"routes":[{"pattern":"/**","frontend":"relay"}]}' >"$BENCH_DIR/instance.json"
-openssl genrsa -out "$BENCH_DIR/actor.key.pem" 2048 2>/dev/null
-openssl rsa -in "$BENCH_DIR/actor.key.pem" -pubout -out "$BENCH_DIR/actor.pub.pem" 2>/dev/null
+if [ "$CMD" = seed ]; then
+  echo '{"site_name":"bench","frontends":{"relay":{"type":"builtin"}},"routes":[{"pattern":"/**","frontend":"relay"}]}' >"$BENCH_DIR/instance.json"
+  openssl genrsa -out "$BENCH_DIR/actor.key.pem" 2048 2>/dev/null
+  openssl rsa -in "$BENCH_DIR/actor.key.pem" -pubout -out "$BENCH_DIR/actor.pub.pem" 2>/dev/null
+fi
 
 docker network create bench >/dev/null 2>&1 || true
 docker rm -f b-pg b-nats b-s3 b-node >/dev/null 2>&1 || true
-docker volume rm -f b-data >/dev/null 2>&1 || true
-docker run -d --name b-pg --network bench --memory=512m -e POSTGRES_USER=sukhi -e POSTGRES_DB=sukhi_fedi -e POSTGRES_PASSWORD=pw \
+docker volume rm -f b-data b-pgdata >/dev/null 2>&1 || true
+vols=(-v b-data:/s/data -v b-pgdata:/s/pg -v "$BENCH_DIR:/s/bench" -v "$(dirname "$STORE"):/tar")
+if [ "$CMD" = measure ]; then docker run --rm "${vols[@]}" alpine tar -C /s -xf "/tar/$(basename "$STORE")"; cp "$HERE"/*.exs "$BENCH_DIR/"; fi
+docker run -d --name b-pg --network bench --memory=512m -v b-pgdata:/var/lib/postgresql -e POSTGRES_USER=sukhi -e POSTGRES_DB=sukhi_fedi -e POSTGRES_PASSWORD=pw \
   "${PG_IMAGE:-postgres:18-alpine}" postgres -c shared_buffers=64MB -c max_connections=60 >/dev/null
 docker run -d --name b-nats --network bench nats:2-alpine -js >/dev/null
 docker run -d --name b-s3 --network bench -p 9000:9000 -e RUSTFS_ACCESS_KEY=bench -e RUSTFS_SECRET_KEY=benchsecret rustfs/rustfs:1.0.0-beta.5 >/dev/null
@@ -70,12 +78,15 @@ drain() { # until no job is left to run now
   done; echo "left: $left"
 }
 
-echo "== seed"
-start --memory=4g -- KHANA_CACHE_MB=64
-docker exec b-node /app/bin/combined rpc 'Code.eval_file("/bench/seed.exs")'
-drain
-docker stop -t 90 b-node >/dev/null
-docker run --rm -v b-data:/d alpine sh -c 'du -sm /d; find /d -type f -size +512k | xargs ls -l' | tee "$OUT/$LABEL.store.txt"
+if [ "$CMD" = seed ]; then
+  start --memory=6g -- KHANA_CACHE_MB=512
+  docker exec b-node /app/bin/combined rpc 'Code.eval_file("/bench/seed.exs")'
+  drain
+  docker stop -t 90 b-node >/dev/null; docker stop -t 60 b-pg >/dev/null
+  docker run --rm "${vols[@]}" alpine sh -c 'du -sm /s/data /s/pg; find /s/data -type f -size +512k | xargs ls -l'
+  docker run --rm "${vols[@]}" alpine tar -C /s -cf "/tar/$(basename "$STORE")" .
+  exit 0
+fi
 
 echo "== measured: $LABEL $*"
 # shellcheck disable=SC2086
@@ -84,7 +95,7 @@ sleep 45; probe boot
 load read "${READS:-4000}"; probe read
 load inbound "${INBOUND:-1500}"; drain; probe inbound
 t=$(date +%s); load post "${POSTS:-15}"; sleep 5; drain; echo "{\"label\":\"delivery\",\"seconds\":$(($(date +%s) - t)),\"delivered\":$(curl -s http://127.0.0.1:$STUB_PORT/count),\"oban_jobs_mb\":$(sql "select pg_total_relation_size('oban_jobs')/1048576")}" | tee -a "$RES"; probe delivery
-sleep 180; probe settled
+sleep 120; probe settled
 docker exec b-node /app/bin/combined rpc 'Enum.each(Process.list(), &:erlang.garbage_collect/1)'; sleep 5; probe settled_gc
 docker logs b-node >"$OUT/$LABEL.log" 2>&1
 grep -c -i "error" "$OUT/$LABEL.log" || true
