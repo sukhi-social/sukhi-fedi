@@ -1,0 +1,48 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# A trial, on its branch only: the integration suite on the Rust khana.
+name: memory-suite
+on:
+  push:
+    branches: [claude/memory-bench]
+    paths: [".github/workflows/memory-suite.yml"]
+permissions:
+  contents: read
+concurrency:
+  group: memory-suite
+  cancel-in-progress: true
+env:
+  IMAGE: unused
+jobs:
+  suite:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix: { khana: [rust] }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: jdx/mise-action@v2
+        with: { install: true, cache: true }
+      - if: matrix.khana == 'jvm'
+        uses: ./.github/actions/libhosi
+        with: { jar: "true" }
+      - if: matrix.khana == 'rust'
+        uses: actions/checkout@v4
+        with: { repository: sukhi-social/hosigraph, ref: claude/khana-rs-cache-mb, path: .hosigraph }
+      - if: matrix.khana == 'rust'
+        uses: haskell-actions/setup@v2
+        with: { ghc-version: "9.10.3", cabal-version: "3.14.2.0" }
+      - if: matrix.khana == 'rust'
+        working-directory: .hosigraph
+        run: |
+          sh scripts/khana-rs.sh && cabal update && CC=gcc-14 cabal build --with-gcc=gcc-14 hosigraph-abi:flib:hosi
+          lib=$(find dist-newstyle -type f -name 'libhosi.so*' | head -n 1)
+          { echo HOSI_BUILD=source; echo "HOSI_LIB_DIR=$PWD/$(dirname "$lib")"; echo "HOSI_INCLUDE_DIR=$PWD/hosigraph-abi/gen/include"
+            echo HOSI_RACKET=/tmp; echo HOSI_JAR=unused; echo KHANA_CACHE_MB=32; } >> "$GITHUB_ENV"
+      - run: mix local.hex --force && mix local.rebar --force
+      - run: for d in elixir delivery; do (cd "$d" && MIX_ENV=test mix deps.get); done
+      - run: for _ in 1 2 3; do make test-pgrust > "$RUNNER_TEMP/pgrust.log" 2>&1; s=$?; tail -5 "$RUNNER_TEMP/pgrust.log" | grep -q "system is starting up" || break; done; grep -aE '^Finished in|^Result:|passed|tests?, ' "$RUNNER_TEMP/pgrust.log"; tail -30 "$RUNNER_TEMP/pgrust.log" | cut -c1-300; exit $s
+        shell: bash {0}
+      - if: failure()
+        run: grep -aE -A8 '^ +[0-9]+\) test ' "$RUNNER_TEMP/pgrust.log" | cut -c1-400 | head -300 || true

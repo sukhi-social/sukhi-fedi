@@ -62,7 +62,7 @@ start() { # limits… -- ENV…
     -e S3_ENDPOINT=http://b-s3:9000 -e S3_ACCESS_KEY_ID=bench -e S3_SECRET_ACCESS_KEY=benchsecret -e S3_BUCKET=media \
     -e METRICS_PORT=4001 -e OBAN_DELIVERY_CONCURRENCY=6 -e OBAN_FEDERATION_CONCURRENCY=3 -e FINCH_POOL_SIZE=25 -e FINCH_POOL_COUNT=2 \
     -e ERL_FULLSWEEP_AFTER=10 -e "ERL_FLAGS=+S 2:2 +SDcpu 1:1 +SDio 4 +sbwt none +sbwtdcpu none +sbwtdio none +MBas aobf +MHas aobf" \
-    -e SEED_HOSTS -e STUB_PORT -e SEED_LOCALS -e SEED_REMOTES -e SEED_NOTES \
+    -e NO_VERIFY -e SEED_HOSTS -e STUB_PORT -e SEED_LOCALS -e SEED_REMOTES -e SEED_NOTES \
     "${envs[@]}" "$IMAGE" >/dev/null
   local t0; t0=$(date +%s)
   for _ in $(seq 1 300); do curl -fs http://127.0.0.1:4000/up >/dev/null && break; sleep 1; done
@@ -97,6 +97,21 @@ fi
 check() {
   { echo "{\"check\":\"$1\",\"up_s\":$up_s}"; docker exec b-node /app/bin/combined rpc "System.put_env(\"CHECK_LABEL\", \"${1// /-}\"); Code.eval_file(\"/bench/check.exs\")" | sed -n 's/^CHECK //p'; } | tee -a "$RES"
 }
+if [ "$CMD" = hunt ]; then # kill, then ask OTHER, OTHER again and IMAGE for the same answers
+  main_image="$IMAGE"; export NO_VERIFY=1
+  IMAGE="$OTHER"; start --memory=1g --cpus=3 -- "$@"
+  for n in 1 2 3 4 5; do
+    node "$HERE/client.mjs" write 1500 >/dev/null 2>&1 & w=$!
+    sleep 9; docker kill -s KILL b-node >/dev/null; wait $w || true
+    IMAGE="$OTHER"; start --memory=1g --cpus=3 -- "$@"; check "a$n"; docker stop -t 90 b-node >/dev/null
+    start --memory=1g --cpus=3 -- "$@"; check "b$n"; docker stop -t 90 b-node >/dev/null
+    IMAGE="$main_image"; start --memory=2g --cpus=3 -- "$@"; check "c$n"; docker stop -t 90 b-node >/dev/null
+    echo "DIFF $n ab"; diff "$BENCH_DIR/newest-a$n" "$BENCH_DIR/newest-b$n" | cut -c1-600 | head -20 || true
+    echo "DIFF $n bc"; diff "$BENCH_DIR/newest-b$n" "$BENCH_DIR/newest-c$n" | cut -c1-600 | head -20 || true
+    IMAGE="$OTHER"; start --memory=1g --cpus=3 -- "$@"
+  done
+  exit 0
+fi
 if [ "$CMD" = switch ]; then
   main_image="$IMAGE"
   start --memory=2g --cpus=2 -- "$@"; check before; docker stop -t 90 b-node >/dev/null

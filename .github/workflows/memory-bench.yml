@@ -6,6 +6,7 @@ name: memory-bench
 on:
   push:
     branches: [claude/memory-bench]
+    paths: ["scripts/load/memory/**", ".github/workflows/memory-bench.yml"]
 permissions:
   contents: read
   packages: read
@@ -50,8 +51,11 @@ jobs:
       - run: zstd -T0 -q /tmp/rust.tar -o rust.tar.zst
       - uses: actions/upload-artifact@v4
         with: { name: rust-image, path: rust.tar.zst, retention-days: 3 }
-  switch:
+  hunt:
     needs: [seed, rust]
+    strategy:
+      fail-fast: false
+      matrix: { n: [1, 2, 3, 4] }
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 40
     steps:
@@ -61,7 +65,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with: { name: rust-image }
       - run: zstd -dc rust.tar.zst | docker load
-      - run: scripts/load/memory/memory.sh switch store.tar switch KHANA_CACHE_MB=32
+      - run: scripts/load/memory/memory.sh hunt store.tar hunt KHANA_CACHE_MB=32
         env: { OTHER: combined-rust }
       - if: ${{ !cancelled() }}
         run: docker logs --tail 60 b-node | cut -c1-300 || true; cat out/*.jsonl
