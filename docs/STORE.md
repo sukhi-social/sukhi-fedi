@@ -58,6 +58,8 @@ BEAM's process when `HOSI_RACKET` names its Racket bundle, as the release images
 it is `DATALEVIN_BIN` (the `dtlv` it runs; `HOSI_JAR` runs the standalone jar on a JVM instead).
 A switch between them makes the khana again from the log on the first open. The durability and size knobs (`DATALEVIN_DURABILITY`,
 `DATALEVIN_XMX`, ...) are still parsed but **not yet handed to hosigraph**.
+`KHANA_CACHE_MB` (32 in the images) bounds the page cache of khana-rkt's file; without it the cache
+may take 1 GiB.
 
 ## A new instance
 
