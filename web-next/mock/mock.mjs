@@ -331,6 +331,7 @@ const ROUTES = [
   ['/api/v1/custom_emojis', () => [
     { shortcode: 'tea', url: EMOJI_SVG('🍵'), static_url: EMOJI_SVG('🍵'), category: 'くらし', visible_in_picker: true, author: 'おちゃ工房', license: 'https://example.com/terms' },
     { shortcode: 'cat', url: EMOJI_SVG('🐈'), static_url: EMOJI_SVG('🐈'), category: 'くらし', visible_in_picker: true },
+    { shortcode: 'quiet', url: EMOJI_SVG('🤫'), static_url: EMOJI_SVG('🤫'), category: null, visible_in_picker: false, author: 'かくれ工房', license: 'HTTPS://example.com/quiet' },
     { shortcode: 'star', url: EMOJI_SVG('⭐'), static_url: EMOJI_SVG('⭐'), category: null, visible_in_picker: true }
   ]],
   ['/api/v1/follow_invites', () => [{ code: 'warm-code' }]],

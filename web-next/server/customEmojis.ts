@@ -9,11 +9,17 @@ import type { Emoji } from './types.ts';
 const TTL = 5 * 60_000;
 let cached: { at: number; list: Emoji[] } | null = null;
 
+/** 選び口に並べるぶん。 */
 export async function customEmojis(ctx: Ctx): Promise<Emoji[]> {
+  return (await allCustomEmojis(ctx)).filter((e) => e.visible_in_picker !== false);
+}
+
+/** 選び口に出さないものも含めた全部。本文には書けるので、作者の頁にはこちら。 */
+export async function allCustomEmojis(ctx: Ctx): Promise<Emoji[]> {
   if (cached && Date.now() - cached.at < TTL) return cached.list;
   try {
     const all = await gwJson<Emoji[]>(ctx, 'GET', '/api/v1/custom_emojis', { auth: false });
-    const list = (Array.isArray(all) ? all : []).filter((e) => e.visible_in_picker !== false && /^[\w-]{1,64}$/.test(e.shortcode));
+    const list = (Array.isArray(all) ? all : []).filter((e) => /^[\w-]{1,64}$/.test(e.shortcode));
     cached = { at: Date.now(), list };
     return list;
   } catch {
