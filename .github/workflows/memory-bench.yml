@@ -32,40 +32,53 @@ jobs:
       - run: grep "^seed " seed.log || true; ls -l store.tar
       - uses: actions/upload-artifact@v4
         with: { name: store, path: store.tar, retention-days: 3 }
-  rust:
+  # both release images as the pull requests build them, all of them together
+  image:
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 60
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix: { which: [combined, elixir] }
     steps:
       - uses: actions/checkout@v4
+        with: { ref: claude/khana-rust, fetch-depth: 0 }
+      - run: git -c user.name=bench -c user.email=bench@example.invalid merge -q --no-edit origin/claude/key-documents-only && git log --oneline -3
       - uses: docker/setup-buildx-action@v3.10.0
       - uses: docker/build-push-action@v5
         with:
-          context: scripts/load/memory
-          file: scripts/load/memory/rust-khana.Dockerfile
-          build-args: |
-            BASE=${{ env.IMAGE }}
-            HOSIGRAPH_REF=claude/khana-rs-cache-mb
-          outputs: type=docker,dest=/tmp/rust.tar,name=combined-rust
-          cache-from: type=gha,scope=rust-khana
-          cache-to: type=gha,scope=rust-khana,mode=max
-      - run: zstd -T0 -q /tmp/rust.tar -o rust.tar.zst
-      - uses: actions/upload-artifact@v4
-        with: { name: rust-image, path: rust.tar.zst, retention-days: 3 }
-  hunt:
-    needs: [seed, rust]
+          context: .
+          file: ${{ matrix.which }}/Dockerfile
+          outputs: type=docker,dest=/tmp/pr.tar,name=pr-${{ matrix.which }}
+          cache-from: type=gha,scope=pr-image
+          cache-to: ${{ matrix.which == 'combined' && 'type=gha,scope=pr-image,mode=max' || '' }}
+      - run: docker load -i /tmp/pr.tar && docker run --rm --entrypoint sh pr-${{ matrix.which }} -c 'ls -l /opt/libhosi/lib; test ! -e /opt/khana-rkt; env | grep -E "HOSI|KHANA"'
+      - if: matrix.which == 'combined'
+        run: zstd -T0 -q /tmp/pr.tar -o pr.tar.zst
+      - if: matrix.which == 'combined'
+        uses: actions/upload-artifact@v4
+        with: { name: pr-image, path: pr.tar.zst, retention-days: 3 }
+  measure:
+    needs: [seed, image]
+    if: ${{ !cancelled() && needs.seed.result == 'success' }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
     strategy:
       fail-fast: false
-      matrix: { n: [1, 2, 3, 4] }
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: 40
+      matrix:
+        include:
+          - { label: pr, cpus: "1" }
+          - { label: pr-half, cpus: "0.5" }
+          - { label: base-half, cpus: "0.5" }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with: { name: store }
-      - uses: actions/download-artifact@v4
-        with: { name: rust-image }
-      - run: zstd -dc rust.tar.zst | docker load
-      - run: scripts/load/memory/memory.sh hunt store.tar hunt KHANA_CACHE_MB=32
-        env: { OTHER: combined-rust }
+      - if: startsWith(matrix.label, 'pr')
+        uses: actions/download-artifact@v4
+        with: { name: pr-image }
+      - if: startsWith(matrix.label, 'pr')
+        run: zstd -dc pr.tar.zst | docker load && echo IMAGE=pr-combined >> "$GITHUB_ENV"
+      - run: scripts/load/memory/memory.sh measure store.tar ${{ matrix.label }}
+        env: { LIMITS: "--memory=1g --cpus=${{ matrix.cpus }}" }
       - if: ${{ !cancelled() }}
         run: docker logs --tail 60 b-node | cut -c1-300 || true; cat out/*.jsonl
