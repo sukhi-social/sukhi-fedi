@@ -65,6 +65,16 @@ defmodule SukhiFedi.Matrix.ClientRegistrationTest do
     assert {:error, "invalid_redirect_uri", _} = refused(%{web | "redirect_uris" => ["https://notelement.io/cb"]})
   end
 
+  test "a web client above this server may not send codes to this server" do
+    web = %{@element | "application_type" => "web"}
+    Application.put_env(:sukhi_fedi, :domain, "fedi.example.org")
+
+    for redirect <- ["https://fedi.example.org/x", "https://FEDI.example.org/x"] do
+      assert {:error, "invalid_redirect_uri", _} =
+               refused(%{web | "client_uri" => "https://example.org", "redirect_uris" => [redirect]})
+    end
+  end
+
   test "redirect URIs carry no fragment or space, and there are 1 to 10" do
     assert {:error, "invalid_redirect_uri", _} = refused(%{@element | "redirect_uris" => ["io.element.app:/cb#x"]})
     assert {:error, "invalid_redirect_uri", _} = refused(%{@element | "redirect_uris" => ["io.element.app:/a b"]})
