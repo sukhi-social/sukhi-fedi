@@ -110,6 +110,10 @@ COPY --from=libhosi /opt/libhosi /opt/libhosi
 # image has.)
 COPY --from=libhosi /opt/khana-rkt /opt/khana-rkt
 ENV HOSI_RACKET=/opt/khana-rkt
+# The page cache of the khana's file, in MiB. Unset it is redb's 1 GiB, so the process grows with
+# the store: more than a small box's whole limit. Read by the store's library from the process
+# environment, so it has to be set out here (System.put_env does not reach it).
+ENV KHANA_CACHE_MB=32
 COPY --from=sara-matrix /opt/sukhi/bin/matrix-stateres /opt/sukhi/bin/matrix-stateres
 # Asked as a shadow of polyjuice_util's rules when the matrix addon is on;
 # MATRIX_SARA_BIN= (empty) turns the shadow off.
