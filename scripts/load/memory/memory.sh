@@ -44,7 +44,7 @@ start() { # limits… -- ENV…
   local envs=(); for e in "$@"; do envs+=(-e "$e"); done
   docker rm -f b-node >/dev/null 2>&1 || true
   docker run -d --name b-node --network bench -p 4000:4000 "${limits[@]}" "${hosts[@]}" -v b-data:/var/lib/sukhi -v "$BENCH_DIR:/bench" \
-    -e DOMAIN=$BENCH_DOMAIN -e SECRET_KEY_BASE="$(printf 'k%.0s' {1..64})" -e ERLANG_COOKIE=bench-cookie -e LEGAL_FLAVOR=sukhi \
+    -e RELEASE_DISTRIBUTION=name -e RELEASE_NODE=combined@127.0.0.1 -e DOMAIN=$BENCH_DOMAIN -e SECRET_KEY_BASE="$(printf 'k%.0s' {1..64})" -e ERLANG_COOKIE=bench-cookie -e LEGAL_FLAVOR=sukhi \
     -e DB_HOST=b-pg -e DB_USER=sukhi -e DB_PASS=pw -e DB_NAME=sukhi_fedi -e NATS_HOST=b-nats -e NATS_PORT=4222 \
     -e DATALEVIN_DIR=/var/lib/sukhi/datalevin -e SUKHI_INSTANCE_CONFIG=/bench/instance.json -e DISABLE_ADDONS=nodeinfo_monitor \
     -e S3_ENDPOINT=http://b-s3:9000 -e S3_ACCESS_KEY_ID=bench -e S3_SECRET_ACCESS_KEY=benchsecret -e S3_BUCKET=media \
