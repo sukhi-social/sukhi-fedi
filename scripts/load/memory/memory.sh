@@ -95,7 +95,7 @@ if [ "$CMD" = seed ]; then
 fi
 
 check() {
-  { echo "{\"check\":\"$1\",\"up_s\":$up_s}"; docker exec b-node /app/bin/combined rpc 'Code.eval_file("/bench/check.exs")' | sed -n 's/^CHECK //p'; } | tee -a "$RES"
+  { echo "{\"check\":\"$1\",\"up_s\":$up_s}"; docker exec b-node /app/bin/combined rpc "System.put_env(\"CHECK_LABEL\", \"${1// /-}\"); Code.eval_file(\"/bench/check.exs\")" | sed -n 's/^CHECK //p'; } | tee -a "$RES"
 }
 if [ "$CMD" = switch ]; then
   main_image="$IMAGE"
@@ -106,8 +106,10 @@ if [ "$CMD" = switch ]; then
     sleep $((6 + n * 3)); docker kill -s KILL b-node >/dev/null; wait $w || true
     start --memory=1g --cpus=2 -- "$@"; check "killed $n"
   done
+  sleep 20; check "killed 3"
   docker stop -t 90 b-node >/dev/null
   IMAGE="$main_image"; start --memory=2g --cpus=2 -- "$@"; check back
+  diff "$BENCH_DIR/newest-killed-3" "$BENCH_DIR/newest-back" | head -40 || true
   docker logs b-node >"$OUT/$LABEL.log" 2>&1
   exit 0
 fi
