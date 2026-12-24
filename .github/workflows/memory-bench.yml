@@ -1,0 +1,45 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# A trial, on its branch only: memory of the released combined image under one
+# load, with one setting changed in each column.
+name: memory-bench
+on:
+  push:
+    branches: [claude/memory-bench]
+permissions:
+  contents: read
+  packages: read
+concurrency:
+  group: memory-bench
+  cancel-in-progress: true
+jobs:
+  measure:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { label: base, env: "" }
+          - { label: cache32, env: "KHANA_CACHE_MB=32" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - run: scripts/load/memory/memory.sh ${{ matrix.label }} ${{ matrix.env }}
+        env:
+          IMAGE: ghcr.io/sukhi-social/sukhi-fedi-combined:sha-059405d
+          OUT: ${{ github.workspace }}/out
+      - if: ${{ !cancelled() }}
+        run: |
+          docker logs --tail 80 b-node || true
+          cat out/*.jsonl
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: memory-${{ matrix.label }}
+          path: out/
+          retention-days: 7

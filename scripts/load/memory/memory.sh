@@ -1,0 +1,90 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# Where does a combined node's memory go? Boots the release image the way
+# production does (one container, its limits and flags), seeds a store, loads
+# it in fixed steps and probes the process after each.
+#
+#   IMAGE=ghcr.io/…/sukhi-fedi-combined:sha-… scripts/load/memory/memory.sh LABEL [ENV=VALUE …]
+#
+# ENV=VALUE go to the measured container (KHANA_CACHE_MB=32, ERL_FLAGS=…).
+# Needs docker, node and openssl. Writes $OUT/LABEL.jsonl. The numbers of two
+# labels compare; they are not production's.
+set -euo pipefail
+HERE="$(cd "$(dirname "$0")" && pwd)"
+LABEL="${1:?label}"; shift
+IMAGE="${IMAGE:?image}"
+OUT="${OUT:-$HERE/out}"; mkdir -p "$OUT"
+RES="$OUT/$LABEL.jsonl"; : >"$RES"
+export BENCH_DIR="${BENCH_DIR:-/tmp/sukhi-memory}" STUB_PORT="${STUB_PORT:-8099}" SEED_HOSTS="${SEED_HOSTS:-300}" BENCH_DOMAIN=bench.test
+rm -rf "$BENCH_DIR"; mkdir -p "$BENCH_DIR"; chmod 777 "$BENCH_DIR"
+cp "$HERE"/*.exs "$BENCH_DIR/"
+echo '{"site_name":"bench","frontends":{"relay":{"type":"builtin"}},"routes":[{"pattern":"/**","frontend":"relay"}]}' >"$BENCH_DIR/instance.json"
+openssl genrsa -out "$BENCH_DIR/actor.key.pem" 2048 2>/dev/null
+openssl rsa -in "$BENCH_DIR/actor.key.pem" -pubout -out "$BENCH_DIR/actor.pub.pem" 2>/dev/null
+
+docker network create bench >/dev/null 2>&1 || true
+docker rm -f b-pg b-nats b-s3 b-node >/dev/null 2>&1 || true
+docker volume rm -f b-data >/dev/null 2>&1 || true
+docker run -d --name b-pg --network bench --memory=512m -e POSTGRES_USER=sukhi -e POSTGRES_DB=sukhi_fedi -e POSTGRES_PASSWORD=pw \
+  "${PG_IMAGE:-postgres:18-alpine}" postgres -c shared_buffers=64MB -c max_connections=60 >/dev/null
+docker run -d --name b-nats --network bench nats:2-alpine -js >/dev/null
+docker run -d --name b-s3 --network bench -p 9000:9000 -e RUSTFS_ACCESS_KEY=bench -e RUSTFS_SECRET_KEY=benchsecret rustfs/rustfs:1.0.0-beta.5 >/dev/null
+node "$HERE/client.mjs" stub & stub=$!
+trap 'kill $stub 2>/dev/null || true' EXIT
+sleep 8
+for b in media inbound outbound; do
+  AWS_ACCESS_KEY_ID=bench AWS_SECRET_ACCESS_KEY=benchsecret AWS_DEFAULT_REGION=us-east-1 aws --endpoint-url http://127.0.0.1:9000 s3 mb "s3://$b" || true
+done
+
+hosts=(); for i in $(seq 0 $((SEED_HOSTS - 1))); do hosts+=(--add-host "r$i.test:host-gateway"); done
+# as sukhi-infra's prod overlay has it
+start() { # limits… -- ENV…
+  local limits=(); while [ "$1" != -- ]; do limits+=("$1"); shift; done; shift
+  local envs=(); for e in "$@"; do envs+=(-e "$e"); done
+  docker rm -f b-node >/dev/null 2>&1 || true
+  docker run -d --name b-node --network bench -p 4000:4000 "${limits[@]}" "${hosts[@]}" -v b-data:/var/lib/sukhi -v "$BENCH_DIR:/bench" \
+    -e DOMAIN=$BENCH_DOMAIN -e SECRET_KEY_BASE="$(printf 'k%.0s' {1..64})" -e ERLANG_COOKIE=bench-cookie -e LEGAL_FLAVOR=sukhi \
+    -e DB_HOST=b-pg -e DB_USER=sukhi -e DB_PASS=pw -e DB_NAME=sukhi_fedi -e NATS_HOST=b-nats -e NATS_PORT=4222 \
+    -e DATALEVIN_DIR=/var/lib/sukhi/datalevin -e SUKHI_INSTANCE_CONFIG=/bench/instance.json -e DISABLE_ADDONS=nodeinfo_monitor \
+    -e S3_ENDPOINT=http://b-s3:9000 -e S3_ACCESS_KEY_ID=bench -e S3_SECRET_ACCESS_KEY=benchsecret -e S3_BUCKET=media \
+    -e METRICS_PORT=4001 -e OBAN_DELIVERY_CONCURRENCY=6 -e OBAN_FEDERATION_CONCURRENCY=3 -e FINCH_POOL_SIZE=25 -e FINCH_POOL_COUNT=2 \
+    -e ERL_FULLSWEEP_AFTER=10 -e "ERL_FLAGS=+S 2:2 +SDcpu 1:1 +SDio 4 +sbwt none +sbwtdcpu none +sbwtdio none +MBas aobf +MHas aobf" \
+    -e SEED_HOSTS -e STUB_PORT -e SEED_LOCALS -e SEED_REMOTES -e SEED_NOTES \
+    "${envs[@]}" "$IMAGE" >/dev/null
+  for _ in $(seq 1 300); do curl -fs http://127.0.0.1:4000/up >/dev/null && break; sleep 1; done
+  curl -fs http://127.0.0.1:4000/up >/dev/null || { docker logs --tail 60 b-node; docker inspect -f '{{json .State}}' b-node; exit 1; }
+  # the stub is on a private address over http: only this bench node may talk to it
+  docker exec b-node /app/bin/combined rpc 'Application.put_env(:sukhi_shared, :disable_url_guard, true)'
+}
+probe() {
+  docker exec b-node /app/bin/combined rpc "System.put_env(\"PROBE_LABEL\", \"$1\"); Code.eval_file(\"/bench/probe.exs\")" | sed -n 's/^PROBE //p' | tee -a "$RES"
+  { echo "{\"label\":\"$1\",\"pg_mem\":\"$(docker stats --no-stream --format '{{.MemUsage}}' b-pg)\",\"node_mem\":\"$(docker stats --no-stream --format '{{.MemUsage}}' b-node)\",\"oom\":\"$(docker inspect -f '{{.State.OOMKilled}} restarts={{.RestartCount}}' b-node)\"}"; } | tee -a "$RES"
+}
+load() { node "$HERE/client.mjs" "$@" | tee /dev/stderr | sed -n 's/^LOAD //p' >>"$RES"; }
+sql() { docker exec b-pg psql -U sukhi -d sukhi_fedi -Atc "$1"; }
+drain() { # until no job is left to run now
+  for _ in $(seq 1 240); do
+    left=$(sql "select count(*) from oban_jobs where state in ('available','executing')")
+    [ "$left" = 0 ] && break; sleep 3
+  done; echo "left: $left"
+}
+
+echo "== seed"
+start --memory=4g -- KHANA_CACHE_MB=64
+docker exec b-node /app/bin/combined rpc 'Code.eval_file("/bench/seed.exs")'
+drain
+docker stop -t 90 b-node >/dev/null
+docker run --rm -v b-data:/d alpine sh -c 'du -sm /d; find /d -type f -size +512k | xargs ls -l' | tee "$OUT/$LABEL.store.txt"
+
+echo "== measured: $LABEL $*"
+# shellcheck disable=SC2086
+start ${LIMITS:---memory=1g --cpus=1} -- "$@"
+sleep 45; probe boot
+load read "${READS:-4000}"; probe read
+load inbound "${INBOUND:-1500}"; drain; probe inbound
+t=$(date +%s); load post "${POSTS:-15}"; sleep 5; drain; echo "{\"label\":\"delivery\",\"seconds\":$(($(date +%s) - t)),\"delivered\":$(curl -s http://127.0.0.1:$STUB_PORT/count),\"oban_jobs_mb\":$(sql "select pg_total_relation_size('oban_jobs')/1048576")}" | tee -a "$RES"; probe delivery
+sleep 180; probe settled
+docker exec b-node /app/bin/combined rpc 'Enum.each(Process.list(), &:erlang.garbage_collect/1)'; sleep 5; probe settled_gc
+docker logs b-node >"$OUT/$LABEL.log" 2>&1
+grep -c -i "error" "$OUT/$LABEL.log" || true
