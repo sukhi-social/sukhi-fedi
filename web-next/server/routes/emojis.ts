@@ -7,7 +7,7 @@
 import { html, type SafeHtml } from '../html.ts';
 import { GatewayError, gwJson } from '../gateway.ts';
 import { ok, route, type Ctx } from '../http.ts';
-import { byCategory, byCredit, customEmojis } from '../customEmojis.ts';
+import { allCustomEmojis, byCategory, byCredit, customEmojis } from '../customEmojis.ts';
 import type { Account } from '../types.ts';
 import { nameOf } from '../views/account.ts';
 import { layout } from '../views/layout.ts';
@@ -44,11 +44,11 @@ route('GET', '/statuses/:id/react', async (ctx) => {
 });
 
 // 利用条件が URL なら、そのまま開けるように。それ以外の文字は、文字のまま。
-const terms = (s: string) => (/^https?:\/\/\S+$/.test(s) ? html`<a href="${s}" rel="noopener noreferrer">${s}</a>` : s);
+const terms = (s: string) => (/^https?:\/\/\S+$/i.test(s) ? html`<a href="${s}" rel="noopener noreferrer">${s}</a>` : s);
 
 route('GET', '/emojis', async (ctx) => {
   const t = ctx.t;
-  const [me, list] = await Promise.all([maybeMe(ctx), customEmojis(ctx)]);
+  const [me, list] = await Promise.all([maybeMe(ctx), allCustomEmojis(ctx)]);
   const body = html`<section class="hero">
       <h1>${t('emojiCredits.title')}</h1>
       <p class="tagline">${t('emojiCredits.tagline')}</p>

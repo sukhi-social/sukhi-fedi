@@ -81,3 +81,11 @@ test('作者の頁: 作者と利用条件ごとに並ぶ。記録のないもの
   assert.ok(page.indexOf('おちゃ工房') < page.indexOf('作者の記録がありません'));
   assert.match(await text('/statuses/1001/react?d=st-1001'), /href="\/emojis"/);
 });
+
+test('作者の頁: 選び口に出さない絵文字も載る。大文字の HTTPS も開ける。選び口には出ない', async () => {
+  const page = await text('/emojis');
+  assert.match(page, /かくれ工房/);
+  assert.match(page, /<a href="HTTPS:\/\/example\.com\/quiet"/);
+  assert.doesNotMatch(await text('/statuses/1001/react?d=st-1001'), /:quiet:/);
+  assert.doesNotMatch(await text('/compose'), /:quiet:/);
+});
