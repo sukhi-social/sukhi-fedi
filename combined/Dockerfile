@@ -33,7 +33,7 @@ RUN sed -n 's/^  "hosi": {:git, "[^"]*", "\([0-9a-f]*\)".*/\1/p' /mix.lock > /re
 FROM elixir:1.20-alpine AS libhosi
 COPY --from=libhosi-ref /ref /ref
 COPY elixir/rel/build-libhosi-alpine.sh /build-libhosi-alpine.sh
-RUN apk add --no-cache bash && bash /build-libhosi-alpine.sh /ref /opt/libhosi /opt/khana-rkt
+RUN apk add --no-cache bash && bash /build-libhosi-alpine.sh /ref /opt/libhosi
 
 # ── sara rules (the :matrix addon) ─────────────────────────────────────────
 # The Matrix room rules written in sara, compiled from the C sara2c made
@@ -211,11 +211,15 @@ COPY --from=dtlv /dtlv-wrapper /usr/local/bin/dtlv
 COPY --from=dtlv /g/ /opt/glibc/
 
 COPY --from=libhosi /opt/libhosi /opt/libhosi
-# khana-rkt: the store's khana runs inside the BEAM's process (libhosi has it), from this
-# Racket bundle. Without HOSI_RACKET the store runs `dtlv` instead (the khana is made again
-# from the store's log on the first open).
-COPY --from=libhosi /opt/khana-rkt /opt/khana-rkt
-ENV HOSI_RACKET=/opt/khana-rkt
+# The store's khana (khana-rs, Rust) runs inside the BEAM's process: libhosi has it whole, and
+# HOSI_RACKET only says to use it (the name is from khana-rkt, before it; the directory is not
+# read). Without it the store runs `dtlv` instead. A switch makes the khana again from the
+# store's log on the first open.
+ENV HOSI_RACKET=/opt/libhosi
+# The page cache of the khana's file, in MiB. Unset it is redb's 1 GiB, so the process grows with
+# the store: more than a small box's whole limit. Read by the store's library from the process
+# environment, so it has to be set out here (System.put_env does not reach it).
+ENV KHANA_CACHE_MB=32
 COPY --from=sara-matrix /opt/sukhi/bin/matrix-stateres /opt/sukhi/bin/matrix-stateres
 # Asked as a shadow of polyjuice_util's rules when the matrix addon is on;
 # MATRIX_SARA_BIN= (empty) turns the shadow off.

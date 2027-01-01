@@ -6,11 +6,11 @@ defmodule SukhiFedi.SystemMetrics do
   what the BEAM accounts for and what it does not.
 
   The split matters because the BEAM is not the whole of sukhi-fedi:
-  hosigraph (GHC, via the libhosi NIF) and khana-rkt (Racket, when
+  hosigraph (GHC, via the libhosi NIF) and its khana (Rust, when
   `HOSI_RACKET` is set) live in the same OS process, and the BEAM's
   `:erlang.memory/0` never sees their heaps. `process.rss` is what the
   kernel charges the container for; `process.outside_beam` is the part
-  the BEAM cannot explain (GHC, Racket, other NIFs, and the slack in the
+  the BEAM cannot explain (GHC, the khana, other NIFs, and the slack in the
   BEAM's own allocator carriers).
 
   The single home for "how loaded is this box". Backed by `:os_mon`

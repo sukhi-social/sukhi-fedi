@@ -86,6 +86,7 @@ refuses to start.
 | `DATALEVIN_CACHE_LIMIT` | no | dtlv's | Datalevin's own cache bound. |
 | `DATALEVIN_BATCH` | no | `500` | Rows per request when writing in bulk (max 5000). |
 | `DATALEVIN_TIMEOUT_MS` | no | `30000` | One request to `dtlv`. |
+| `KHANA_CACHE_MB` | no | `32` in the images | Page cache of the khana's file (redb), in MiB. Unset, redb's own 1 GiB: the process then grows with the store. A larger one only helps where the disk is slow and the box has memory to spare. |
 
 ## NATS (gateway, delivery)
 
