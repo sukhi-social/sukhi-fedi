@@ -52,4 +52,6 @@ test('?v= つきの /assets/ は immutable、付いていないものは毎回�
   assert.match(versioned.headers.get('cache-control') ?? '', /max-age=31536000, immutable/);
   const plain = await fetch(`${BASE}/assets/css/app.css`);
   assert.equal(plain.headers.get('cache-control'), 'no-cache');
+  const stale = await fetch(`${BASE}/assets/css/app.css?v=0123456789`);
+  assert.equal(stale.headers.get('cache-control'), 'no-cache');
 });

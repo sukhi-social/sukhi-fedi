@@ -11,7 +11,7 @@ import { Readable } from 'node:stream';
 import { extname } from 'node:path';
 import { config } from './config.ts';
 import { themedManifest } from './theme.ts';
-import { locate, locateIn } from './assets.ts';
+import { assetUrl, locate, locateIn } from './assets.ts';
 import { detectLocale, makeT, type Locale, type T } from './i18n.ts';
 import { validTz } from './time.ts';
 import { createSession, getSession, saveSession, setMe, settle, type Session } from './session.ts';
@@ -317,6 +317,11 @@ async function serveManifest(req: IncomingMessage, res: ServerResponse): Promise
   return true;
 }
 
+function isCurrentVersion(pathname: string, url: string): boolean {
+  const v = new URLSearchParams(url.slice(url.indexOf('?') + 1)).get('v');
+  return !!v && url.includes('?') && assetUrl(pathname) === `${pathname}?v=${v}`;
+}
+
 async function serveStatic(req: IncomingMessage, res: ServerResponse, pathname: string): Promise<boolean> {
   if (pathname === '/manifest.webmanifest') return serveManifest(req, res);
   const at = ROOT_FILES.has(pathname)
@@ -327,8 +332,9 @@ async function serveStatic(req: IncomingMessage, res: ServerResponse, pathname: 
   if (!at) return false;
   const { full } = at;
   // ?v=<中身のハッシュ>(assetUrl が付ける)つきの URL は、中身が変われば URL が変わる。いつまでも使ってよい。
-  // 付いていない URL は、毎回確かめる(no-cache)。
-  const immutable = at.immutable || (pathname.startsWith('/assets/') && /[?&]v=[0-9a-f]{6,}(?:&|$)/.test(req.url ?? ''));
+  // 付いていない URL と、ハッシュが手元の中身と合わない URL は、毎回確かめる(no-cache)。
+  // 入れ替えの途中で、新しい ?v= が古いサーバーに届くことがある。古い中身を、その URL で持たせない。
+  const immutable = at.immutable || (pathname.startsWith('/assets/') && isCurrentVersion(pathname, req.url ?? ''));
   const st = await stat(full).catch(() => null);
   if (!st?.isFile()) return false;
 
