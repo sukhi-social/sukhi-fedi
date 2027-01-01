@@ -109,6 +109,15 @@ defmodule SukhiFedi.MatrixServerTest do
     refute_received {:host, _}
   end
 
+  test "a homeserver that is away is tried for a day or so" do
+    worker = SukhiFedi.MatrixServer.DeviceGone
+    max = worker.__opts__()[:max_attempts]
+    waits = for attempt <- 1..(max - 1), do: worker.backoff(%Oban.Job{attempt: attempt})
+
+    assert Enum.sum(waits) > 24 * 60 * 60
+    assert Enum.max(waits) == 4 * 60 * 60
+  end
+
   test "a signed-out device: its ID is one part of the path, whatever is in it" do
     answer(200, %{})
     assert MatrixServer.device_gone("mx_kai", "A/../B?c") == :ok

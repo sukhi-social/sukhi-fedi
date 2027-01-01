@@ -2,7 +2,7 @@
 defmodule SukhiFedi.MatrixServer.DeviceGone do
   @moduledoc """
   Tells sukhi-matrix that a Matrix device was signed out, and again for a day
-  or so if it does not answer.
+  or so (`backoff/1`) if it does not answer.
 
   The tokens are in `AccountRepo` and the job is in `QueueRepo`, so the two are
   not one write, and the revoking may be part of a transaction that is not
@@ -11,7 +11,7 @@ defmodule SukhiFedi.MatrixServer.DeviceGone do
   in again, given a new key, or never signed out after all) is left alone.
   """
 
-  use Oban.Worker, queue: :monitor, max_attempts: 12
+  use Oban.Worker, queue: :monitor, max_attempts: 15
 
   alias SukhiFedi.{Accounts, MatrixServer}
   alias SukhiFedi.Schema.Account
@@ -19,6 +19,7 @@ defmodule SukhiFedi.MatrixServer.DeviceGone do
   require Logger
 
   @wait_seconds 5
+  @longest_wait_seconds 4 * 60 * 60
 
   @doc "Queue it. A queue that cannot be written is logged, not raised."
   @spec enqueue(String.t(), String.t()) :: :ok
@@ -35,6 +36,12 @@ defmodule SukhiFedi.MatrixServer.DeviceGone do
 
   defp not_queued(reason),
     do: Logger.error("a signed-out Matrix device is not told to sukhi-matrix: #{inspect(reason)}")
+
+  # Half a minute, doubling, to four hours at most: a little over a day in all.
+  # Oban's own waits would give up within two hours.
+  @impl Oban.Worker
+  def backoff(%Oban.Job{attempt: attempt}),
+    do: min(15 * Integer.pow(2, attempt), @longest_wait_seconds)
 
   @impl Oban.Worker
   def perform(%Oban.Job{args: %{"account_id" => account_id, "device_id" => device_id}}) do

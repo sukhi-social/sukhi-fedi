@@ -404,7 +404,9 @@ defmodule SukhiFedi.OAuth do
       h = hash(token)
 
       from(t in OauthAccessToken,
-        where: t.app_id == ^app.id and (t.token_hash == ^h or t.refresh_token_hash == ^h)
+        where:
+          t.app_id == ^app.id and is_nil(t.revoked_at) and
+            (t.token_hash == ^h or t.refresh_token_hash == ^h)
       )
       |> revoke()
     end
