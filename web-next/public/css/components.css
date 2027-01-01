@@ -541,6 +541,14 @@
     mask-image: linear-gradient(to bottom, black 70%, transparent);
   }
 
+  /* アプリのシェル(JS なし)で、サーバが長いと見たもの。畳み方は .collapsed と同じ。 */
+  .content-wrap.clip {
+    max-height: 12rem;
+    overflow: hidden;
+    -webkit-mask-image: linear-gradient(to bottom, black 65%, transparent);
+    mask-image: linear-gradient(to bottom, black 65%, transparent);
+  }
+
   /* 記事の、流れでの姿: 題 → 書き出し(三行ぶんだけ) → 「記事を読む」。 */
   .content-wrap.excerpt {
     max-height: 5.4rem;

@@ -14,6 +14,7 @@ import type { Account, MediaAttachment, Poll, Status } from '../types.ts';
 import { renderEmojis } from '../emoji.ts';
 import { renderMfm } from '../mfm.ts';
 import { phrase } from '../phrase.ts';
+import { isShell } from '../shell.ts';
 import { timeWords } from '../time.ts';
 import { avatar, icon } from './parts.ts';
 import { translateSlot, type Slot } from './translate.ts';
@@ -171,6 +172,14 @@ export function pollBlock(ctx: Ctx, p: Poll, o: { href: string; remote: boolean;
   </form>`;
 }
 
+// 本文 HTML の長さの見積もり: 文字数に、改行・段落ひとつぶん(約三十字)を足す。
+// シェルの一行は全角で十四字ほど、畳む高さは八〜九行ぶん。
+export function isLongBody(htmlText: string): boolean {
+  const breaks = (htmlText.match(/<br\s*\/?>|<\/p>|<\/li>|<\/h\d>|<\/pre>/gi) ?? []).length;
+  const text = htmlText.replace(/<[^>]*>/g, '');
+  return text.length + breaks * 30 > 200;
+}
+
 function inner(ctx: Ctx, s: Status, o: StatusOpts): SafeHtml {
   const t = ctx.t;
   const a = s.account;
@@ -179,6 +188,9 @@ function inner(ctx: Ctx, s: Status, o: StatusOpts): SafeHtml {
   // 題がある(記事)。題は本文とは別に、本文の上に出す。
   const title = s.title?.trim() ?? '';
   const body = raw(s.mfm ? renderMfm(s.mfm, s.emojis) : renderEmojis(title ? withoutTitle(s.content, title) : s.content, s.emojis));
+  // アプリのシェルは JS が無く、描画後に測って畳む collapsible が働かない。
+  // かわりに、長さを見積もって、長い本文はここで畳む(全文は、投稿のページで)。
+  const shellClip = !o.full && !title && !s.spoiler_text && !!ctx.req && isShell(ctx) && isLongBody(String(body));
   const titleBlock = title
     ? o.full
       ? html`<h1 class="article-title reader-title"${langAttr}>${title}</h1>`
@@ -215,11 +227,13 @@ function inner(ctx: Ctx, s: Status, o: StatusOpts): SafeHtml {
             ${mediaBlock}
           </details>`
         : html`<div x-data="collapsible({ full: ${String(!!o.full)} })">
-            <div class="content-wrap ${title && !o.full ? 'excerpt' : ''}" :class="{ collapsed: tall && !expanded && ${String(!title || !!o.full)}, reader: ${String(!!o.full)} }">
+            <div class="content-wrap ${title && !o.full ? 'excerpt' : shellClip ? 'clip' : ''}" :class="{ collapsed: tall && !expanded && ${String(!title || !!o.full)}, reader: ${String(!!o.full)} }">
               <div class="content" x-ref="content"${langAttr}>${body}</div>
             </div>
             ${s.title && !o.full
               ? html`<a class="read-more" href="${postPath(a.acct, s.id)}">${t('status.readArticle')}</a>`
+              : shellClip
+              ? html`<a class="read-more" href="${postPath(a.acct, s.id)}">${t('status.readMore')}</a>`
               : html`<button type="button" class="read-more" x-show="tall && !expanded" x-cloak @click="expanded = true">${t('status.readMore')}</button>`}
           </div>
           ${translation}`}
