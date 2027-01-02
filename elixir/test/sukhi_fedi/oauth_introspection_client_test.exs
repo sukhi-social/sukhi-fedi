@@ -13,6 +13,8 @@ defmodule SukhiFedi.OAuthIntrospectionClientTest do
   @encoded Base.encode64("sukhi-matrix:" <> @secret)
 
   setup do
+    {:ok, _} = Application.ensure_all_started(:hammer)
+
     previous =
       for key <- [:introspection_client, :domain, :disabled_addons],
           do: {key, Application.get_env(:sukhi_fedi, key)}
@@ -67,5 +69,54 @@ defmodule SukhiFedi.OAuthIntrospectionClientTest do
 
     Application.put_env(:sukhi_fedi, :disabled_addons, [:mastodon_api])
     refute Metadata.document(false)["introspection_endpoint"]
+  end
+
+  describe "Matrix sign-in with the :matrix addon off, sukhi-matrix connected" do
+    # `ENABLED_ADDONS` all does not turn the opt-in :matrix addon on, so here
+    # it is off, as on the server.
+    defp discovery do
+      conn = Router.call(conn(:get, "/.well-known/oauth-authorization-server"), Router.init([]))
+      assert conn.status == 200
+      JSON.decode!(conn.resp_body)
+    end
+
+    defp register(body) do
+      conn(:post, "/oauth/register", JSON.encode!(body))
+      |> Plug.Conn.put_req_header("content-type", "application/json")
+      |> Router.call(Router.init([]))
+    end
+
+    test "the addon is off, and sign-in is :remote" do
+      refute SukhiFedi.Addon.Registry.enabled?(:matrix)
+      assert Metadata.matrix_sign_in() == :remote
+    end
+
+    test "discovery names registration and the account page, and no actions" do
+      doc = discovery()
+      assert doc["registration_endpoint"] == "https://sukhi.social/oauth/register"
+      assert doc["account_management_uri"] == "https://sukhi.social/settings/security"
+      refute Map.has_key?(doc, "account_management_actions_supported")
+      assert doc["introspection_endpoint"]
+      assert "none" in doc["token_endpoint_auth_methods_supported"]
+      assert doc["code_challenge_methods_supported"] == ["S256"]
+    end
+
+    test "without an introspection client there is none of it" do
+      Application.delete_env(:sukhi_fedi, :introspection_client)
+      assert Metadata.matrix_sign_in() == false
+      doc = discovery()
+
+      for key <- ["registration_endpoint", "account_management_uri", "introspection_endpoint"],
+          do: refute(Map.has_key?(doc, key))
+
+      assert register(%{}).status == 404
+    end
+
+    test "/oauth/register reaches the registration rules" do
+      # A bad client is refused by the rules (400), not by the route (404).
+      conn = register(%{"client_uri" => "https://sukhi.social", "redirect_uris" => ["https://sukhi.social/x"]})
+      assert conn.status == 400
+      assert %{"error" => "invalid_client_metadata"} = JSON.decode!(conn.resp_body)
+    end
   end
 end

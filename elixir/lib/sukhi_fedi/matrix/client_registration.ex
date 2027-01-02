@@ -13,7 +13,9 @@ defmodule SukhiFedi.Matrix.ClientRegistration do
       host: a redirect there would be taken for our own web app, which is
       asked no consent (`SukhiApi.Capabilities.OAuth`).
     * `redirect_uris`, for a web client (`application_type` `web`, the
-      default): `https` on the `client_uri` host or below it. For a native
+      default): `https` on the `client_uri` host or below it, but not on this
+      server's own host, which may be below it (`fedi.example.org` and
+      `https://example.org`). For a native
       client: a private-use scheme that is the `client_uri` host (or one below
       it) written backwards (`io.element.app:/callback` for `element.io`), or
       `http` on a loopback address.
@@ -115,7 +117,11 @@ defmodule SukhiFedi.Matrix.ClientRegistration do
     end
   end
 
-  defp https_below?(%URI{scheme: "https", host: h}, host) when is_binary(h), do: below?(String.downcase(h), host)
+  defp https_below?(%URI{scheme: "https", host: h}, host) when is_binary(h) do
+    h = String.downcase(h)
+    h != own_host() and below?(h, host)
+  end
+
   defp https_below?(_, _), do: false
 
   defp loopback?(%URI{scheme: "http", host: h}), do: h in @loopback

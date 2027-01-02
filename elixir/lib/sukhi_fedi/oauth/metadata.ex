@@ -5,9 +5,14 @@ defmodule SukhiFedi.OAuth.Metadata do
   document: `GET /.well-known/oauth-authorization-server` gives it, and so
   does Matrix's `auth_metadata` (`SukhiFedi.Matrix.Client`).
 
-  The registration and account-page entries are Matrix's, and are there only
-  while the `:matrix` addon is on. The introspection endpoint is there only
-  where it is served and a client is set for it (`SukhiFedi.OAuth.Introspection`).
+  The registration and account-page entries are Matrix's. They are there in
+  two cases (`matrix_sign_in/0`): the `:matrix` addon is on (the homeserver is
+  inside sukhi), or an introspection client is set, which is how sukhi-matrix,
+  the separate homeserver, is connected. In the second case there is no
+  addon and no device page here yet, so the account page is the user's
+  security settings and no action is named. The introspection endpoint is
+  there only where it is served and a client is set for it
+  (`SukhiFedi.OAuth.Introspection`).
   """
 
   alias SukhiFedi.Matrix.AccountManagement
@@ -17,7 +22,26 @@ defmodule SukhiFedi.OAuth.Metadata do
   @spec registration_path() :: String.t()
   def registration_path, do: "/oauth/register"
 
-  @spec document(boolean()) :: map()
+  @doc """
+  Whether Matrix clients sign in with this server, and how: `:addon` (the
+  `:matrix` addon is on), `:remote` (an introspection client is set: a
+  separate homeserver takes our tokens), or `false`.
+
+  An explicit setting decides, not a guess: registration is open to anyone
+  (RFC 7591 has no credential to ask for), so it is offered only where an
+  operator has connected a homeserver on purpose.
+  """
+  @spec matrix_sign_in() :: :addon | :remote | false
+  def matrix_sign_in do
+    cond do
+      SukhiFedi.Addon.Registry.enabled?(:matrix) -> :addon
+      Introspection.configured?() -> :remote
+      true -> false
+    end
+  end
+
+  @doc "The document. `matrix?` is `matrix_sign_in/0`'s answer (`true` is `:addon`)."
+  @spec document(boolean() | :addon | :remote) :: map()
   def document(matrix?) do
     base = "https://" <> SukhiFedi.Config.domain!()
 
@@ -60,7 +84,16 @@ defmodule SukhiFedi.OAuth.Metadata do
 
   defp matrix(_base, false), do: %{}
 
-  defp matrix(base, true) do
+  defp matrix(base, :remote) do
+    %{
+      "registration_endpoint" => base <> registration_path(),
+      "account_management_uri" => base <> "/settings/security"
+    }
+  end
+
+  defp matrix(base, true), do: matrix(base, :addon)
+
+  defp matrix(base, :addon) do
     %{
       "registration_endpoint" => base <> registration_path(),
       "account_management_uri" => AccountManagement.page(),
