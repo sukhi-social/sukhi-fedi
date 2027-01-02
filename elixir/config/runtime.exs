@@ -53,6 +53,24 @@ case {System.get_env("OAUTH_INTROSPECTION_CLIENT_ID", ""),
             "(32 characters or more) must be set together"
 end
 
+# Where sukhi-matrix is, for what we ask of it (SukhiFedi.MatrixServer): the
+# Matrix part of a user's settings. It is shown the client above.
+case System.get_env("MATRIX_SERVER_URL", "") do
+  "" ->
+    :ok
+
+  url ->
+    unless Regex.match?(~r{\Ahttps?://[^/?#@\s]+/?\z}, url) do
+      raise "MATRIX_SERVER_URL must be http(s)://host[:port], with no path"
+    end
+
+    if System.get_env("OAUTH_INTROSPECTION_CLIENT_ID", "") == "" do
+      raise "MATRIX_SERVER_URL needs OAUTH_INTROSPECTION_CLIENT_ID and _SECRET"
+    end
+
+    config :sukhi_fedi, :matrix_server_url, String.trim_trailing(url, "/")
+end
+
 config :sukhi_fedi,
        :unauthenticated_redirect,
        SukhiShared.InstanceConfig.unauthenticated_redirect(instance_config)

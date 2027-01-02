@@ -571,13 +571,7 @@ defmodule SukhiFedi.LocalAccounts do
       # password" actually logs out every API client/device — not just
       # cookie sessions. Otherwise a leaked, never-expiring token kept
       # working after a password change.
-      |> Multi.update_all(
-        :tokens,
-        from(t in SukhiFedi.Schema.OauthAccessToken,
-          where: t.account_id == ^id and is_nil(t.revoked_at)
-        ),
-        set: [revoked_at: DateTime.utc_now() |> DateTime.truncate(:second)]
-      )
+      |> Multi.run(:tokens, fn _repo, _ -> {:ok, OAuth.revoke_account_tokens(id)} end)
       |> AccountRepo.transaction()
       |> case do
         {:ok, %{account: a}} -> {:ok, a}

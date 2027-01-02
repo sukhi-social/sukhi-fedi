@@ -221,6 +221,8 @@ export const jaExtra = {
   'matrix.signOut': 'サインアウトさせる',
   'matrix.signedOut': 'サインアウトさせました。その端末の鍵も、片づけました。',
   'matrix.deviceGone': 'その端末は、もうありません。',
+  'matrix.notUsed': 'まだ Matrix を使っていないので、作りなおす鍵がありません。',
+  'matrix.unavailable': 'いま、Matrix のサーバーにつながりません。鍵はそのままです。少し待って、もういちどためしてください。',
   'matrix.resetTitle': '暗号の鍵の作りなおし',
   'matrix.resetHelp':
     'Matrix のアプリで、暗号の鍵（クロス署名の鍵）を作りなおすときは、先にここで認めてください。認めてから 10 分のあいだに、一度だけ作りなおせます。',
@@ -475,6 +477,8 @@ export const koExtra: Record<keyof typeof jaExtra, string> = {
   'matrix.signOut': '로그아웃시키기',
   'matrix.signedOut': '로그아웃시켰어요. 그 기기의 키도 정리했어요.',
   'matrix.deviceGone': '그 기기는 이제 없어요.',
+  'matrix.notUsed': '아직 Matrix를 쓰지 않아서, 다시 만들 키가 없어요.',
+  'matrix.unavailable': '지금 Matrix 서버에 연결되지 않아요. 키는 그대로예요. 잠시 뒤에 다시 해 보세요.',
   'matrix.resetTitle': '암호 키 다시 만들기',
   'matrix.resetHelp':
     'Matrix 앱에서 암호 키(교차 서명 키)를 다시 만들 때는, 먼저 여기서 허락해 주세요. 허락하고 10분 안에 한 번 다시 만들 수 있어요.',
@@ -730,6 +734,8 @@ export const enExtra: Record<keyof typeof jaExtra, string> = {
   'matrix.signOut': 'Log it out',
   'matrix.signedOut': 'Logged out. Its keys have been tidied away too.',
   'matrix.deviceGone': 'That device is already gone.',
+  'matrix.notUsed': 'You have not used Matrix yet, so there are no keys to make again.',
+  'matrix.unavailable': 'The Matrix server cannot be reached right now. Your keys are as they were. Please try again in a little while.',
   'matrix.resetTitle': 'Making new encryption keys',
   'matrix.resetHelp':
     'Before a Matrix app makes new encryption keys (cross-signing keys), allow it here first. Once allowed, it can make them once, within 10 minutes.',

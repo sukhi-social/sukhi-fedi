@@ -9,6 +9,7 @@ defmodule SukhiApi.Capabilities.OAuth do
       POST  /oauth/revoke                   RFC 7009; idempotent
       POST  /oauth/introspect               RFC 7662, for the one client set for it
       GET   /oauth/resource/users/:username a local account's name and picture, for the same client
+      GET   /oauth/resource/users/:username/devices  its Matrix devices, for the same client
       GET   /api/v1/sukhi/oauth/authorize   what the browser's session should be shown (JSON)
       POST  /api/v1/sukhi/oauth/authorize   the person said yes → the redirect that carries the code (JSON)
 
@@ -51,7 +52,8 @@ defmodule SukhiApi.Capabilities.OAuth do
       {:post, "/oauth/token", &token/1},
       {:post, "/oauth/revoke", &revoke/1},
       {:post, "/oauth/introspect", &introspect/1},
-      {:get, "/oauth/resource/users/:username", &resource_user/1}
+      {:get, "/oauth/resource/users/:username", &resource_user/1},
+      {:get, "/oauth/resource/users/:username/devices", &resource_devices/1}
     ]
   end
 
@@ -407,10 +409,11 @@ defmodule SukhiApi.Capabilities.OAuth do
     resource(:introspect, [authorization(req), token])
   end
 
-  def resource_user(req) do
-    username = to_string(req[:path_params]["username"] || "")
-    resource(:profile, [authorization(req), username])
-  end
+  def resource_user(req), do: resource(:profile, [authorization(req), username(req)])
+
+  def resource_devices(req), do: resource(:devices, [authorization(req), username(req)])
+
+  defp username(req), do: to_string(req[:path_params]["username"] || "")
 
   defp authorization(req) do
     Enum.find_value(req[:headers] || [], fn {name, value} ->

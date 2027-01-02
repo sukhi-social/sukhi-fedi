@@ -16,7 +16,7 @@ defmodule SukhiFedi.OAuthIntrospectionClientTest do
     {:ok, _} = Application.ensure_all_started(:hammer)
 
     previous =
-      for key <- [:introspection_client, :domain, :disabled_addons],
+      for key <- [:introspection_client, :domain, :disabled_addons, :matrix_server_url],
           do: {key, Application.get_env(:sukhi_fedi, key)}
 
     Application.put_env(:sukhi_fedi, :introspection_client, {"sukhi-matrix", @secret})
@@ -45,7 +45,11 @@ defmodule SukhiFedi.OAuthIntrospectionClientTest do
   end
 
   test "the client is neither queued nor counted; anyone else is both" do
-    for {path, method} <- [{"/oauth/introspect", :post}, {"/oauth/resource/users/seen", :get}] do
+    for {path, method} <- [
+          {"/oauth/introspect", :post},
+          {"/oauth/resource/users/seen", :get},
+          {"/oauth/resource/users/seen/devices", :get}
+        ] do
       client = ask("Basic " <> @encoded, path, method)
       refute AdmissionQueue.heavy?(client)
       assert Router.uncounted?(client)
@@ -56,6 +60,8 @@ defmodule SukhiFedi.OAuthIntrospectionClientTest do
           ask("Basic " <> @encoded, "/oauth/token"),
           ask("Basic " <> @encoded, "/oauth/resource/users/seen", :post),
           ask("Basic " <> @encoded, "/oauth/resource/users/seen/more", :get),
+          ask("Basic " <> @encoded, "/oauth/resource/users/seen/devices/more", :get),
+          ask("Basic bm8=", "/oauth/resource/users/seen/devices", :get),
           ask("Basic " <> @encoded, "/oauth/resource/other", :get)
         ] do
       assert AdmissionQueue.heavy?(other)
@@ -99,6 +105,28 @@ defmodule SukhiFedi.OAuthIntrospectionClientTest do
       assert doc["introspection_endpoint"]
       assert "none" in doc["token_endpoint_auth_methods_supported"]
       assert doc["code_challenge_methods_supported"] == ["S256"]
+    end
+
+    test "with sukhi-matrix to ask, the account page is Matrix's own, with its actions" do
+      Application.put_env(:sukhi_fedi, :matrix_server_url, "http://sukhi-matrix:4000")
+      doc = discovery()
+      assert doc["registration_endpoint"] == "https://sukhi.social/oauth/register"
+      assert doc["account_management_uri"] == "https://sukhi.social/settings/matrix"
+      assert "org.matrix.device_delete" in doc["account_management_actions_supported"]
+      assert "org.matrix.cross_signing_reset" in doc["account_management_actions_supported"]
+    end
+
+    test "the account page is served only with a homeserver behind it" do
+      state = fn -> Router.call(conn(:get, "/settings/matrix/state"), Router.init([])).status end
+      assert state.() == 404
+
+      # there, for who is signed in
+      Application.put_env(:sukhi_fedi, :matrix_server_url, "http://sukhi-matrix:4000")
+      assert state.() == 401
+
+      # the URL alone, with nothing to show it, is no connection
+      Application.delete_env(:sukhi_fedi, :introspection_client)
+      assert state.() == 404
     end
 
     test "without an introspection client there is none of it" do

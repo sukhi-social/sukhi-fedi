@@ -34,7 +34,7 @@ defmodule SukhiFedi.AccountDeletion do
   import Ecto.Query
 
   alias SukhiFedi.Accounts
-  alias SukhiFedi.{AccountRepo, Mailer, Outbox, Repo}
+  alias SukhiFedi.{AccountRepo, Mailer, OAuth, Outbox, Repo}
   alias SukhiFedi.Notes.Create
   alias SukhiFedi.Schema.{Account, AccountDeletion}
   alias SukhiFedi.Views.Note
@@ -152,6 +152,8 @@ defmodule SukhiFedi.AccountDeletion do
 
     AccountRepo.transaction(fn ->
       AccountRepo.update_all(from(x in AccountDeletion, where: x.id == ^d.id), set: [started_at: now])
+      # revoked before the rows go: a Matrix device's homeserver hears of it from there
+      OAuth.revoke_account_tokens(account.id)
       blank(account.id, now)
     end)
 
