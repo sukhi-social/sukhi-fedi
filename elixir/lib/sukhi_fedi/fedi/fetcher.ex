@@ -32,6 +32,11 @@ defmodule SukhiFedi.Fedi.Fetcher do
   # this a sender could make us fetch a key document on every request just
   # by signing badly.
   @fresh_every_seconds 60
+  # What a signature check reads of a document (`Verifier`, `Oip`,
+  # `KeyBinding`): whose it is, and its keys. The rest of an actor's document
+  # is profile, and this table holds one for every actor that wrote to us in
+  # the last six hours.
+  @key_members ~w(id type owner controller publicKey publicKeyPem publicKeyMultibase assertionMethod)
 
   @doc """
   Fetches an AP document. `sign_as` is `nil` or a
@@ -47,11 +52,13 @@ defmodule SukhiFedi.Fedi.Fetcher do
   end
 
   @doc """
-  Like `fetch_document/2` but cached — used for signing-key lookups during
-  inbound verification, where the same actor document is needed for every
-  activity a peer delivers. `:fresh` bypasses the cache (the stale-key
-  retry in `Fedi.Verifier`), at most once a minute per document: a second
-  `:fresh` within the minute is served like a plain cached fetch.
+  The keys a document publishes, cached: signing-key lookups during inbound
+  verification, where the same actor document is needed for every activity a
+  peer delivers. The answer, hit or miss, holds only what `keys_of/1` leaves;
+  for the actor itself, use `fetch_document/2`. `:fresh` bypasses the cache
+  (the stale-key retry in `Fedi.Verifier`), at most once a minute per
+  document: a second `:fresh` within the minute is served like a plain
+  cached fetch.
 
   A redirect to another host is not followed: these documents say whose a
   key is, and an open redirect must not let another host say it.
@@ -91,19 +98,35 @@ defmodule SukhiFedi.Fedi.Fetcher do
 
     case get_json(uri, nil, @max_redirects, host) do
       {:error, {:http_status, status}} when status in [401, 403] and not is_nil(sign_as) ->
-        with {:ok, document} <- get_json(uri, signer(sign_as), @max_redirects, host) do
-          Ets.put(@cache_table, uri, document, @cache_ttl_seconds)
-          {:ok, document}
-        end
+        with {:ok, document} <- get_json(uri, signer(sign_as), @max_redirects, host),
+          do: keep(uri, document)
 
       {:ok, document} ->
-        Ets.put(@cache_table, uri, document, @cache_ttl_seconds)
-        {:ok, document}
+        keep(uri, document)
 
       other ->
         other
     end
   end
+
+  defp keep(uri, document) do
+    keys = keys_of(document)
+    Ets.put(@cache_table, uri, keys, @cache_ttl_seconds)
+    {:ok, keys}
+  end
+
+  @doc false
+  # Decoded strings are parts of the whole body: a part kept keeps the body
+  # with it, so each is copied out.
+  def keys_of(document) when is_map(document),
+    do: document |> Map.take(@key_members) |> copy()
+
+  def keys_of(document), do: document
+
+  defp copy(s) when is_binary(s), do: :binary.copy(s)
+  defp copy(l) when is_list(l), do: Enum.map(l, &copy/1)
+  defp copy(m) when is_map(m), do: Map.new(m, fn {k, v} -> {copy(k), copy(v)} end)
+  defp copy(other), do: other
 
   # ── HTTP ─────────────────────────────────────────────────────────────────
 
