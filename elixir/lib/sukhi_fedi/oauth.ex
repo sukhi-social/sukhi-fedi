@@ -149,7 +149,7 @@ defmodule SukhiFedi.OAuth do
           | {:error, :invalid_redirect_uri | :invalid_scope | :invalid_request | :admin_required}
   def create_authorization_code(%OauthApp{} = app, %{id: account_id}, %{} = params) do
     redirect_uri = params[:redirect_uri] || params["redirect_uri"]
-    scopes = normalize_scopes(params[:scopes] || params["scopes"] || app.scopes)
+    scopes = matrix_scopes(normalize_scopes(params[:scopes] || params["scopes"] || app.scopes))
     state = params[:state] || params["state"]
 
     with :ok <- check_redirect_uri(app, redirect_uri),
@@ -681,6 +681,19 @@ defmodule SukhiFedi.OAuth do
   # 10 unreserved characters, as the spec asks.
   @matrix_api "urn:matrix:client:api:*"
   @matrix_device "urn:matrix:client:device:"
+
+  # Clients still ask in the names from before the spec settled them (FluffyChat:
+  # `urn:matrix:org.matrix.msc2967.client:…`, plus `openid`). They are the same
+  # scopes, so a code is minted under the stable names and nothing downstream
+  # has to know both. `openid` is dropped for a Matrix request only: we issue no
+  # ID token.
+  @matrix_unstable "urn:matrix:org.matrix.msc2967.client:"
+
+  defp matrix_scopes(scopes) do
+    names = scopes |> split_scopes() |> Enum.map(&String.replace_prefix(&1, @matrix_unstable, "urn:matrix:client:"))
+    names = if @matrix_api in names, do: names -- ["openid"], else: names
+    Enum.join(names, " ")
+  end
 
   defp check_scope_subset(requested, granted) do
     grant = MapSet.new(split_scopes(granted))

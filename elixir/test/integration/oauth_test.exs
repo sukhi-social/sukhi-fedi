@@ -436,6 +436,16 @@ defmodule SukhiFedi.Integration.OAuthTest do
       })
     end
 
+    test "may ask in the unstable names, and is granted the stable ones" do
+      {:ok, app} = public_app()
+      unstable = "urn:matrix:org.matrix.msc2967.client:"
+
+      code = code!(app, create_account!("u_pub_unstable"), "openid #{unstable}api:* #{unstable}device:ABCDEFGHIJ")
+
+      assert {:ok, %{scope: scope}} = exchange(app, code)
+      assert String.split(scope) == [@api, @device]
+    end
+
     test "is registered with no secret handed out, and marked public" do
       assert {:ok, app} = public_app()
       assert app.public_client
